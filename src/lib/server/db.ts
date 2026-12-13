@@ -8,6 +8,7 @@ import { migrateReceiptNames } from './receipt-names';
 import { migratePaymentStatus } from './payment-status';
 import { migrateGooglePhotos } from './google-photos-schema';
 import { migratePlacePhotoDates, orderedPlacePhotos } from './place-photo-dates';
+import { migrateTripLocation } from './trip-location';
 import type { Expense, Member, Tag, Payment } from '#lib/types.ts';
 
 const path = resolve(env.DATABASE_PATH || './data/housik.sqlite');
@@ -81,13 +82,6 @@ CREATE TABLE IF NOT EXISTS place_photos (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `);
-if (
-  !(db.prepare('PRAGMA table_info(trips)').all() as { name: string }[]).some(
-    (column) => column.name === 'location_url'
-  )
-) {
-  db.exec("ALTER TABLE trips ADD COLUMN location_url TEXT NOT NULL DEFAULT ''");
-}
 // Normalize currencies from older databases.
 if ((db.pragma('user_version', { simple: true }) as number) < 2) {
   db.transaction(() => {
@@ -118,6 +112,7 @@ migrateReceiptNames(db);
 migratePaymentStatus(db);
 migrateGooglePhotos(db);
 migratePlacePhotoDates(db);
+migrateTripLocation(db);
 export const id = () => randomUUID();
 export const today = () => new Date().toISOString().slice(0, 10);
 export type Trip = {
@@ -127,11 +122,16 @@ export type Trip = {
   start: string;
   nights: number;
   currency: string;
+  posting_url: string;
   location_url: string;
+  location_resolved_url: string;
+  address: string;
 };
 export function tripData(tripId: string) {
   const trip = db
-    .prepare('SELECT id,name,house,start,nights,currency,location_url FROM trips WHERE id=?')
+    .prepare(
+      'SELECT id,name,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
+    )
     .get(tripId) as Trip;
   const members = db
     .prepare('SELECT id,trip_id,name,username,color FROM members WHERE trip_id=? ORDER BY rowid')

@@ -26,6 +26,7 @@
     Download,
     Tag as TagIcon,
     CalendarDays,
+    MapPin,
     CircleCheck,
     Copy,
     Send
@@ -47,6 +48,7 @@
   import type { Expense, Tag, Payment } from '#lib/types.ts';
   import { allocate } from '#lib/money.ts';
   import { isPlaceVideo, maxPlaceVideoBytes, maxPlacePhotoBytes } from '#lib/place-media.ts';
+  import { buildLocationLinks } from '#lib/location-links.ts';
   import { departureDate } from '#lib/dates.ts';
   import type { PageData } from '../routes/trip/[id]/$types';
   let { data }: { data: Extract<PageData, { access: 'member' }> } = $props();
@@ -208,6 +210,9 @@
     end.setDate(end.getDate() + data.trip.nights);
     return `${start.toLocaleDateString('en', { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })}`;
   });
+  const locationLinks = $derived(
+    buildLocationLinks(data.trip.location_url, data.trip.location_resolved_url, data.trip.address)
+  );
   function open(name: string) {
     if (name === 'settings') settingsArrival = data.trip.start;
     message = '';
@@ -486,18 +491,45 @@
           >
         </div>
         <div class="trip-meta-row">
-          <p class="trip-subtitle">
-            <span><CalendarDays size={16} />{dateRange}</span><span class="dot-sep">·</span><span
-              >{data.trip.nights} nights</span
-            >{#if data.trip.house || data.trip.location_url}<span class="dot-sep">·</span
-              >{#if data.trip.location_url}<a
-                  class="location-link"
-                  href={data.trip.location_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  >{data.trip.house || 'Location'}<ArrowUpRight size={16} /></a
-                >{:else}<span>{data.trip.house}</span>{/if}{/if}
-          </p>
+          <div class="trip-subtitle">
+            <div class="trip-detail">
+              <CalendarDays size={16} />
+              <div class="trip-detail-value">
+                <span>{dateRange}</span><span class="dot-sep">·</span><span
+                  >{data.trip.nights} nights</span
+                >
+              </div>
+            </div>
+            {#if data.trip.house || data.trip.posting_url}
+              <div class="trip-detail">
+                <House size={16} />
+                <div class="trip-detail-value">
+                  {#if data.trip.posting_url}<a
+                      class="location-link"
+                      href={data.trip.posting_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >{data.trip.house || 'Posting link'}<ArrowUpRight size={16} /></a
+                    >{:else}<span>{data.trip.house}</span>{/if}
+                </div>
+              </div>
+            {/if}
+            {#if locationLinks.length || data.trip.address}
+              <div class="trip-detail">
+                <MapPin size={16} />
+                <div class="trip-detail-value">
+                  {#if locationLinks.length}{#each locationLinks as link, i}{#if i > 0}<span
+                          class="dot-sep">·</span
+                        >{/if}<a
+                        class="location-link"
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer">{link.label}<ArrowUpRight size={16} /></a
+                      >{/each}{:else}<span>{data.trip.address}</span>{/if}
+                </div>
+              </div>
+            {/if}
+          </div>
           <div class="name-list">
             {#each data.members as m}<NameBubble name={m.name} color={m.color} />{/each}
           </div>
@@ -1171,6 +1203,14 @@
     <label>Trip name<input name="name" value={data.trip.name} required maxlength="60" /></label
     ><label>House / place<input name="house" value={data.trip.house} maxlength="100" /></label>
     <label
+      >Posting link<input
+        type="url"
+        name="posting_url"
+        value={data.trip.posting_url}
+        maxlength="2048"
+      /></label
+    >
+    <label
       >Location link<input
         type="url"
         name="location_url"
@@ -1178,6 +1218,7 @@
         maxlength="2048"
       /></label
     >
+    <label>Text address<input name="address" value={data.trip.address} maxlength="300" /></label>
     <div class="form-grid">
       <label>Arrival<input type="date" name="start" bind:value={settingsArrival} required /></label
       ><label

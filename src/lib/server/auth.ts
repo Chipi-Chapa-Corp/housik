@@ -121,18 +121,24 @@ export function text(form: FormData, name: string, max = 100) {
   if (!value || value.length > max) throw new Error(`Check ${name}.`);
   return value;
 }
-export function locationUrl(form: FormData) {
-  const location = String(form.get('location_url') || '').trim();
-  if (location.length > 2048) throw new Error('Location link is too long.');
-  if (location) {
+export function optionalUrl(form: FormData, field: string, label: string) {
+  const value = String(form.get(field) || '').trim();
+  if (value.length > 2048) throw new Error(`${label} is too long.`);
+  if (value) {
     try {
-      const url = new URL(location);
+      const url = new URL(value);
       if (!['http:', 'https:'].includes(url.protocol)) throw new Error();
     } catch {
-      throw new Error('Enter an http or https location link.');
+      throw new Error(`Enter an http or https ${label.toLowerCase()}.`);
     }
   }
-  return location;
+  return value;
+}
+export function postingUrl(form: FormData) {
+  return optionalUrl(form, 'posting_url', 'Posting link');
+}
+export function locationUrl(form: FormData) {
+  return optionalUrl(form, 'location_url', 'Location link');
 }
 export function password(form: FormData) {
   const value = String(form.get('password') ?? '');

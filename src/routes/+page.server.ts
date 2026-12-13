@@ -5,12 +5,14 @@ import { tripNights } from '#lib/dates.ts';
 import {
   getSession,
   signIn,
+  postingUrl,
   locationUrl,
   rateLimit,
   text,
   validDate,
   logout
 } from '#lib/server/auth.ts';
+import { resolveMapLocationUrl } from '#lib/server/trip-location.ts';
 
 export const load: PageServerLoad = (event) => {
   const user = getSession(event);
@@ -62,13 +64,18 @@ export const actions: Actions = {
         start = validDate(text(f, 'start')),
         nights = tripNights(start, text(f, 'departure'));
       const currency = 'CZK';
+      const posting = postingUrl(f);
       const location = locationUrl(f);
+      const address = String(f.get('address') || '')
+        .trim()
+        .slice(0, 300);
       if (db.prepare('SELECT 1 FROM trips WHERE name=? COLLATE NOCASE').get(name))
         throw new Error('That trip name is taken.');
+      const resolvedLocation = location ? await resolveMapLocationUrl(location) : '';
       const tripId = id();
       db.transaction(() => {
         db.prepare(
-          'INSERT INTO trips(id,name,owner_id,house,start,nights,currency,location_url) VALUES(?,?,?,?,?,?,?,?)'
+          'INSERT INTO trips(id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
         ).run(
           tripId,
           name,
@@ -79,7 +86,10 @@ export const actions: Actions = {
           start,
           nights,
           currency,
-          location
+          posting,
+          location,
+          resolvedLocation,
+          address
         );
         db.prepare('INSERT INTO members VALUES(?,?,?,?,0)').run(
           id(),

@@ -10,8 +10,10 @@ import {
   logout,
   text,
   validDate,
+  postingUrl,
   locationUrl
 } from '#lib/server/auth.ts';
+import { resolveMapLocationUrl } from '#lib/server/trip-location.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
 import * as env from '$app/env/private';
 import { commitReceipt, commitReceipts, deleteReceipt } from '#lib/server/receipts.ts';
@@ -332,7 +334,7 @@ export const actions: Actions = {
         'UPDATE payments SET confirmed_at=NULL WHERE id=? AND trip_id=? AND confirmed_at=?'
       ).run(paymentId, s.trip_id, payment.confirmed_at);
   }),
-  settings: wrap((event, f) => {
+  settings: wrap(async (event, f) => {
     const s = requireSession(event),
       name = text(f, 'name', 60),
       start = validDate(text(f, 'start')),
@@ -341,13 +343,33 @@ export const actions: Actions = {
       db.prepare('SELECT 1 FROM trips WHERE name=? COLLATE NOCASE AND id!=?').get(name, s.trip_id)
     )
       throw new Error('That trip name is taken.');
+    const posting = postingUrl(f);
     const location = locationUrl(f);
-    db.prepare('UPDATE trips SET name=?,house=?,start=?,nights=?,location_url=? WHERE id=?').run(
+    const address = String(f.get('address') || '')
+      .trim()
+      .slice(0, 300);
+    const current = db
+      .prepare('SELECT location_url,location_resolved_url FROM trips WHERE id=?')
+      .get(s.trip_id) as { location_url: string; location_resolved_url: string };
+    const resolvedLocation =
+      location === current.location_url
+        ? current.location_resolved_url
+        : location
+          ? await resolveMapLocationUrl(location)
+          : '';
+    db.prepare(
+      'UPDATE trips SET name=?,house=?,start=?,nights=?,posting_url=?,location_url=?,location_resolved_url=?,address=? WHERE id=?'
+    ).run(
       name,
-      String(f.get('house') || '').slice(0, 100),
+      String(f.get('house') || '')
+        .trim()
+        .slice(0, 100),
       start,
       nights,
+      posting,
       location,
+      resolvedLocation,
+      address,
       s.trip_id
     );
   }),

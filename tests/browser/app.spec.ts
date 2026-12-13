@@ -42,6 +42,7 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   let dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Trip name').fill('Mountain weekend');
   await dialog.getByLabel('House / place').fill('The Pine House · Šumava');
+  await dialog.getByLabel('Posting link').fill('https://listings.example.com/pine-house');
   await dialog.getByLabel('Location link').fill('https://maps.example.com/pine-house');
   await dialog.getByLabel('Arrival').fill('2026-11-20');
   await expect(dialog.getByLabel('Nights', { exact: true })).toHaveCount(0);
@@ -60,24 +61,81 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   await expect(page.locator('.avatar')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'The Pine House · Šumava' })).toHaveAttribute(
     'href',
+    'https://listings.example.com/pine-house'
+  );
+  await expect(page.getByRole('link', { name: 'Location link' })).toHaveAttribute(
+    'href',
     'https://maps.example.com/pine-house'
   );
+  const detailRows = page.locator('.trip-detail');
+  await expect(detailRows).toHaveCount(3);
+  const datesBox = await detailRows.nth(0).boundingBox();
+  const houseBox = await detailRows.nth(1).boundingBox();
+  const locationBox = await detailRows.nth(2).boundingBox();
+  expect(houseBox!.y).toBeGreaterThan(datesBox!.y + datesBox!.height - 1);
+  expect(locationBox!.y).toBeGreaterThan(houseBox!.y + houseBox!.height - 1);
   await page.getByRole('button', { name: 'Trip settings' }).click();
   await expect(page.locator('dialog[open]')).toBeVisible();
   await expect(page.locator('dialog[open]').getByLabel('Departure')).toHaveValue('2026-11-23');
   await expect(page.locator('dialog[open]').getByLabel('Nights', { exact: true })).toHaveCount(0);
+  await expect(page.locator('dialog[open]').getByLabel('Posting link')).toHaveValue(
+    'https://listings.example.com/pine-house'
+  );
   await expect(page.locator('dialog[open]').getByLabel('Location link')).toHaveValue(
     'https://maps.example.com/pine-house'
   );
   await page
     .locator('dialog[open]')
+    .getByLabel('Posting link')
+    .fill('https://listings.example.com/cabin');
+  await page
+    .locator('dialog[open]')
     .getByLabel('Location link')
-    .fill('https://maps.example.com/cabin');
+    .fill('https://www.google.com/maps/place/Cabin/@50.0755,14.4378,17z');
+  await page.locator('dialog[open]').getByLabel('Text address').fill('Šumavská 12, Sušice');
   await page.locator('dialog[open]').getByRole('button', { name: 'Save trip' }).click();
   await expect(page.getByRole('link', { name: 'The Pine House · Šumava' })).toHaveAttribute(
     'href',
+    'https://listings.example.com/cabin'
+  );
+  await expect(
+    page.getByRole('link', { name: 'Google Maps (Šumavská 12, Sušice)' })
+  ).toHaveAttribute('href', 'https://www.google.com/maps/place/Cabin/@50.0755,14.4378,17z');
+  await expect(page.getByRole('link', { name: 'Mapy.cz', exact: true })).toHaveAttribute(
+    'href',
+    'https://mapy.com/fnc/v1/showmap?center=14.4378,50.0755&zoom=17&marker=true'
+  );
+  await page.screenshot({ path: 'test-results/trip-location-details.png', fullPage: true });
+  await page.getByRole('button', { name: 'Trip settings' }).click();
+  await page
+    .locator('dialog[open]')
+    .getByLabel('Location link')
+    .fill('https://mapy.cz/turisticka?x=14.4378&y=50.0755&z=16');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save trip' }).click();
+  await expect(page.getByRole('link', { name: 'Mapy.cz (Šumavská 12, Sušice)' })).toHaveAttribute(
+    'href',
+    'https://mapy.cz/turisticka?x=14.4378&y=50.0755&z=16'
+  );
+  await expect(page.getByRole('link', { name: 'Google Maps', exact: true })).toHaveAttribute(
+    'href',
+    'https://www.google.com/maps/search/?api=1&query=50.0755%2C14.4378'
+  );
+  await page.getByRole('button', { name: 'Trip settings' }).click();
+  await page
+    .locator('dialog[open]')
+    .getByLabel('Location link')
+    .fill('https://maps.example.com/cabin');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save trip' }).click();
+  await expect(page.getByRole('link', { name: 'Šumavská 12, Sušice' })).toHaveAttribute(
+    'href',
     'https://maps.example.com/cabin'
   );
+  await expect(page.getByRole('link', { name: 'Location link' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Trip settings' }).click();
+  await page.locator('dialog[open]').getByLabel('Location link').fill('');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save trip' }).click();
+  await expect(page.locator('.trip-detail').nth(2)).toContainText('Šumavská 12, Sušice');
+  await expect(page.locator('.trip-detail').nth(2).locator('a')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Invite', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'People', exact: true }).first().click();
   await page.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -699,6 +757,9 @@ test('all trip members can manage settings, invitations, expenses and tags', asy
     await dialog.getByLabel('Trip name', { exact: true }).fill('Shared permissions trip');
     await dialog.getByLabel('House / place', { exact: true }).fill('Shared cabin');
     await dialog
+      .getByLabel('Posting link', { exact: true })
+      .fill('https://listings.example.com/shared');
+    await dialog
       .getByLabel('Location link', { exact: true })
       .fill('https://maps.example.com/shared');
     await dialog.getByLabel('Arrival', { exact: true }).fill('2026-11-21');
@@ -708,6 +769,10 @@ test('all trip members can manage settings, invitations, expenses and tags', asy
       member.getByRole('heading', { name: 'Shared permissions trip', exact: true })
     ).toBeVisible();
     await expect(member.getByRole('link', { name: 'Shared cabin' })).toHaveAttribute(
+      'href',
+      'https://listings.example.com/shared'
+    );
+    await expect(member.getByRole('link', { name: 'Location link' })).toHaveAttribute(
       'href',
       'https://maps.example.com/shared'
     );
