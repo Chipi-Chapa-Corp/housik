@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign as cryptoSign } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import sharp from 'sharp';
 
 const calls = [];
 let activeScans = 0,
@@ -60,6 +61,27 @@ const provider = createServer(async (request, response) => {
   if (url.pathname === '/telegram/jwks.json') {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ keys: [telegramJwk] }));
+    return;
+  }
+
+  if (url.pathname.startsWith('/telegram/avatar/') && request.method === 'GET') {
+    const seed = Number(url.pathname.replace(/\D+/g, '')) || 1;
+    const png = await sharp({
+      create: {
+        width: 128,
+        height: 128,
+        channels: 3,
+        background: {
+          r: 70 + (seed % 110),
+          g: 90 + ((seed >> 4) % 100),
+          b: 110 + ((seed >> 8) % 100)
+        }
+      }
+    })
+      .png()
+      .toBuffer();
+    response.writeHead(200, { 'content-type': 'image/png' });
+    response.end(png);
     return;
   }
 
@@ -139,7 +161,8 @@ const provider = createServer(async (request, response) => {
       exp: now + 3600,
       nonce: entry.nonce,
       id: entry.telegramId,
-      name: entry.name
+      name: entry.name,
+      picture: `${issuer}/avatar/${entry.telegramId}.png`
     });
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(

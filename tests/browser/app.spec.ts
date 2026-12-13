@@ -53,6 +53,24 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   ).toBeVisible();
   await expect(page.locator('.trip-meta-row .name-bubble').first()).toBeVisible();
   await expect(page.locator('.trip-meta-row .name-bubble').first()).toHaveText(owner);
+  const avatar = page.locator('.trip-meta-row .name-bubble .name-avatar').first();
+  await expect(avatar).toBeVisible();
+  const avatarSrc = await avatar.getAttribute('src');
+  expect(avatarSrc).toMatch(/^\/avatar\/.+\?v=[a-f0-9]{12}$/);
+  await expect
+    .poll(() =>
+      avatar.evaluate(
+        (img: HTMLImageElement) =>
+          img.complete && img.naturalWidth === 96 && img.naturalHeight === 96
+      )
+    )
+    .toBe(true);
+  const anonymousContext = await browser.newContext();
+  try {
+    expect((await anonymousContext.request.get(avatarSrc!)).status()).toBe(401);
+  } finally {
+    await anonymousContext.close();
+  }
   await expect(page.locator('.avatar')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'The Pine House · Šumava' })).toHaveAttribute(
     'href',

@@ -44,7 +44,11 @@
   >
     <span class="selected-people">
       {#each chosen as tag}<span class="tag-pill">{tag.name}</span>{/each}
-      {#each chosenPeople as member}<NameBubble name={member.name} color={member.color} />{/each}
+      {#each chosenPeople as member}<NameBubble
+          name={member.name}
+          color={member.color}
+          avatar={member.avatar}
+        />{/each}
       {#if !chosenPeople.length && !chosen.length}Everyone{/if}</span
     ><ChevronDown size={20} />
   </button>
@@ -77,7 +81,7 @@
             value={member.id}
             bind:group={selectedMembers}
           />
-          <NameBubble name={member.name} color={member.color} />
+          <NameBubble name={member.name} color={member.color} avatar={member.avatar} />
         </label>{/each}
     </div>
   </fieldset>

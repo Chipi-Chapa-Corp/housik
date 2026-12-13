@@ -95,6 +95,7 @@
   type="button"
   role="combobox"
   class="name-bubble color-{(selected?.color ?? 0) % 6} member-picker"
+  class:has-avatar={Boolean(selected?.avatar)}
   aria-label={label}
   aria-expanded={expanded}
   aria-controls={`${id}-options`}
@@ -103,7 +104,14 @@
   onclick={() => (expanded ? close() : open())}
   onkeydown={keydown}
 >
-  <span>{selected?.name ?? ''}</span>{#if !disabled}<ChevronDown size={16} />{/if}
+  {#if selected?.avatar}<img
+      class="name-avatar"
+      src={selected.avatar}
+      alt=""
+      width="24"
+      height="24"
+      decoding="async"
+    />{/if}<span>{selected?.name ?? ''}</span>{#if !disabled}<ChevronDown size={16} />{/if}
 </button>
 <div
   bind:this={menu}
@@ -125,7 +133,8 @@
       class:active={active === index}
       tabindex="-1"
       onmouseenter={() => (active = index)}
-      onclick={() => choose(index)}><NameBubble name={member.name} color={member.color} /></button
+      onclick={() => choose(index)}
+      ><NameBubble name={member.name} color={member.color} avatar={member.avatar} /></button
     >
   {/each}
 </div>

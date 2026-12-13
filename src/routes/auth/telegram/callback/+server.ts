@@ -1,7 +1,10 @@
 import { redirect } from '@sveltejs/kit';
+import * as env from '$app/env/private';
 import { signInWithTelegram } from '#lib/server/auth.ts';
+import { avatarDirectory, syncUserAvatar } from '#lib/server/avatars.ts';
+import { db } from '#lib/server/db.ts';
 import { telegramOAuth } from '#lib/server/telegram.ts';
-import { TelegramAuthError } from '#lib/server/telegram-auth.ts';
+import { TelegramAuthError, type TelegramProfile } from '#lib/server/telegram-auth.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
@@ -9,7 +12,7 @@ export const GET: RequestHandler = async (event) => {
   event.cookies.delete('housik-tg-oauth', { path: '/auth/telegram' });
   event.setHeaders({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
 
-  let result: { profile: { telegramId: string; name: string }; nextPath: string };
+  let result: { profile: TelegramProfile; nextPath: string };
   try {
     result = await telegramOAuth.callback({
       state: event.url.searchParams.get('state') || '',
@@ -25,6 +28,13 @@ export const GET: RequestHandler = async (event) => {
     redirect(303, `${fallback.pathname}${fallback.search}`);
   }
 
-  signInWithTelegram(event, result.profile);
+  const user = signInWithTelegram(event, result.profile);
+  await syncUserAvatar({
+    db,
+    dir: avatarDirectory(env.DATABASE_PATH),
+    userId: user.id,
+    pictureUrl: result.profile.picture,
+    extraOrigin: env.TELEGRAM_OAUTH_ISSUER
+  });
   redirect(303, result.nextPath);
 };

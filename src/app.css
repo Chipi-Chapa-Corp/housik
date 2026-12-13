@@ -3520,3 +3520,18 @@ body:has(dialog.image-viewer[open]) .toast[popover] {
 .location-link svg {
   flex-shrink: 0;
 }
+
+.name-bubble {
+  gap: 7px;
+}
+.name-bubble.has-avatar {
+  padding-left: 5px;
+}
+.name-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+}

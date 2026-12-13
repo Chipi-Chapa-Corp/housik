@@ -1,8 +1,15 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { error, redirect, type RequestEvent } from '@sveltejs/kit';
 import { db, id } from './db';
+import { avatarUrl } from './avatars';
 import type { TelegramProfile } from './telegram-auth';
-export type User = { id: string; username: string; name: string; telegram_id: string | null };
+export type User = {
+  id: string;
+  username: string;
+  name: string;
+  telegram_id: string | null;
+  avatar: string;
+};
 export type Session = {
   trip_id: string;
   member_id: string | null;
@@ -13,13 +20,28 @@ const digest = (token: string) => createHash('sha256').update(token).digest('hex
 export function getSession(event: RequestEvent): User | undefined {
   const token = event.cookies.get('housik');
   if (!token) return;
-  const session = db
+  const row = db
     .prepare(
-      'SELECT u.id,u.username,u.name,u.telegram_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?'
+      'SELECT u.id,u.username,u.name,u.telegram_id,u.avatar_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?'
     )
-    .get(digest(token)) as User | undefined;
-  if (session) setCookie(event, token);
-  return session;
+    .get(digest(token)) as
+    | {
+        id: string;
+        username: string;
+        name: string;
+        telegram_id: string | null;
+        avatar_version: string | null;
+      }
+    | undefined;
+  if (!row) return;
+  setCookie(event, token);
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.name,
+    telegram_id: row.telegram_id,
+    avatar: avatarUrl(row.id, row.avatar_version)
+  };
 }
 function setCookie(event: RequestEvent, token: string) {
   event.cookies.set('housik', token, {
@@ -40,8 +62,9 @@ export function signInWithTelegram(event: RequestEvent, profile: TelegramProfile
   const username = `tg:${telegramId}`;
   const name = profile.name.trim().slice(0, 60) || `Telegram ${telegramId}`;
   const user = db.transaction(() => {
-    const existing = db.prepare('SELECT id FROM users WHERE telegram_id=?').get(telegramId) as
-      { id: string } | undefined;
+    const existing = db
+      .prepare('SELECT id,avatar_version FROM users WHERE telegram_id=?')
+      .get(telegramId) as { id: string; avatar_version: string } | undefined;
     if (existing) {
       db.prepare('UPDATE users SET name=?,username=? WHERE id=?').run(name, username, existing.id);
       db.prepare('UPDATE members SET name=?,username=? WHERE user_id=?').run(
@@ -49,7 +72,13 @@ export function signInWithTelegram(event: RequestEvent, profile: TelegramProfile
         username,
         existing.id
       );
-      return { id: existing.id, username, name, telegram_id: telegramId };
+      return {
+        id: existing.id,
+        username,
+        name,
+        telegram_id: telegramId,
+        avatar: avatarUrl(existing.id, existing.avatar_version)
+      };
     }
     const userId = id();
     db.prepare('INSERT INTO users(id,username,password,name,telegram_id) VALUES(?,?,?,?,?)').run(
@@ -59,7 +88,7 @@ export function signInWithTelegram(event: RequestEvent, profile: TelegramProfile
       name,
       telegramId
     );
-    return { id: userId, username, name, telegram_id: telegramId };
+    return { id: userId, username, name, telegram_id: telegramId, avatar: '' };
   })();
   createSession(event, user.id);
   return user;

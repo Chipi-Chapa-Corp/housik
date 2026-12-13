@@ -30,6 +30,7 @@ export const AUTH_ERRORS: Record<string, string> = {
 export type TelegramProfile = {
   telegramId: string;
   name: string;
+  picture?: string;
 };
 
 export class TelegramAuthError extends Error {
@@ -284,9 +285,14 @@ export function createTelegramOAuth(config: TelegramOAuthConfig) {
     }
 
     const telegramId = extractTelegramId(payload);
+    const picture =
+      typeof payload.picture === 'string' && payload.picture.trim()
+        ? payload.picture.trim()
+        : undefined;
     return {
       telegramId,
-      name: extractTelegramName(payload, telegramId)
+      name: extractTelegramName(payload, telegramId),
+      ...(picture ? { picture } : {})
     };
   }
 

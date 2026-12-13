@@ -1,7 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
 import Database from 'better-sqlite3';
+import {
+  avatarUrl,
+  isAllowedAvatarUrl,
+  migrateAvatars,
+  readAvatarFile,
+  syncUserAvatar
+} from '../src/lib/server/avatars';
 import {
   createTelegramOAuth,
   INITIAL_TELEGRAM_IDS,
@@ -208,7 +219,8 @@ test('Telegram OIDC verifies PKCE, Basic auth, RS256/ES256 signatures, claims, r
         nonce: nonce1,
         id: 849670500,
         name: 'Artem Kit',
-        preferred_username: 'kitkat'
+        preferred_username: 'kitkat',
+        picture: 'https://cdn4.telesco.pe/file/avatar.jpg'
       }
     );
 
@@ -219,7 +231,11 @@ test('Telegram OIDC verifies PKCE, Basic auth, RS256/ES256 signatures, claims, r
       oauthError: ''
     });
     assert.deepEqual(callback1, {
-      profile: { telegramId: '849670500', name: 'Artem Kit' },
+      profile: {
+        telegramId: '849670500',
+        name: 'Artem Kit',
+        picture: 'https://cdn4.telesco.pe/file/avatar.jpg'
+      },
       nextPath: '/trip/abc'
     });
 
@@ -323,5 +339,72 @@ test('Telegram OIDC verifies PKCE, Basic auth, RS256/ES256 signatures, claims, r
     );
   } finally {
     db.close();
+  }
+});
+
+test('syncUserAvatar validates Telegram hosts, resizes to 96x96 WebP, versions by hash, and clears removed avatars', async () => {
+  assert.equal(isAllowedAvatarUrl('https://cdn4.telesco.pe/file/abc.jpg'), true);
+  assert.equal(isAllowedAvatarUrl('https://t.me/i/userpic/320/test.jpg'), true);
+  assert.equal(isAllowedAvatarUrl('http://cdn4.telesco.pe/file/abc.jpg'), false);
+  assert.equal(isAllowedAvatarUrl('https://evil.example/avatar.jpg'), false);
+  assert.equal(
+    isAllowedAvatarUrl(
+      'http://127.0.0.1:4555/telegram/avatar/1.png',
+      'http://127.0.0.1:4555/telegram'
+    ),
+    true
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), 'housik-avatars-'));
+  const db = new Database(':memory:');
+  try {
+    db.exec(
+      "CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT); INSERT INTO users VALUES ('u1', 'Artem');"
+    );
+    migrateAvatars(db);
+
+    const png = await sharp({
+      create: { width: 200, height: 120, channels: 3, background: { r: 64, g: 120, b: 180 } }
+    })
+      .png()
+      .toBuffer();
+
+    const version = await syncUserAvatar({
+      db,
+      dir,
+      userId: 'u1',
+      pictureUrl: 'https://cdn4.telesco.pe/file/artem.png',
+      fetcher: async () =>
+        new Response(new Uint8Array(png), { status: 200, headers: { 'content-type': 'image/png' } })
+    });
+    assert.match(version, /^[a-f0-9]{12}$/);
+    assert.equal(avatarUrl('u1', version), `/avatar/u1?v=${version}`);
+
+    const saved = readAvatarFile(dir, 'u1');
+    assert.ok(saved);
+    const meta = await sharp(saved).metadata();
+    assert.equal(meta.format, 'webp');
+    assert.equal(meta.width, 96);
+    assert.equal(meta.height, 96);
+
+    // Unsafe URLs are ignored and keep the existing cached avatar.
+    const kept = await syncUserAvatar({
+      db,
+      dir,
+      userId: 'u1',
+      pictureUrl: 'http://127.0.0.1:8080/internal.png',
+      fetcher: async () => {
+        throw new Error('Should not fetch disallowed URL');
+      }
+    });
+    assert.equal(kept, version);
+
+    // Clearing the Telegram photo removes the cached file and clears avatar_version.
+    const cleared = await syncUserAvatar({ db, dir, userId: 'u1', pictureUrl: undefined });
+    assert.equal(cleared, '');
+    assert.equal(readAvatarFile(dir, 'u1'), null);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

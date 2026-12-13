@@ -393,9 +393,17 @@
 {#snippet paymentRow(payment: Payment)}
   <div class="payment-row" data-state={payment.confirmed_at === null ? 'pending' : 'paid'}>
     <div class="payment-parties">
-      <NameBubble name={person(payment.from_id).name} color={person(payment.from_id).color} />
+      <NameBubble
+        name={person(payment.from_id).name}
+        color={person(payment.from_id).color}
+        avatar={person(payment.from_id).avatar}
+      />
       <ArrowRight size={18} />
-      <NameBubble name={person(payment.to_id).name} color={person(payment.to_id).color} />
+      <NameBubble
+        name={person(payment.to_id).name}
+        color={person(payment.to_id).color}
+        avatar={person(payment.to_id).avatar}
+      />
     </div>
     <strong
       class="payment-amount"
@@ -460,7 +468,7 @@
     </nav>
     <div class="sidebar-bottom">
       <div class="profile">
-        <NameBubble name={data.session.user.name} color={0} />
+        <NameBubble name={data.session.user.name} color={0} avatar={data.session.user.avatar} />
         <form method="POST" action="?/logout">
           <button class="icon-btn" aria-label="Sign out"><LogOut size={16} /></button>
         </form>
@@ -531,7 +539,11 @@
             {/if}
           </div>
           <div class="name-list">
-            {#each data.members as m}<NameBubble name={m.name} color={m.color} />{/each}
+            {#each data.members as m}<NameBubble
+                name={m.name}
+                color={m.color}
+                avatar={m.avatar}
+              />{/each}
           </div>
         </div>
       </header>
@@ -668,6 +680,7 @@
                   ><NameBubble
                     name={person(receipt?.uploader_id ?? expense.payer_id).name}
                     color={person(receipt?.uploader_id ?? expense.payer_id).color}
+                    avatar={person(receipt?.uploader_id ?? expense.payer_id).avatar}
                   /></span
                 ><strong class="expense-total"
                   >{money(row.items.reduce((sum, item) => sum + item.amount, 0))}</strong
@@ -696,7 +709,11 @@
         <div class="people-grid">
           {#each data.ledger as row}<article class="person-card">
               <div class="person-card-top">
-                <NameBubble name={person(row.id).name} color={person(row.id).color} />
+                <NameBubble
+                  name={person(row.id).name}
+                  color={person(row.id).color}
+                  avatar={person(row.id).avatar}
+                />
                 <span class="person-status" class:positive={row.net > 0}
                   >{row.net === 0 ? 'All square' : row.net > 0 ? 'Gets back' : 'Owes'}</span
                 >
@@ -734,10 +751,16 @@
             <div class="panel-title"><h3>Unpaid</h3></div>
             {#each data.settlement.transfers as t}<div class="transfer-row">
                 <div class="transfer-people">
-                  <NameBubble name={person(t.from).name} color={person(t.from).color} /><ArrowRight
-                    size={18}
+                  <NameBubble
+                    name={person(t.from).name}
+                    color={person(t.from).color}
+                    avatar={person(t.from).avatar}
+                  /><ArrowRight size={18} />
+                  <NameBubble
+                    name={person(t.to).name}
+                    color={person(t.to).color}
+                    avatar={person(t.to).avatar}
                   />
-                  <NameBubble name={person(t.to).name} color={person(t.to).color} />
                 </div>
                 <strong class="transfer-amount">
                   {@render balanceAmount(
@@ -804,6 +827,7 @@
                   Uploaded by <NameBubble
                     name={person(receipt.uploader_id).name}
                     color={person(receipt.uploader_id).color}
+                    avatar={person(receipt.uploader_id).avatar}
                   />
                 </p>
                 <div class="receipt-card-bottom">
@@ -1008,6 +1032,7 @@
         <span>Paid by</span><NameBubble
           name={person(current.payer_id).name}
           color={person(current.payer_id).color}
+          avatar={person(current.payer_id).avatar}
         /><span>{current.date}</span>
       </div>
       {#if current.note}<p>{current.note}</p>{/if}
@@ -1018,6 +1043,7 @@
           <NameBubble
             name={m.name}
             color={m.color}
+            avatar={m.avatar}
           />{#if current.choices.find((c) => c.member_id === m.id)?.mode === 'full'}<span
               class="tag-pill">Full share</span
             >{:else if current.choices.find((c) => c.member_id === m.id)?.mode === 'extra'}<span
@@ -1132,6 +1158,7 @@
           >{#each t.members as member}<NameBubble
               name={person(member).name}
               color={person(member).color}
+              avatar={person(member).avatar}
             />{/each}
           <Pencil size={13} /></span
         ></button
@@ -1169,7 +1196,7 @@
               name="members"
               value={m.id}
               checked={!editingTag || editingTag.members.includes(m.id)}
-            /><NameBubble name={m.name} color={m.color} /></label
+            /><NameBubble name={m.name} color={m.color} avatar={m.avatar} /></label
           >{/each}
       </fieldset>{/key}{#if message}<p class="form-error" role="alert">{message}</p>{/if}
     <div class="modal-actions">
@@ -1275,9 +1302,11 @@
         <NameBubble
           name={person(pendingPayment.from_id).name}
           color={person(pendingPayment.from_id).color}
+          avatar={person(pendingPayment.from_id).avatar}
         /><ArrowRight size={18} /><NameBubble
           name={person(pendingPayment.to_id).name}
           color={person(pendingPayment.to_id).color}
+          avatar={person(pendingPayment.to_id).avatar}
         />
       </div>
       <strong>{money(pendingPayment.amount)}</strong>

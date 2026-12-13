@@ -31,7 +31,13 @@
     width = $state(240),
     maxHeight = $state(260);
   const chosen = $derived(members.filter((member) => selected.includes(member.id)));
-  type Option = { id: string; name: string; color?: number; kind: 'all' | 'member' | 'tag' };
+  type Option = {
+    id: string;
+    name: string;
+    color?: number;
+    avatar?: string;
+    kind: 'all' | 'member' | 'tag';
+  };
   const chosenTags = $derived(tags.filter((tag) => selectedTags.includes(tag.id)));
   const options = $derived<Option[]>([
     ...(!query ? [{ id: '__all', name: 'Everyone', kind: 'all' as const }] : []),
@@ -145,7 +151,19 @@
       </span>
     {/each}
     {#each chosen as member (member.id)}
-      <span class="name-bubble member-chip color-{member.color % 6}" title={member.name}>
+      <span
+        class="name-bubble member-chip color-{member.color % 6}"
+        class:has-avatar={Boolean(member.avatar)}
+        title={member.name}
+      >
+        {#if member.avatar}<img
+            class="name-avatar"
+            src={member.avatar}
+            alt=""
+            width="24"
+            height="24"
+            decoding="async"
+          />{/if}
         <span class="chip-name">{member.name}</span>
         <button
           type="button"
@@ -219,7 +237,11 @@
         >
           {#if member.kind === 'all'}<span>Everyone</span>{:else if member.kind === 'tag'}<span
               class="tag-pill">{member.name}</span
-            >{:else}<NameBubble name={member.name} color={member.color} />{/if}
+            >{:else}<NameBubble
+              name={member.name}
+              color={member.color}
+              avatar={member.avatar}
+            />{/if}
           {#if checked}<Check size={16} aria-hidden="true" />{/if}
         </button>
       {:else}<p>No matches</p>{/each}
@@ -256,6 +278,10 @@
     gap: 4px;
     max-width: 100%;
     padding: 4px 6px;
+  }
+  .member-chip.has-avatar {
+    gap: 6px;
+    padding-left: 4px;
   }
   .chip-name {
     min-width: 0;

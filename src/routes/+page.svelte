@@ -72,7 +72,7 @@
           }}><Plus size={16} />New trip</button
         >
         <div class="header-right">
-          <NameBubble name={data.user.name} />
+          <NameBubble name={data.user.name} avatar={data.user.avatar} />
           <form method="POST" action="?/logout">
             <button class="icon-btn" aria-label="Sign out"><LogOut size={20} /></button>
           </form>

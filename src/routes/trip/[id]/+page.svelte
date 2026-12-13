@@ -36,7 +36,9 @@
         <h1>{data.access === 'signin' ? `Sign in · ${tripName}` : tripName}</h1>
         {#if data.access === 'join'}
           <form method="POST" action="?/join" use:enhance={submit} class="stack">
-            <div class="invite-user"><NameBubble name={data.user.name} /></div>
+            <div class="invite-user">
+              <NameBubble name={data.user.name} avatar={data.user.avatar} />
+            </div>
             {#if message}<p class="form-error" role="alert">{message}</p>{/if}
             <button class="btn primary full" disabled={busy}
               >{busy ? 'Joining…' : 'Join trip'}<ArrowRight size={16} /></button

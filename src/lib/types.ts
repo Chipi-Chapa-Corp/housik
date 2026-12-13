@@ -1,4 +1,11 @@
-export type Member = { id: string; trip_id: string; name: string; username: string; color: number };
+export type Member = {
+  id: string;
+  trip_id: string;
+  name: string;
+  username: string;
+  color: number;
+  avatar?: string;
+};
 export type Tag = { id: string; trip_id: string; name: string; members: string[] };
 export type Choice = {
   member_id: string;

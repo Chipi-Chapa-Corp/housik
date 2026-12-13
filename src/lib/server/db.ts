@@ -10,6 +10,7 @@ import { migrateGooglePhotos } from './google-photos-schema';
 import { migratePlacePhotoDates, orderedPlacePhotos } from './place-photo-dates';
 import { migrateTripLocation } from './trip-location';
 import { migrateTelegramAuth } from './telegram-auth';
+import { avatarUrl, migrateAvatars } from './avatars';
 import type { Expense, Member, Tag, Payment } from '#lib/types.ts';
 
 const path = resolve(env.DATABASE_PATH || './data/housik.sqlite');
@@ -115,6 +116,7 @@ migrateGooglePhotos(db);
 migratePlacePhotoDates(db);
 migrateTripLocation(db);
 migrateTelegramAuth(db);
+migrateAvatars(db);
 export const id = () => randomUUID();
 export const today = () => new Date().toISOString().slice(0, 10);
 export type Trip = {
@@ -135,9 +137,21 @@ export function tripData(tripId: string) {
       'SELECT id,name,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
     )
     .get(tripId) as Trip;
-  const members = db
-    .prepare('SELECT id,trip_id,name,username,color FROM members WHERE trip_id=? ORDER BY rowid')
-    .all(tripId) as Member[];
+  const members = (
+    db
+      .prepare(
+        `SELECT m.id,m.trip_id,m.name,m.username,m.color,m.user_id,u.avatar_version
+         FROM members m LEFT JOIN users u ON u.id=m.user_id WHERE m.trip_id=? ORDER BY m.rowid`
+      )
+      .all(tripId) as (Member & { user_id: string | null; avatar_version: string | null })[]
+  ).map(({ id, trip_id, name, username, color, user_id, avatar_version }) => ({
+    id,
+    trip_id,
+    name,
+    username,
+    color,
+    avatar: avatarUrl(user_id, avatar_version)
+  }));
   const tags = (
     db.prepare('SELECT * FROM tags WHERE trip_id=? ORDER BY rowid').all(tripId) as Omit<
       Tag,
