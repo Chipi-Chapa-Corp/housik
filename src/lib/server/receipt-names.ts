@@ -1,25 +1,38 @@
 import type Database from 'better-sqlite3';
 
 export function nextReceiptName(db: Database.Database, tripId: string, uploaderId: string) {
-  const { username } = db.prepare('SELECT username FROM members WHERE id=?').get(uploaderId) as {
-    username: string;
-  };
-  const { maximum } = db
+  const columns = db.prepare('PRAGMA table_info(members)').all() as { name: string }[];
+  const hasName = columns.some((column) => column.name === 'name');
+  const hasUserId = columns.some((column) => column.name === 'user_id');
+  const member = db
     .prepare(
-      `
+      `SELECT username${hasName ? ',name' : ''}${hasUserId ? ',user_id' : ''} FROM members WHERE id=?`
+    )
+    .get(uploaderId) as { username: string; name?: string; user_id?: string | null };
+  const label = (member.name || member.username).trim();
+  const { maximum } = member.user_id
+    ? (db
+        .prepare(
+          `
+    SELECT COALESCE(MAX(r.sequence),0) AS maximum FROM receipts r
+    JOIN members m ON m.id=r.uploader_id WHERE m.user_id=?
+  `
+        )
+        .get(member.user_id) as { maximum: number })
+    : (db
+        .prepare(
+          `
     SELECT COALESCE(MAX(r.sequence),0) AS maximum FROM receipts r
     JOIN members m ON m.id=r.uploader_id WHERE m.username=? COLLATE NOCASE
   `
-    )
-    .get(username) as { maximum: number };
+        )
+        .get(member.username) as { maximum: number });
   let sequence = maximum + 1;
   while (
-    db
-      .prepare('SELECT 1 FROM tags WHERE trip_id=? AND name=?')
-      .get(tripId, `${username} ${sequence}`)
+    db.prepare('SELECT 1 FROM tags WHERE trip_id=? AND name=?').get(tripId, `${label} ${sequence}`)
   )
     sequence++;
-  return { name: `${username} ${sequence}`, sequence };
+  return { name: `${label} ${sequence}`, sequence };
 }
 
 export function migrateReceiptNames(db: Database.Database) {

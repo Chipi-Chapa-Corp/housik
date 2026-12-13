@@ -1,4 +1,9 @@
-import { createFixtureTrip, selectTripTab, selectPaymentMember } from './fixtures';
+import {
+  createFixtureTrip,
+  loginWithTelegram,
+  selectTripTab,
+  selectPaymentMember
+} from './fixtures';
 import { test, expect, type Page } from '@playwright/test';
 
 async function close(page: Page) {
@@ -6,11 +11,7 @@ async function close(page: Page) {
 }
 
 test('EUR amounts stay editable in EUR while ledger totals use CZK', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await page.getByLabel('Name', { exact: true }).fill('Currency tester');
-  await page.getByLabel('Password', { exact: true }).fill('currency-test-password');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await loginWithTelegram(page, 'Currency tester');
   await createFixtureTrip(page, { purchase: true });
   const tripPath = new URL(page.url()).pathname;
 

@@ -1,16 +1,15 @@
-import { createFixtureTrip, selectTripTab, selectPaymentMember } from './fixtures';
+import {
+  createFixtureTrip,
+  loginWithTelegram,
+  selectTripTab,
+  selectPaymentMember
+} from './fixtures';
 import { test, expect, type Page } from '@playwright/test';
 import { exercisePlacePhotos, placePhotoFixture } from './place-photos';
 const owner = 'Álex Novák! +'.padEnd(20, '!'),
   guest = 'Jamie O’Neil & Co.';
-const pass = 'weekend-test-password';
-async function login(page: Page, name: string) {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await expect(page.getByLabel('Name', { exact: true })).toHaveAttribute('maxlength', '20');
-  await page.getByLabel('Name', { exact: true }).fill(name);
-  await page.getByLabel('Password', { exact: true }).fill(pass);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+async function login(page: Page, name: string, telegramId?: string) {
+  await loginWithTelegram(page, name, { telegramId });
   await expect(page.locator('.trips-home')).toBeVisible();
   await expect(page.locator('.home-shell .brand')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Trips', exact: true })).toHaveCount(0);
@@ -28,10 +27,6 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   await page.goto('/');
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
   await page.screenshot({ path: 'test-results/signin-desktop.png', fullPage: true });
-  const tooLong = await page.request.post('/?/login', {
-    form: { name: 'a'.repeat(21), password: pass }
-  });
-  expect(tooLong.status()).toBe(400);
   await login(page, owner);
   const cookies = await page.context().cookies();
   expect(cookies.find((c) => c.name === 'housik')?.httpOnly).toBe(true);
@@ -145,9 +140,15 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   });
   expect(tooLongInvite.status()).toBe(400);
   await expect(dialog.getByLabel('Name', { exact: true })).toHaveAttribute('maxlength', '20');
-  await dialog.getByLabel('Name', { exact: true }).fill(guest);
-  await dialog.getByRole('button', { name: 'Invite to trip' }).click();
-  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await close(page);
+  const guestContext = await browser.newContext();
+  const gp = await guestContext.newPage();
+  await login(gp, guest);
+  await gp.goto(tripUrl);
+  await gp.getByRole('button', { name: 'Join trip', exact: true }).click();
+  await expect(gp).toHaveURL(tripUrl);
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
   await page.getByRole('button', { name: 'Expenses', exact: true }).first().click();
   await page.getByRole('button', { name: 'Add expense', exact: true }).click();
   dialog = page.locator('dialog[open]');
@@ -178,9 +179,7 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   await selectTripTab(page, 'Home');
   await expect(page.locator('.stats')).toContainText('780,00');
   await selectTripTab(page, 'Expenses');
-  const guestContext = await browser.newContext();
-  const gp = await guestContext.newPage();
-  await login(gp, guest);
+  await gp.goto('/');
   await gp.getByRole('link', { name: new RegExp('Mountain weekend') }).click();
   await expect(gp).toHaveURL(tripUrl);
   await selectTripTab(gp, 'Expenses');
@@ -575,7 +574,7 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   // Settlement actions and recording payments are limited to your own transfers.
   await page.goto('/');
   const permissions = await createFixtureTrip(page, { purchase: true });
-  await page.request.post(`${permissions.path}?/member`, { form: { name: guest } });
+  await guestContext.request.post(`${permissions.path}?/join`, { form: {} });
   await page.reload();
   await selectTripTab(page, 'Settle up');
   await expect(page.locator('.transfer-row')).toHaveCount(3);
@@ -747,10 +746,9 @@ test('all trip members can manage settings, invitations, expenses and tags', asy
           await memberContext.request.post(`${tripPath}?/${action}`, { form: { id: 'other-trip' } })
         ).status()
       ).toBe(403);
-    expect(
-      (await page.request.post(`${tripPath}?/member`, { form: { name: 'Shared member' } })).status()
-    ).toBe(200);
     await member.goto(tripPath);
+    await expect(member.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await member.getByRole('button', { name: 'Join trip', exact: true }).click();
     await expect(member.locator('html[data-hydrated=true]')).toHaveCount(1);
     await member.getByRole('button', { name: 'Trip settings', exact: true }).click();
     dialog = member.locator('dialog[open]');

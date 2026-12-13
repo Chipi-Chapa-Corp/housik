@@ -1,14 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createFixtureTrip } from './fixtures';
+import { createFixtureTrip, loginWithTelegram } from './fixtures';
 
 async function login(page: Page, name: string) {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await page.getByLabel('Name', { exact: true }).fill(name);
-  await page.getByLabel('Password', { exact: true }).fill('test-google-password');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await loginWithTelegram(page, name);
   await expect(page.getByRole('button', { name: 'New trip', exact: true })).toBeVisible();
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
 }

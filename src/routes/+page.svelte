@@ -1,7 +1,15 @@
 <script lang="ts">
   import { enhance, type SubmitFunction } from '$app/forms';
   import { goto, refreshAll } from '$app/navigation';
-  import { ArrowUpRight, ArrowRight, Plus, LogOut, CalendarDays, Users } from '@lucide/svelte';
+  import {
+    ArrowUpRight,
+    ArrowRight,
+    Plus,
+    LogOut,
+    CalendarDays,
+    Users,
+    Send
+  } from '@lucide/svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
   import { departureDate } from '#lib/dates.ts';
@@ -41,22 +49,16 @@
     <main class="auth-main">
       <section class="signin-card">
         <h1>Sign in</h1>
-        <form method="POST" action="?/login" use:enhance={submit} class="stack">
-          <label>Name<input name="name" autocomplete="username" required maxlength="20" /></label
-          ><label
-            >Password<input
-              type="password"
-              name="password"
-              autocomplete="current-password"
-              minlength="8"
-              maxlength="128"
-              required
-            /></label
-          >{#if error}<p class="form-error" role="alert">{error}</p>{/if}<button
-            class="btn primary full"
-            disabled={busy}>{busy ? 'Signing in…' : 'Continue'}<ArrowRight size={16} /></button
-          >
-        </form>
+        <div class="stack">
+          {#if data.authError}<p class="form-error" role="alert">{data.authError}</p>{/if}
+          {#if data.telegramConfigured}
+            <a class="btn primary full" href="/auth/telegram/start" data-sveltekit-reload>
+              <Send size={16} />Continue with Telegram
+            </a>
+          {:else}
+            <p class="form-error" role="alert">Telegram sign-in is not configured.</p>
+          {/if}
+        </div>
       </section>
     </main>
   {:else}

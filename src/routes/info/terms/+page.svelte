@@ -3,9 +3,9 @@
 <h1>Terms of use</h1>
 <p>Housik is a shared trip-recording service. These terms apply when you use the app.</p>
 <p>
-  Use an account you are authorized to use and keep its password private. Enter information
-  accurately and upload only content you have permission to share with the trip’s participants.
-  Respect other participants’ privacy and do not use the service for unlawful activity.
+  Sign in with a Telegram account you are authorized to use. Enter information accurately and upload
+  only content you have permission to share with the trip’s participants. Respect other
+  participants’ privacy and do not use the service for unlawful activity.
 </p>
 <p>
   Trip members can view shared trip information and manage shared records, including gallery photos.

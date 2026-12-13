@@ -1,14 +1,10 @@
-import { createFixtureTrip } from './fixtures';
+import { createFixtureTrip, loginWithTelegram } from './fixtures';
 import { test, expect } from '@playwright/test';
 
 test('Share with lists tags above people and preserves combined, person-only and Everyone shares', async ({
   page
 }) => {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await page.getByLabel('Name', { exact: true }).fill('Shares owner');
-  await page.getByLabel('Password', { exact: true }).fill('shares-test-password');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await loginWithTelegram(page, 'Shares owner');
   await createFixtureTrip(page);
   await page.getByRole('button', { name: 'Add expense', exact: true }).click();
   const dialog = page.locator('dialog[open]');

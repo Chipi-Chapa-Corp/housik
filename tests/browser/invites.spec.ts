@@ -1,28 +1,27 @@
 import { test, expect, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { join } from 'node:path';
-import { createFixtureTrip, selectTripTab } from './fixtures';
+import { createFixtureTrip, loginWithTelegram, selectTripTab, telegramIdFor } from './fixtures';
 
-async function login(page: Page, name: string) {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await page.getByLabel('Name', { exact: true }).fill(name);
-  await page.getByLabel('Password', { exact: true }).fill('invitation-password');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+async function login(page: Page, name: string, telegramId?: string) {
+  await loginWithTelegram(page, name, { telegramId });
   await expect(page.getByRole('button', { name: 'New trip', exact: true })).toBeVisible();
 }
-function membership(trip: string, username: string) {
+
+function membershipByTelegram(trip: string, telegramId: string) {
   const db = new Database(join(process.env.HOUSIK_TEST_DIR!, 'housik.sqlite'), { readonly: true });
   try {
     return db
-      .prepare('SELECT id FROM members WHERE trip_id=? AND username=? COLLATE NOCASE')
-      .all(trip, username);
+      .prepare(
+        'SELECT m.id,m.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? AND u.telegram_id=?'
+      )
+      .all(trip, telegramId) as { id: string; name: string }[];
   } finally {
     db.close();
   }
 }
 
-test('shared links show join or trip sign-in, filter names and only expose trip data after joining', async ({
+test('shared links use Telegram sign-in, hide private trip data before joining, and sync Telegram names', async ({
   page,
   browser
 }) => {
@@ -33,7 +32,8 @@ test('shared links show join or trip sign-in, filter names and only expose trip 
   const signedOutContext = await browser.newContext();
   try {
     const visitor = await visitorContext.newPage();
-    await login(visitor, 'Existing visitor');
+    const visitorTelegramId = telegramIdFor('Existing visitor');
+    await login(visitor, 'Existing visitor', visitorTelegramId);
     const invitation = await visitor.goto(fixture.path);
     expect(invitation!.status()).toBe(200);
     await expect(visitor.locator('html[data-hydrated=true]')).toHaveCount(1);
@@ -67,24 +67,21 @@ test('shared links show join or trip sign-in, filter names and only expose trip 
           await visitor.request.post(`${fixture.path}?/join`, { form: {}, maxRedirects: 0 })
         ).status()
       ).toBe(200);
-    expect(membership(tripId, 'Existing visitor')).toHaveLength(1);
+    expect(membershipByTelegram(tripId, visitorTelegramId)).toHaveLength(1);
     await visitor.reload();
     await expect(visitor.getByRole('button', { name: 'Join trip', exact: true })).toHaveCount(0);
     await selectTripTab(visitor, 'Expenses');
     await expect(visitor.getByRole('button', { name: 'Add expense', exact: true })).toBeVisible();
 
     const signedOut = await signedOutContext.newPage();
-    await signedOut.goto(fixture.path);
+    const signedOutResponse = await signedOut.goto(fixture.path);
     await expect(signedOut.locator('html[data-hydrated=true]')).toHaveCount(1);
     await expect(
       signedOut.getByRole('heading', { name: `Sign in · ${fixture.name}`, exact: true })
     ).toBeVisible();
-    const name = signedOut.getByRole('combobox', { name: 'Name', exact: true });
-    await name.click();
-    await expect(signedOut.getByRole('option')).toHaveCount(5);
-    await expect(
-      signedOut.getByRole('option', { name: 'Existing visitor', exact: true })
-    ).toBeVisible();
+    // Unauthenticated invite pages do not leak trip member names or expenses.
+    expect(await signedOutResponse!.text()).not.toContain('Existing visitor');
+    expect(await signedOutResponse!.text()).not.toContain('Shared purchase');
     for (const width of [1440, 390]) {
       await signedOut.setViewportSize({ width, height: 900 });
       expect(
@@ -92,36 +89,38 @@ test('shared links show join or trip sign-in, filter names and only expose trip 
       ).toBe(true);
       await signedOut.screenshot({ path: `.test-data/invite-signin-${width}.png`, fullPage: true });
     }
-    await name.fill('sa');
-    await expect(signedOut.getByRole('option')).toHaveCount(1);
-    await signedOut.getByRole('option', { name: 'Sam', exact: true }).click();
-    await expect(name).toHaveValue('Sam');
-    await signedOut.getByRole('button', { name: 'Choose name', exact: true }).click();
-    await expect(signedOut.getByRole('option')).toHaveCount(5);
-    await name.fill('New traveler');
-    await signedOut.getByLabel('Password', { exact: true }).fill('invitation-password');
-    await signedOut.getByRole('button', { name: 'Continue', exact: true }).click();
+
+    // Cancelling Telegram OAuth returns to the invite page with an error.
+    await signedOut.getByRole('link', { name: 'Continue with Telegram', exact: true }).click();
+    await signedOut.getByRole('link', { name: 'Cancel', exact: true }).click();
+    await expect(signedOut).toHaveURL(new RegExp(`${fixture.path}\\?auth_error=cancelled`));
+    await expect(signedOut.getByRole('alert')).toHaveText('Telegram sign-in was cancelled.');
+
+    const travelerTelegramId = '777123456';
+    await loginWithTelegram(signedOut, 'New traveler', {
+      telegramId: travelerTelegramId,
+      navigate: false
+    });
+    await expect(signedOut).toHaveURL(fixture.path);
+    await signedOut.getByRole('button', { name: 'Join trip', exact: true }).click();
     await selectTripTab(signedOut, 'Expenses');
     await expect(signedOut.getByRole('button', { name: 'Add expense', exact: true })).toBeVisible();
-    expect(membership(tripId, 'New traveler')).toHaveLength(1);
+    expect(membershipByTelegram(tripId, travelerTelegramId)).toHaveLength(1);
+
+    // Signing back in with an updated Telegram display name updates the member across trips.
     await signedOut.getByRole('button', { name: 'Sign out', exact: true }).click();
     await signedOut.goto(fixture.path);
     await expect(signedOut.locator('html[data-hydrated=true]')).toHaveCount(1);
-    const existingName = signedOut.getByRole('combobox', { name: 'Name', exact: true });
-    await existingName.fill('New traveler');
-    await existingName.press('ArrowDown');
-    await existingName.press('Enter');
-    await signedOut.getByLabel('Password', { exact: true }).fill('incorrect-password');
-    await signedOut.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(signedOut.getByRole('alert')).toHaveText('Incorrect password for this name.');
-    await expect(signedOut.getByRole('button', { name: 'Add expense', exact: true })).toHaveCount(
-      0
-    );
-    await signedOut.getByLabel('Password', { exact: true }).fill('invitation-password');
-    await signedOut.getByRole('button', { name: 'Continue', exact: true }).click();
-    await selectTripTab(signedOut, 'Expenses');
-    await expect(signedOut.getByRole('button', { name: 'Add expense', exact: true })).toBeVisible();
-    expect(membership(tripId, 'New traveler')).toHaveLength(1);
+    await loginWithTelegram(signedOut, 'Updated Telegram Name', {
+      telegramId: travelerTelegramId,
+      navigate: false
+    });
+    await expect(signedOut).toHaveURL(fixture.path);
+    await expect(signedOut.locator('.trip-meta-row')).toContainText('Updated Telegram Name');
+    expect(membershipByTelegram(tripId, travelerTelegramId)).toEqual([
+      expect.objectContaining({ name: 'Updated Telegram Name' })
+    ]);
+
     const missing = await page.request.get('/trip/00000000-0000-4000-8000-000000000000');
     expect(missing.status()).toBe(404);
   } finally {

@@ -9,10 +9,10 @@
 </p>
 <h2>Account and trip information</h2>
 <p>
-  The app stores your name, password hash, session information and the trip information you enter.
-  Shared trip records and files are available to trip participants. Invitation pages can show
-  participant names, and people with a trip invitation link can join the trip. Share invitation
-  links only with people you want to give access.
+  The app stores your Telegram user ID, display name, session information and the trip information
+  you enter. Shared trip records and files are available to trip participants. People with a trip
+  invitation link can sign in with Telegram and join the trip. Share invitation links only with
+  people you want to give access.
 </p>
 <h2>Google Photos</h2>
 <p>

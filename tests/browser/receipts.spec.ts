@@ -1,4 +1,4 @@
-import { createFixtureTrip, selectTripTab } from './fixtures';
+import { createFixtureTrip, loginWithTelegram, selectTripTab } from './fixtures';
 import { test, expect, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { readFileSync, statSync, existsSync } from 'node:fs';
@@ -15,11 +15,7 @@ function rows(sql: string, ...params: string[]) {
 }
 const calls = () => JSON.parse(readFileSync(join(directory(), 'provider-calls.json'), 'utf8'));
 async function login(page: Page, name: string) {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await page.getByLabel('Name', { exact: true }).fill(name);
-  await page.getByLabel('Password', { exact: true }).fill('receipt-test-password');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await loginWithTelegram(page, name);
   await expect(page.getByRole('button', { name: 'New trip', exact: true })).toBeVisible();
 }
 async function start(page: Page, name: string) {
@@ -703,8 +699,8 @@ test('receipt cards, expense previews and modal padding use the simplified prese
   await dialog.getByRole('button', { name: /^Add 1 item for/ }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   const receipt = rows('SELECT * FROM receipts WHERE trip_id=?', tripId)[0];
-  const uploader = rows('SELECT username FROM members WHERE id=?', receipt.uploader_id)[0];
-  expect(receipt.merchant).toBe(`${uploader.username} 1`);
+  const uploader = rows('SELECT name FROM members WHERE id=?', receipt.uploader_id)[0];
+  expect(receipt.merchant).toBe(`${uploader.name} 1`);
   expect(receipt.sequence).toBe(1);
   expect(
     rows('SELECT name FROM tags WHERE trip_id=? AND name=?', tripId, receipt.merchant)

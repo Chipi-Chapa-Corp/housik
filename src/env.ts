@@ -7,6 +7,21 @@ export const variables = defineEnvVars({
   },
   GOOGLE_PHOTOS_CLIENT_ID: { schema: (value: string | undefined) => value || '' },
   GOOGLE_PHOTOS_CLIENT_SECRET: { schema: (value: string | undefined) => value || '' },
+  TELEGRAM_CLIENT_ID: { schema: (value: string | undefined) => value || '' },
+  TELEGRAM_CLIENT_SECRET: { schema: (value: string | undefined) => value || '' },
+  TELEGRAM_OAUTH_AUTH_URL: {
+    schema: (value: string | undefined) => value || 'https://oauth.telegram.org/auth'
+  },
+  TELEGRAM_OAUTH_TOKEN_URL: {
+    schema: (value: string | undefined) => value || 'https://oauth.telegram.org/token'
+  },
+  TELEGRAM_OAUTH_JWKS_URL: {
+    schema: (value: string | undefined) =>
+      value || 'https://oauth.telegram.org/.well-known/jwks.json'
+  },
+  TELEGRAM_OAUTH_ISSUER: {
+    schema: (value: string | undefined) => value || 'https://oauth.telegram.org'
+  },
   OPENAI_API_KEY: { schema: (value: string | undefined) => value || '' },
   OPENAI_REASONING_EFFORT: { schema: (value: string | undefined) => value ?? 'low' },
   OPENAI_INPUT_USD_PER_MILLION: { schema: (value: string | undefined) => value || '' },

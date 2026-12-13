@@ -1,10 +1,9 @@
-import { fail, isHttpError, redirect } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db, id } from '#lib/server/db.ts';
 import { tripNights } from '#lib/dates.ts';
 import {
   getSession,
-  signIn,
   postingUrl,
   locationUrl,
   rateLimit,
@@ -13,6 +12,8 @@ import {
   logout
 } from '#lib/server/auth.ts';
 import { resolveMapLocationUrl } from '#lib/server/trip-location.ts';
+import { telegramOAuth } from '#lib/server/telegram.ts';
+import { authErrorMessage } from '#lib/server/telegram-auth.ts';
 
 export const load: PageServerLoad = (event) => {
   const user = getSession(event);
@@ -23,9 +24,9 @@ export const load: PageServerLoad = (event) => {
     (SELECT COUNT(*) FROM members WHERE trip_id=t.id) AS people,
     (SELECT COALESCE(SUM(amount),0) FROM expenses WHERE trip_id=t.id) AS total,
     CASE WHEN t.owner_id=? THEN 'owner' ELSE 'guest' END AS role
-    FROM trips t LEFT JOIN members m ON m.trip_id=t.id WHERE t.owner_id=? OR m.username=? COLLATE NOCASE ORDER BY t.created DESC,t.rowid DESC`
+    FROM trips t LEFT JOIN members m ON m.trip_id=t.id WHERE t.owner_id=? OR m.user_id=? ORDER BY t.created DESC,t.rowid DESC`
         )
-        .all(user.id, user.id, user.username) as {
+        .all(user.id, user.id, user.id) as {
         id: string;
         name: string;
         house: string;
@@ -37,19 +38,14 @@ export const load: PageServerLoad = (event) => {
         role: string;
       }[])
     : [];
-  return { user: user || null, trips };
+  return {
+    user: user || null,
+    trips,
+    telegramConfigured: telegramOAuth.configured,
+    authError: authErrorMessage(event.url.searchParams.get('auth_error'))
+  };
 };
 export const actions: Actions = {
-  login: async (event) => {
-    const f = await event.request.formData();
-    try {
-      signIn(event, f);
-      return { success: true };
-    } catch (e) {
-      if (isHttpError(e)) throw e;
-      return fail(400, { error: e instanceof Error ? e.message : 'Could not sign in.' });
-    }
-  },
   logout: (event) => {
     logout(event);
     redirect(303, '/');
@@ -91,12 +87,9 @@ export const actions: Actions = {
           resolvedLocation,
           address
         );
-        db.prepare('INSERT INTO members VALUES(?,?,?,?,0)').run(
-          id(),
-          tripId,
-          user.name,
-          user.username
-        );
+        db.prepare(
+          'INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES(?,?,?,?,0,?)'
+        ).run(id(), tripId, user.name, user.username, user.id);
       })();
       return { tripId };
     } catch (e) {

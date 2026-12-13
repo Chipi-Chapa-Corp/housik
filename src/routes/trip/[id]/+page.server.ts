@@ -5,7 +5,6 @@ import { tripNights } from '#lib/dates.ts';
 import {
   getSession,
   joinTrip,
-  signIn,
   requireSession,
   logout,
   text,
@@ -14,6 +13,8 @@ import {
   locationUrl
 } from '#lib/server/auth.ts';
 import { resolveMapLocationUrl } from '#lib/server/trip-location.ts';
+import { telegramOAuth } from '#lib/server/telegram.ts';
+import { authErrorMessage } from '#lib/server/telegram-auth.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
 import * as env from '$app/env/private';
 import { commitReceipt, commitReceipts, deleteReceipt } from '#lib/server/receipts.ts';
@@ -26,17 +27,16 @@ export const load: PageServerLoad = async (event) => {
   if (!trip) error(404, 'Trip not found.');
   const user = getSession(event);
   const member =
-    user &&
-    db
-      .prepare('SELECT 1 FROM members WHERE trip_id=? AND username=? COLLATE NOCASE')
-      .get(trip.id, user.username);
+    user && db.prepare('SELECT 1 FROM members WHERE trip_id=? AND user_id=?').get(trip.id, user.id);
   if (!user || (trip.owner_id !== user.id && !member)) {
     const invite = { id: trip.id, name: trip.name };
     if (user) return { access: 'join' as const, invite, user };
-    const names = db
-      .prepare('SELECT name,color FROM members WHERE trip_id=? ORDER BY rowid')
-      .all(trip.id) as { name: string; color: number }[];
-    return { access: 'signin' as const, invite, names };
+    return {
+      access: 'signin' as const,
+      invite,
+      telegramConfigured: telegramOAuth.configured,
+      authError: authErrorMessage(event.url.searchParams.get('auth_error'))
+    };
   }
   const session = requireSession(event);
   const data = tripData(session.trip_id);
@@ -83,12 +83,6 @@ export const actions: Actions = {
     joinTrip(event.params.id, user);
     redirect(303, `/trip/${event.params.id}`);
   }),
-  login: wrap((event, form) => {
-    if (!db.prepare('SELECT 1 FROM trips WHERE id=?').get(event.params.id))
-      error(404, 'Trip not found.');
-    joinTrip(event.params.id, signIn(event, form));
-    redirect(303, `/trip/${event.params.id}`);
-  }),
   logout: (event) => {
     logout(event);
     redirect(303, '/');
@@ -108,13 +102,9 @@ export const actions: Actions = {
         n: number;
       }
     ).n;
-    db.prepare('INSERT INTO members VALUES(?,?,?,?,?)').run(
-      id(),
-      s.trip_id,
-      name,
-      username,
-      count % 6
-    );
+    db.prepare(
+      'INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES(?,?,?,?,?,NULL)'
+    ).run(id(), s.trip_id, name, username, count % 6);
   }),
   expense: wrap(async (event, f) => {
     const s = requireSession(event),

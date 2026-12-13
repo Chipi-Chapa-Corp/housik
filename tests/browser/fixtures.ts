@@ -1,7 +1,30 @@
 import { expect, type Page, type Locator } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { resolve, join } from 'node:path';
+
+export function telegramIdFor(seed: string) {
+  const digest = createHash('sha256').update(seed).digest().readUInt32BE(0);
+  return String(100_000_000 + (digest % 800_000_000));
+}
+
+export async function loginWithTelegram(
+  page: Page,
+  name: string,
+  options: { telegramId?: string; navigate?: boolean } = {}
+) {
+  const telegramId = options.telegramId ?? telegramIdFor(name);
+  if (options.navigate !== false) {
+    await page.goto('/');
+    await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  }
+  await page.getByRole('link', { name: 'Continue with Telegram', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Telegram Mock OAuth' })).toBeVisible();
+  await page.getByLabel('Telegram ID').fill(telegramId);
+  await page.getByLabel('Display name').fill(name);
+  await page.getByRole('button', { name: 'Authorize', exact: true }).click();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+}
 
 export async function selectTripTab(page: Page, name: string) {
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
@@ -44,13 +67,9 @@ export async function createFixtureTrip(
       const people = [owner.id];
       for (const [index, name] of ['Jamie', 'Sam', 'Robin'].entries()) {
         const id = randomUUID();
-        db.prepare('INSERT INTO members VALUES(?,?,?,?,?)').run(
-          id,
-          tripId,
-          name,
-          `fixture-${id}`,
-          index + 1
-        );
+        db.prepare(
+          'INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES(?,?,?,?,?,NULL)'
+        ).run(id, tripId, name, `fixture-${id}`, index + 1);
         people.push(id);
       }
       const tag = randomUUID();

@@ -1,30 +1,21 @@
-import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { error, redirect, type RequestEvent } from '@sveltejs/kit';
 import { db, id } from './db';
-export type User = { id: string; username: string; name: string };
+import type { TelegramProfile } from './telegram-auth';
+export type User = { id: string; username: string; name: string; telegram_id: string | null };
 export type Session = {
   trip_id: string;
   member_id: string | null;
   role: 'owner' | 'guest';
   user: User;
 };
-export function hash(password: string) {
-  const salt = randomBytes(16).toString('hex');
-  return `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
-}
-export function verify(password: string, saved: string) {
-  const [salt, value] = saved.split(':');
-  const candidate = scryptSync(password, salt, 64);
-  const expected = Buffer.from(value, 'hex');
-  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
-}
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export function getSession(event: RequestEvent): User | undefined {
   const token = event.cookies.get('housik');
   if (!token) return;
   const session = db
     .prepare(
-      'SELECT u.id,u.username,u.name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?'
+      'SELECT u.id,u.username,u.name,u.telegram_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?'
     )
     .get(digest(token)) as User | undefined;
   if (session) setCookie(event, token);
@@ -44,47 +35,47 @@ export function createSession(event: RequestEvent, userId: string) {
   db.prepare('INSERT INTO sessions(token,user_id) VALUES(?,?)').run(digest(token), userId);
   setCookie(event, token);
 }
-export function signIn(event: RequestEvent, form: FormData): User {
-  rateLimit(`login:${event.getClientAddress()}`);
-  const name = text(form, 'name', 20),
-    username = name.toLowerCase(),
-    pass = password(form);
-  let user = db
-    .prepare('SELECT id,username,name,password FROM users WHERE username=? COLLATE NOCASE')
-    .get(username) as (User & { password: string }) | undefined;
-  if (user && !verify(pass, user.password)) throw new Error('Incorrect password for this name.');
-  if (!user) {
-    user = { id: id(), username, name, password: hash(pass) };
-    db.prepare('INSERT INTO users VALUES(?,?,?,?)').run(
-      user.id,
-      user.username,
-      user.password,
-      user.name
+export function signInWithTelegram(event: RequestEvent, profile: TelegramProfile): User {
+  const telegramId = profile.telegramId;
+  const username = `tg:${telegramId}`;
+  const name = profile.name.trim().slice(0, 60) || `Telegram ${telegramId}`;
+  const user = db.transaction(() => {
+    const existing = db.prepare('SELECT id FROM users WHERE telegram_id=?').get(telegramId) as
+      { id: string } | undefined;
+    if (existing) {
+      db.prepare('UPDATE users SET name=?,username=? WHERE id=?').run(name, username, existing.id);
+      db.prepare('UPDATE members SET name=?,username=? WHERE user_id=?').run(
+        name,
+        username,
+        existing.id
+      );
+      return { id: existing.id, username, name, telegram_id: telegramId };
+    }
+    const userId = id();
+    db.prepare('INSERT INTO users(id,username,password,name,telegram_id) VALUES(?,?,?,?,?)').run(
+      userId,
+      username,
+      '',
+      name,
+      telegramId
     );
-  }
+    return { id: userId, username, name, telegram_id: telegramId };
+  })();
   createSession(event, user.id);
-  return { id: user.id, username: user.username, name: user.name };
+  return user;
 }
 
 export function joinTrip(tripId: string, user: User) {
   db.transaction(() => {
     if (!db.prepare('SELECT 1 FROM trips WHERE id=?').get(tripId)) error(404, 'Trip not found.');
-    if (
-      db
-        .prepare('SELECT 1 FROM members WHERE trip_id=? AND username=? COLLATE NOCASE')
-        .get(tripId, user.username)
-    )
+    if (db.prepare('SELECT 1 FROM members WHERE trip_id=? AND user_id=?').get(tripId, user.id))
       return;
     const count = db.prepare('SELECT COUNT(*) AS n FROM members WHERE trip_id=?').get(tripId) as {
       n: number;
     };
-    db.prepare('INSERT INTO members VALUES(?,?,?,?,?)').run(
-      id(),
-      tripId,
-      user.name,
-      user.username,
-      count.n % 6
-    );
+    db.prepare(
+      'INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES(?,?,?,?,?,?)'
+    ).run(id(), tripId, user.name, user.username, count.n % 6, user.id);
   })();
 }
 export function logout(event: RequestEvent) {
@@ -100,8 +91,8 @@ export function requireSession(event: RequestEvent): Session {
     { owner_id: string } | undefined;
   if (!trip) error(404, 'Trip not found.');
   const member = db
-    .prepare('SELECT id FROM members WHERE trip_id=? AND username=? COLLATE NOCASE')
-    .get(tripId, user.username) as { id: string } | undefined;
+    .prepare('SELECT id FROM members WHERE trip_id=? AND user_id=?')
+    .get(tripId, user.id) as { id: string } | undefined;
   const role = trip.owner_id === user.id ? 'owner' : 'guest';
   if (role === 'guest' && !member) error(403, 'This trip is private.');
   return { trip_id: tripId, member_id: member?.id || null, role, user };
@@ -139,11 +130,5 @@ export function postingUrl(form: FormData) {
 }
 export function locationUrl(form: FormData) {
   return optionalUrl(form, 'location_url', 'Location link');
-}
-export function password(form: FormData) {
-  const value = String(form.get('password') ?? '');
-  if (value.length < 8 || value.length > 128)
-    throw new Error('Use a password with 8–128 characters.');
-  return value;
 }
 export { validDate } from '#lib/dates.ts';

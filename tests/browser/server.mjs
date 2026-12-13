@@ -1,6 +1,7 @@
-// Keep browser tests independent of live exchange-rate providers.
+// Keep browser tests independent of live exchange-rate and Telegram OIDC providers.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID, sign as cryptoSign } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -8,6 +9,39 @@ const calls = [];
 let activeScans = 0,
   maximumScans = 0;
 const fixture = process.env.HOUSIK_RECEIPT_FIXTURE === 'true';
+
+const telegramClientId = '123456789';
+const telegramClientSecret = 'fixture-telegram-secret';
+const telegramKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const telegramJwk = {
+  ...telegramKey.publicKey.export({ format: 'jwk' }),
+  kid: 'fixture-tg-key',
+  use: 'sig',
+  alg: 'RS256'
+};
+const telegramCodes = new Map();
+
+function signTelegramJwt(issuer, payload) {
+  const header = Buffer.from(
+    JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: telegramJwk.kid })
+  ).toString('base64url');
+  const body = Buffer.from(
+    JSON.stringify({ iss: issuer, aud: telegramClientId, ...payload })
+  ).toString('base64url');
+  const signingInput = `${header}.${body}`;
+  const sig = cryptoSign('RSA-SHA256', Buffer.from(signingInput), telegramKey.privateKey).toString(
+    'base64url'
+  );
+  return `${signingInput}.${sig}`;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]
+  );
+}
+
 function saveCalls() {
   if (fixture) {
     mkdirSync(process.env.HOUSIK_TEST_DIR, { recursive: true });
@@ -20,6 +54,105 @@ function saveCalls() {
 }
 saveCalls();
 const provider = createServer(async (request, response) => {
+  const url = new URL(request.url, `http://${request.headers.host}`);
+  const issuer = `http://127.0.0.1:${provider.address().port}/telegram`;
+
+  if (url.pathname === '/telegram/jwks.json') {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ keys: [telegramJwk] }));
+    return;
+  }
+
+  if (url.pathname === '/telegram/auth' && request.method === 'GET') {
+    const state = url.searchParams.get('state') || '';
+    const redirectUri = url.searchParams.get('redirect_uri') || '';
+    const nonce = url.searchParams.get('nonce') || '';
+    const challenge = url.searchParams.get('code_challenge') || '';
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(`<!doctype html>
+      <html><body>
+        <h1>Telegram Mock OAuth</h1>
+        <form method="POST" action="/telegram/auth">
+          <input type="hidden" name="state" value="${escapeHtml(state)}" />
+          <input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}" />
+          <input type="hidden" name="nonce" value="${escapeHtml(nonce)}" />
+          <input type="hidden" name="code_challenge" value="${escapeHtml(challenge)}" />
+          <label>Telegram ID<input name="telegram_id" required /></label>
+          <label>Display name<input name="name" required /></label>
+          <button type="submit">Authorize</button>
+        </form>
+        <a href="${escapeHtml(`${redirectUri}?error=access_denied&state=${encodeURIComponent(state)}`)}">Cancel</a>
+      </body></html>`);
+    return;
+  }
+
+  if (url.pathname === '/telegram/auth' && request.method === 'POST') {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    const code = randomUUID();
+    const redirectUri = form.get('redirect_uri') || '';
+    const state = form.get('state') || '';
+    telegramCodes.set(code, {
+      redirectUri,
+      nonce: form.get('nonce') || '',
+      challenge: form.get('code_challenge') || '',
+      telegramId: Number(form.get('telegram_id') || '100001'),
+      name: form.get('name') || 'Telegram User'
+    });
+    const callback = new URL(redirectUri);
+    callback.searchParams.set('code', code);
+    callback.searchParams.set('state', state);
+    response.writeHead(303, { location: callback.toString() });
+    response.end();
+    return;
+  }
+
+  if (url.pathname === '/telegram/token' && request.method === 'POST') {
+    const expectedAuth = `Basic ${Buffer.from(`${telegramClientId}:${telegramClientSecret}`).toString('base64')}`;
+    if (request.headers.authorization !== expectedAuth) {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: 'invalid_client' }));
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    const entry = telegramCodes.get(form.get('code') || '');
+    telegramCodes.delete(form.get('code') || '');
+    const verifier = form.get('code_verifier') || '';
+    const computed = createHash('sha256').update(verifier).digest('base64url');
+    if (
+      !entry ||
+      form.get('grant_type') !== 'authorization_code' ||
+      form.get('redirect_uri') !== entry.redirectUri ||
+      computed !== entry.challenge
+    ) {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: 'invalid_grant' }));
+      return;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const idToken = signTelegramJwt(issuer, {
+      sub: `tg-sub-${entry.telegramId}`,
+      iat: now,
+      exp: now + 3600,
+      nonce: entry.nonce,
+      id: entry.telegramId,
+      name: entry.name
+    });
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(
+      JSON.stringify({
+        access_token: randomUUID(),
+        token_type: 'Bearer',
+        expires_in: 3600,
+        id_token: idToken
+      })
+    );
+    return;
+  }
+
   if (request.url === '/responses' && fixture) {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -72,6 +205,7 @@ const provider = createServer(async (request, response) => {
   response.end(JSON.stringify({ date: '2026-11-11', base: 'EUR', quote: 'CZK', rate: 25 }));
 });
 await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
+const providerBase = `http://127.0.0.1:${provider.address().port}`;
 const env = {
   ...process.env,
   ...(process.env.HOUSIK_GOOGLE_PHOTOS_FIXTURE === 'true'
@@ -79,12 +213,18 @@ const env = {
         NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --import=${new URL('./google-photos-provider.mjs', import.meta.url).pathname}`
       }
     : {}),
-  EXCHANGE_RATE_URL: `http://127.0.0.1:${provider.address().port}/rate`,
+  EXCHANGE_RATE_URL: `${providerBase}/rate`,
+  TELEGRAM_CLIENT_ID: telegramClientId,
+  TELEGRAM_CLIENT_SECRET: telegramClientSecret,
+  TELEGRAM_OAUTH_AUTH_URL: `${providerBase}/telegram/auth`,
+  TELEGRAM_OAUTH_TOKEN_URL: `${providerBase}/telegram/token`,
+  TELEGRAM_OAUTH_JWKS_URL: `${providerBase}/telegram/jwks.json`,
+  TELEGRAM_OAUTH_ISSUER: `${providerBase}/telegram`,
   ...(fixture
     ? {
         OPENAI_API_KEY: 'fixture-key',
         OPENAI_MODEL: 'fixture-model',
-        OPENAI_RESPONSES_URL: `http://127.0.0.1:${provider.address().port}/responses`
+        OPENAI_RESPONSES_URL: `${providerBase}/responses`
       }
     : {})
 };

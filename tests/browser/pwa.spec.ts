@@ -1,4 +1,4 @@
-import { createFixtureTrip } from './fixtures';
+import { createFixtureTrip, loginWithTelegram } from './fixtures';
 import { test, expect } from '@playwright/test';
 
 test('cold first paint is styled without JavaScript or external CSS and never swaps a late font', async ({
@@ -140,11 +140,7 @@ test('offline launch recovers without caching private pages or queuing writes', 
   page,
   context
 }) => {
-  await page.goto('/');
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await page.getByLabel('Name', { exact: true }).fill('PWA tester');
-  await page.getByLabel('Password', { exact: true }).fill('pwa-test-password');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await loginWithTelegram(page, 'PWA tester');
   const fixture = await createFixtureTrip(page, { people: false });
   const tripUrl = page.url();
   await page.evaluate(async () => {

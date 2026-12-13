@@ -9,6 +9,7 @@ import { migratePaymentStatus } from './payment-status';
 import { migrateGooglePhotos } from './google-photos-schema';
 import { migratePlacePhotoDates, orderedPlacePhotos } from './place-photo-dates';
 import { migrateTripLocation } from './trip-location';
+import { migrateTelegramAuth } from './telegram-auth';
 import type { Expense, Member, Tag, Payment } from '#lib/types.ts';
 
 const path = resolve(env.DATABASE_PATH || './data/housik.sqlite');
@@ -113,6 +114,7 @@ migratePaymentStatus(db);
 migrateGooglePhotos(db);
 migratePlacePhotoDates(db);
 migrateTripLocation(db);
+migrateTelegramAuth(db);
 export const id = () => randomUUID();
 export const today = () => new Date().toISOString().slice(0, 10);
 export type Trip = {

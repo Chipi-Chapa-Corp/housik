@@ -1,13 +1,11 @@
 <script lang="ts">
   import { enhance, type SubmitFunction } from '$app/forms';
-  import { ArrowRight } from '@lucide/svelte';
+  import { ArrowRight, Send } from '@lucide/svelte';
   import TripWorkspace from '#lib/TripWorkspace.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
-  import NameSelect from '#lib/NameSelect.svelte';
   import type { PageData } from './$types';
   let { data }: { data: PageData } = $props();
-  let name = $state(''),
-    busy = $state(false),
+  let busy = $state(false),
     message = $state('');
   const tripName = $derived(data.access === 'member' ? data.trip.name : data.invite.name);
   const pageTitle = $derived(
@@ -45,23 +43,20 @@
             >
           </form>
         {:else}
-          <form method="POST" action="?/login" use:enhance={submit} class="stack">
-            <NameSelect options={data.names} bind:value={name} />
-            <label
-              >Password<input
-                name="password"
-                type="password"
-                autocomplete="current-password"
-                minlength="8"
-                maxlength="128"
-                required
-              /></label
-            >
-            {#if message}<p class="form-error" role="alert">{message}</p>{/if}
-            <button class="btn primary full" disabled={busy}
-              >{busy ? 'Signing in…' : 'Continue'}<ArrowRight size={16} /></button
-            >
-          </form>
+          <div class="stack">
+            {#if data.authError}<p class="form-error" role="alert">{data.authError}</p>{/if}
+            {#if data.telegramConfigured}
+              <a
+                class="btn primary full"
+                href="/auth/telegram/start?next={encodeURIComponent(`/trip/${data.invite.id}`)}"
+                data-sveltekit-reload
+              >
+                <Send size={16} />Continue with Telegram
+              </a>
+            {:else}
+              <p class="form-error" role="alert">Telegram sign-in is not configured.</p>
+            {/if}
+          </div>
         {/if}
       </section>
     </main>
