@@ -108,8 +108,8 @@
       class="name-avatar"
       src={selected.avatar}
       alt=""
-      width="24"
-      height="24"
+      width="28"
+      height="28"
       decoding="async"
     />{/if}<span>{selected?.name ?? ''}</span>{#if !disabled}<ChevronDown size={16} />{/if}
 </button>

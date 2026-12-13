@@ -11,8 +11,8 @@
       class="name-avatar"
       src={avatar}
       alt=""
-      width="24"
-      height="24"
+      width="28"
+      height="28"
       decoding="async"
     />{/if}<span>{name}</span></span
 >

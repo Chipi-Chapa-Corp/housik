@@ -160,8 +160,8 @@
             class="name-avatar"
             src={member.avatar}
             alt=""
-            width="24"
-            height="24"
+            width="28"
+            height="28"
             decoding="async"
           />{/if}
         <span class="chip-name">{member.name}</span>
@@ -281,7 +281,7 @@
   }
   .member-chip.has-avatar {
     gap: 6px;
-    padding-left: 4px;
+    padding: 2px 6px 2px 2px;
   }
   .chip-name {
     min-width: 0;
