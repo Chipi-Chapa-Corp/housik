@@ -44,7 +44,8 @@
     {ondblclick}
     decoding="async"
     class:ready
-    onload={() => {
+    onload={(event) => {
+      if (event.currentTarget !== image) return;
       ready = true;
       failed = false;
       onReady?.(image);
