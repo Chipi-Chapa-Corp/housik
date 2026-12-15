@@ -43,7 +43,7 @@ export async function createFixtureTrip(
   options: { people?: boolean; purchase?: boolean } = {}
 ) {
   const name = `Test trip ${randomUUID().slice(0, 8)}`;
-  await expect(page.getByRole('button', { name: 'New trip', exact: true })).toBeVisible();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
   await page.getByRole('button', { name: 'New trip', exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Trip name', { exact: true }).fill(name);

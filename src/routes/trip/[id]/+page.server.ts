@@ -13,6 +13,7 @@ import {
   locationUrl
 } from '#lib/server/auth.ts';
 import { resolveMapLocationUrl } from '#lib/server/trip-location.ts';
+import { createWeatherStore } from '#lib/server/weather.ts';
 import { telegramOAuth } from '#lib/server/telegram.ts';
 import { authErrorMessage } from '#lib/server/telegram-auth.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
@@ -20,6 +21,8 @@ import * as env from '$app/env/private';
 import { commitReceipt, commitReceipts, deleteReceipt } from '#lib/server/receipts.ts';
 import { googlePhotos } from '#lib/server/google-photos.ts';
 import { amountInput, convertInput, exchangeRates } from '#lib/server/exchange-rates.ts';
+
+const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
 
 export const load: PageServerLoad = async (event) => {
   const trip = db.prepare('SELECT id,name,owner_id FROM trips WHERE id=?').get(event.params.id) as
@@ -44,6 +47,7 @@ export const load: PageServerLoad = async (event) => {
   return {
     access: 'member' as const,
     ...data,
+    weather: weather(data.trip),
     session,
     ledger,
     settlement: settlementProgress(data.members, data.expenses, data.tags, data.payments),

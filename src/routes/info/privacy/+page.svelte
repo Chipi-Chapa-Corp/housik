@@ -14,6 +14,12 @@
   invitation link can sign in with Telegram and join the trip. Share invitation links only with
   people you want to give access.
 </p>
+<h2>Weather</h2>
+<p>
+  For trips with a map pin, Housik sends coordinates rounded to two decimal places to
+  <a href="https://open-meteo.com/en/terms">Open-Meteo</a> for forecasts and historical weather. The server
+  caches the results. Requests omit trip names, addresses, dates and participant details.
+</p>
 <h2>Google Photos</h2>
 <p>
   Connecting Google Photos opens Google’s sign-in and photo picker. Housik requests the Google

@@ -83,7 +83,7 @@ function parseDmsPart(raw: string): { value: number; hemi: string } | null {
   return { value: sign * (deg + min / 60 + sec / 3600), hemi };
 }
 
-function parseCoordinatePair(
+export function parseCoordinatePair(
   raw: string,
   order: 'lat-lng' | 'lng-lat' = 'lat-lng'
 ): MapCoords | undefined {

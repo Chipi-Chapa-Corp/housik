@@ -58,6 +58,35 @@ const provider = createServer(async (request, response) => {
   const url = new URL(request.url, `http://${request.headers.host}`);
   const issuer = `http://127.0.0.1:${provider.address().port}/telegram`;
 
+  if (url.pathname === '/forecast' || url.pathname === '/archive') {
+    const archive = url.pathname === '/archive';
+    const start = archive
+      ? Date.parse(url.searchParams.get('start_date'))
+      : Date.parse(new Date().toISOString().slice(0, 10));
+    const end = archive ? Date.parse(url.searchParams.get('end_date')) : start + 3 * 86400000;
+    const time = Array.from(
+      { length: (end - start) / 3600000 + 24 },
+      (_, i) => start / 1000 + i * 3600
+    );
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(
+      JSON.stringify({
+        timezone: 'UTC',
+        hourly: {
+          time,
+          weather_code: time.map((_, i) => (archive ? 2 : [45, 71, 61, 0][Math.floor(i / 24)])),
+          apparent_temperature: time.map((_, i) =>
+            archive ? 18 : [-3, 0, 5, 2][Math.floor(i / 24)]
+          ),
+          ...(archive
+            ? { precipitation: time.map((_, i) => (Math.floor(i / 24) % 4 === 0 ? 1 : 0)) }
+            : { precipitation_probability: time.map((_, i) => [5, 0, 70, 45][Math.floor(i / 24)]) })
+        }
+      })
+    );
+    return;
+  }
+
   if (url.pathname === '/telegram/jwks.json') {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ keys: [telegramJwk] }));
@@ -237,6 +266,8 @@ const env = {
       }
     : {}),
   EXCHANGE_RATE_URL: `${providerBase}/rate`,
+  FORECAST_URL: `${providerBase}/forecast`,
+  WEATHER_ARCHIVE_URL: `${providerBase}/archive`,
   TELEGRAM_CLIENT_ID: telegramClientId,
   TELEGRAM_CLIENT_SECRET: telegramClientSecret,
   TELEGRAM_OAUTH_AUTH_URL: `${providerBase}/telegram/auth`,

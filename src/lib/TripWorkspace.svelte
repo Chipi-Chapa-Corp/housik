@@ -36,6 +36,7 @@
   import NameBubble from '#lib/NameBubble.svelte';
   import MemberSelect from '#lib/MemberSelect.svelte';
   import PlacePhotos from '#lib/PlacePhotos.svelte';
+  import TripWeather from '#lib/TripWeather.svelte';
   import GooglePhotos from '#lib/GooglePhotos.svelte';
   import TagSelect from '#lib/TagSelect.svelte';
   import AmountInput from '#lib/AmountInput.svelte';
@@ -547,6 +548,7 @@
           </div>
         </div>
       </header>
+      <TripWeather weather={data.weather} onLocation={() => open('settings')} />
       <section class="stats" aria-label="Trip totals">
         <div class="stat">
           <div class="stat-label">Total</div>
@@ -1242,6 +1244,7 @@
         type="url"
         name="location_url"
         value={data.trip.location_url}
+        placeholder="Google Maps or Mapy.com pin for weather"
         maxlength="2048"
       /></label
     >

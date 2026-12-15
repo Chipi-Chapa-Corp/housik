@@ -5,6 +5,12 @@ export const variables = defineEnvVars({
   EXCHANGE_RATE_URL: {
     schema: (value: string | undefined) => value || 'https://api.frankfurter.dev/v2/rate/EUR/CZK'
   },
+  FORECAST_URL: {
+    schema: (value: string | undefined) => value || 'https://api.open-meteo.com/v1/forecast'
+  },
+  WEATHER_ARCHIVE_URL: {
+    schema: (value: string | undefined) => value || 'https://archive-api.open-meteo.com/v1/archive'
+  },
   GOOGLE_PHOTOS_CLIENT_ID: { schema: (value: string | undefined) => value || '' },
   GOOGLE_PHOTOS_CLIENT_SECRET: { schema: (value: string | undefined) => value || '' },
   TELEGRAM_CLIENT_ID: { schema: (value: string | undefined) => value || '' },

@@ -107,7 +107,14 @@
       >House / place<input name="house" maxlength="100" /></label
     >
     <label>Posting link<input type="url" name="posting_url" maxlength="2048" /></label>
-    <label>Location link<input type="url" name="location_url" maxlength="2048" /></label>
+    <label
+      >Location link<input
+        type="url"
+        name="location_url"
+        placeholder="Google Maps or Mapy.com pin for weather"
+        maxlength="2048"
+      /></label
+    >
     <label>Text address<input name="address" maxlength="300" /></label>
     <div class="form-grid">
       <label>Arrival<input type="date" name="start" bind:value={arrival} required /></label><label
