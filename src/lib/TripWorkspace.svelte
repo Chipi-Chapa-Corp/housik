@@ -1,6 +1,7 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
-  import { refreshAll } from '$app/navigation';
+  import { invalidate, refreshAll } from '$app/navigation';
+  import { onMount } from 'svelte';
   import type { SubmitFunction } from '$app/forms';
   import {
     House,
@@ -87,6 +88,28 @@
   let settingsArrival = $state('');
   let placePhotoInput: HTMLInputElement;
   let placePhotoViewer = $state(false);
+  onMount(() => {
+    let checked = Date.now();
+    async function refreshWeather() {
+      if (
+        document.hidden ||
+        tab !== 'home' ||
+        modal ||
+        placePhotoViewer ||
+        Date.now() - checked < 30 * 60_000
+      )
+        return;
+      checked = Date.now();
+      const report = await data.weather;
+      if (report && report !== 'location') await invalidate('trip:weather', true);
+    }
+    const timer = setInterval(refreshWeather, 60_000);
+    document.addEventListener('visibilitychange', refreshWeather);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWeather);
+    };
+  });
   let photosUploading = $state(false),
     photoProgress = $state(''),
     photoError = $state('');

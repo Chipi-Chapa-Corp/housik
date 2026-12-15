@@ -74,13 +74,22 @@ const provider = createServer(async (request, response) => {
         timezone: 'UTC',
         hourly: {
           time,
-          weather_code: time.map((_, i) => (archive ? 2 : [45, 71, 61, 0][Math.floor(i / 24)])),
-          apparent_temperature: time.map((_, i) =>
-            archive ? 18 : [-3, 0, 5, 2][Math.floor(i / 24)]
-          ),
+          weather_code: time.map((_, i) => {
+            if (archive) return i % 24 === 3 ? 3 : 2;
+            return (i % 24 === 3 ? [0, 0, 85, 0] : [45, 71, 61, 0])[Math.floor(i / 24)];
+          }),
+          snowfall: time.map((_, i) => (archive && i % 24 === 3 ? 0.7 : 0)),
+          apparent_temperature: time.map((_, i) => {
+            if (archive) return i % 24 === 3 ? -9 : 18;
+            return (i % 24 === 3 ? [-3, -6, -8, -4] : [-3, 0, 5, 2])[Math.floor(i / 24)];
+          }),
           ...(archive
             ? { precipitation: time.map((_, i) => (Math.floor(i / 24) % 4 === 0 ? 1 : 0)) }
-            : { precipitation_probability: time.map((_, i) => [5, 0, 70, 45][Math.floor(i / 24)]) })
+            : {
+                precipitation_probability: time.map(
+                  (_, i) => (i % 24 === 3 ? [5, 0, 65, null] : [5, 0, 70, 45])[Math.floor(i / 24)]
+                )
+              })
         }
       })
     );

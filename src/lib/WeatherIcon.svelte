@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Sky } from './server/weather';
 
-  let { sky }: { sky: Sky | null } = $props();
+  let { sky, night }: { sky: Sky | null; night: boolean } = $props();
   const id = $props.id();
 </script>
 
@@ -14,8 +14,8 @@
 >
   <defs>
     <radialGradient id="{id}-sun" cx="38%" cy="28%" r="75%">
-      <stop stop-color="#ffe882" />
-      <stop offset="1" stop-color="#ffad2e" />
+      <stop stop-color={night ? '#d9dcff' : '#ffe882'} />
+      <stop offset="1" stop-color={night ? '#888acb' : '#ffad2e'} />
     </radialGradient>
     <linearGradient id="{id}-cloud" x2="0" y2="1">
       <stop stop-color="#fff" />
@@ -24,16 +24,24 @@
   </defs>
   {#if sky === 'Clear' || sky === 'Partly cloudy'}
     <g transform={sky === 'Clear' ? 'translate(32 30)' : 'translate(23 22) scale(.8)'}>
-      {#each Array(12) as _, i}
+      {#if night}
+        <path d="M3-20A20 20 0 1 0 20 5 17 17 0 0 1 3-20Z" fill="url(#{id}-sun)" />
         <path
-          d="M0 -21v-4"
-          stroke="#f8ae39"
-          stroke-width="3"
-          stroke-linecap="round"
-          transform="rotate({i * 30})"
+          d="M13-20l1.5 5.5L20-13l-5.5 1.5L13-6l-1.5-5.5L6-13l5.5-1.5Z M23-6l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"
+          fill="#8589c7"
         />
-      {/each}
-      <circle r="16.5" fill="url(#{id}-sun)" />
+      {:else}
+        {#each Array(12) as _, i}
+          <path
+            d="M0 -21v-4"
+            stroke="#f8ae39"
+            stroke-width="3"
+            stroke-linecap="round"
+            transform="rotate({i * 30})"
+          />
+        {/each}
+        <circle r="16.5" fill="url(#{id}-sun)" />
+      {/if}
     </g>
   {/if}
   {#if sky && sky !== 'Clear'}

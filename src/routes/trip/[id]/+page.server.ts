@@ -42,6 +42,7 @@ export const load: PageServerLoad = async (event) => {
     };
   }
   const session = requireSession(event);
+  event.depends('trip:weather');
   const data = tripData(session.trip_id);
   const ledger = balances(data.members, data.expenses, data.tags, data.payments);
   return {

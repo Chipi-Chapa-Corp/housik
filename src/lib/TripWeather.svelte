@@ -1,11 +1,21 @@
 <script lang="ts">
-  import { ArrowUpRight, CloudSun, Droplet, History, Info } from '@lucide/svelte';
+  import {
+    ArrowUpRight,
+    CloudSun,
+    Droplet,
+    History,
+    Info,
+    Moon,
+    Snowflake,
+    Sun
+  } from '@lucide/svelte';
   import WeatherIcon from './WeatherIcon.svelte';
   import type { PageData } from '../routes/trip/[id]/$types';
 
   type Weather = Extract<PageData, { access: 'member' }>['weather'];
   let { weather, onLocation }: { weather: Weather; onLocation: () => void } = $props();
   const id = $props.id();
+  let showNight = $state(false);
   const shortDate = new Intl.DateTimeFormat('en-GB', {
     weekday: 'short',
     day: 'numeric',
@@ -40,23 +50,43 @@
       <CloudSun size={20} /> Add a map pin for weather
     </button>
   {:else if report}
-    {@const historical = report.days.some((day) => day.historical)}
-    {@const graph = curve(report.days)}
-    {@const dateLabel = report.days.length > 14 ? fullDate : shortDate}
-    {#if report.days.some((day) => day.temperature !== null)}
-      <section aria-label="Trip weather">
+    {@const night = showNight && report.nights.length > 0}
+    {@const readings = night ? report.nights : report.days}
+    {@const historical = readings.some((day) => day.historical.length)}
+    {@const graph = curve(readings)}
+    {@const dateLabel = readings.length > 14 ? fullDate : shortDate}
+    {#if [...report.days, ...report.nights].some((day) => day.temperature !== null || day.chance !== null)}
+      <section aria-label="Trip weather" class:night>
+        {#if report.nights.length}
+          <div class="period" role="group" aria-label="Time of day">
+            <button
+              aria-label="Day"
+              title="Day · 12:00"
+              aria-pressed={!night}
+              onclick={() => (showNight = false)}><Sun size={20} /></button
+            >
+            <button
+              aria-label="Night"
+              title="Night · 03:00"
+              aria-pressed={night}
+              onclick={() => (showNight = true)}><Moon size={19} /></button
+            >
+          </div>
+        {/if}
         <div popover="auto" id="{id}-info">
           <p>
-            Temperature is how it feels outside at 12:00 local time. The drop shows the chance of
-            more than 0.1 mm of precipitation in the hour before noon.
+            Temperature is how it feels at {night
+              ? '03:00 the following morning'
+              : '12:00 local time'}. The percentage is the chance of precipitation in the preceding
+            hour.
           </p>
           {#if historical}
             <p>
               <History size={16} /> <b>10-year average</b> · {report.lastYear - 9}–{report.lastYear}
             </p>
             <p>
-              Marked days show typical conditions, averaged over the week either side of each date.
-              The icon shows the most common weather.
+              Marked values use the same local hour within seven days of each date. Snowflakes
+              indicate that snow is the more likely form of precipitation.
             </p>
           {/if}
           <p>
@@ -71,65 +101,84 @@
         </div>
         <div class="scroll">
           <ol
-            aria-label="Daily weather"
+            aria-label={night ? 'Nightly weather' : 'Daily weather'}
             class:long={dateLabel === fullDate}
-            style:--days={report.days.length}
+            style:--days={readings.length}
           >
             {#if graph}
               <li class="curve" aria-hidden="true" role="presentation">
                 <svg
                   width="100%"
                   height="44"
-                  viewBox="0 0 {report.days.length * 100} 44"
+                  viewBox="0 0 {readings.length * 100} 44"
                   preserveAspectRatio="none"
                 >
                   <defs>
                     <linearGradient id="{id}-area" x2="0" y2="1">
-                      <stop stop-color="#ffbf65" stop-opacity=".36" />
-                      <stop offset="1" stop-color="#ffcf82" stop-opacity="0" />
+                      <stop stop-color="var(--curve)" stop-opacity=".28" />
+                      <stop offset="1" stop-color="var(--curve)" stop-opacity="0" />
                     </linearGradient>
                   </defs>
                   <path d="{graph.path} V44 H0Z" fill="url(#{id}-area)" />
                   <path
                     d={graph.path}
                     fill="none"
-                    stroke="#eda143"
+                    stroke="var(--curve)"
                     vector-effect="non-scaling-stroke"
                     stroke-width="2.5"
                   />
                 </svg>
               </li>
             {/if}
-            {#each report.days as day, i (day.date)}
+            {#each readings as day, i (day.date)}
+              {@const average = day.historical.length === 3}
               <li class="day">
                 <time
-                  class:average={day.historical}
+                  class:average
                   datetime={day.date}
                   title={fullDate.format(Date.parse(day.date))}
                 >
                   {dateLabel.format(Date.parse(day.date))}
-                  {#if day.historical}<History size={14} aria-label="10-year average" />{/if}
+                  {#if average}<History size={14} aria-label="10-year average" />{/if}
                 </time>
                 <button
                   class="conditions"
                   popovertarget="{id}-info"
                   aria-label="Weather details for {day.date}"
                 >
-                  <WeatherIcon sky={day.sky} />
-                  {#if i === 0}<Info size={14} />{/if}
+                  <WeatherIcon sky={day.sky} {night} />
+                  {#if !average && day.historical.includes('sky')}
+                    <History size={14} aria-label="10-year average" />
+                  {:else if i === 0}<Info size={14} />{/if}
                 </button>
-                {#if day.temperature !== null}
-                  <strong
-                    class:point={graph}
-                    style:--y="{graph ? graph.heights[i] : 16}px"
-                    title="Feels like at 12:00">{day.temperature}°C</strong
-                  >
-                  <span class="rain"
-                    ><Droplet size={16} aria-label="Chance of precipitation" />{day.chance}%</span
-                  >
-                {:else}
-                  <span aria-label="Unavailable">–</span>
-                {/if}
+                <strong
+                  class:point={graph}
+                  style:--y="{graph ? graph.heights[i] : 16}px"
+                  title={night
+                    ? 'Feels like at 03:00 the following morning'
+                    : 'Feels like at 12:00'}
+                >
+                  {day.temperature === null ? '–' : day.temperature + '°C'}
+                  {#if !average && day.historical.includes('temperature')}<History
+                      size={14}
+                      aria-label="10-year average"
+                    />{/if}
+                </strong>
+                <span class="precipitation">
+                  {#if day.chance === null}–
+                  {:else}
+                    {#if day.snow}<Snowflake
+                        size={17}
+                        aria-label="Chance of precipitation (snow)"
+                      />
+                    {:else}<Droplet size={16} aria-label="Chance of precipitation" />{/if}
+                    {day.chance}%
+                    {#if !average && day.historical.includes('chance')}<History
+                        size={14}
+                        aria-label="10-year average"
+                      />{/if}
+                  {/if}
+                </span>
               </li>
             {/each}
           </ol>
@@ -147,7 +196,35 @@
     margin-bottom: 28px;
   }
   section {
+    display: flex;
+    align-items: center;
+    --curve: #eda143;
     color: #384b61;
+  }
+  .night {
+    --curve: #8988d1;
+  }
+  .period {
+    display: grid;
+    padding: 3px;
+    border-radius: 24px;
+    background: #e9ebef;
+  }
+  .period button {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: #637082;
+  }
+  .period button[aria-pressed='true'] {
+    background: white;
+    box-shadow: 0 1px 5px #25394c1c;
+    color: #c97b17;
+  }
+  .night .period button[aria-pressed='true'] {
+    color: #6157ab;
   }
   span,
   time,
@@ -181,13 +258,14 @@
     padding: 0;
     border-radius: 50%;
   }
-  .conditions :global(.lucide-info) {
+  .conditions :global(svg + svg) {
     position: absolute;
     top: 0;
-    right: -9px;
+    right: -6px;
     color: #596777;
   }
   .scroll {
+    flex: 1;
     overflow-x: auto;
     scroll-snap-type: x proximity;
     scrollbar-width: thin;
@@ -195,7 +273,7 @@
   ol {
     display: grid;
     grid-template-columns: repeat(var(--days), minmax(0, 1fr));
-    min-width: calc(var(--days) * 82px);
+    min-width: calc(var(--days) * 73px);
     list-style: none;
     padding: 0;
     margin: 0;
@@ -214,6 +292,7 @@
   time {
     font-weight: 500;
     gap: 3px;
+    white-space: nowrap;
   }
   .average {
     color: #594979;
@@ -241,15 +320,15 @@
     width: 6px;
     height: 6px;
     background: white;
-    border: 2px solid #e7922d;
+    border: 2px solid var(--curve);
     border-radius: 50%;
   }
-  .rain {
+  .precipitation {
     color: #315d8a;
     gap: 3px;
     font-weight: 500;
   }
-  .rain :global(svg) {
+  .precipitation :global(.lucide-droplet) {
     fill: #67b4f2;
     stroke: #438dd3;
   }

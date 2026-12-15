@@ -7,6 +7,7 @@ test('trip weather distinguishes the forecast from typical weather, including de
 }) => {
   const today = new Date().toISOString().slice(0, 10);
   const date = (offset: number) => departureDate(today, offset);
+  await page.clock.install();
   await loginWithTelegram(page, 'Mika');
   await page.getByRole('button', { name: 'New trip' }).click();
   const dialog = page.locator('dialog[open]');
@@ -24,8 +25,11 @@ test('trip weather distinguishes the forecast from typical weather, including de
   await expect(days).toHaveCount(6);
   await expect(days.first()).toContainText('0°C');
   await expect(days.first()).toContainText('0%');
+  await expect(days.first().getByRole('img', { name: 'Snow', exact: true })).toBeVisible();
+  await expect(days.first().getByLabel('Chance of precipitation (snow)')).toBeVisible();
   await expect(days.nth(1)).toContainText('70%');
   await expect(days.nth(1).getByRole('img', { name: 'Rain' })).toBeVisible();
+  await expect(days.nth(1).getByLabel('Chance of precipitation')).toBeVisible();
   await expect(days.nth(2).getByLabel('10-year average')).toHaveCount(0);
   await expect(days.nth(3).getByLabel('10-year average')).toBeVisible();
   await expect(days.last()).toContainText('18°C');
@@ -33,6 +37,25 @@ test('trip weather distinguishes the forecast from typical weather, including de
   await page.mouse.move(0, 0);
   await expect(page.getByText('Saved', { exact: true })).toBeHidden();
   await panel.screenshot({ path: 'test-results/weather-chart.png' });
+  const night = panel.getByRole('button', { name: 'Night', exact: true });
+  const day = panel.getByRole('button', { name: 'Day', exact: true });
+  await night.click();
+  await expect(days).toHaveCount(5);
+  await expect(days.first().locator('time')).toHaveAttribute('datetime', date(1));
+  await expect(days.first()).toContainText('-8°C');
+  await expect(days.first()).toContainText('65%');
+  await expect(days.nth(1)).toContainText('-4°C');
+  await expect(days.nth(1)).toContainText('25%');
+  await expect(days.nth(1).locator('time').getByLabel('10-year average')).toHaveCount(0);
+  await expect(days.nth(1).getByLabel('10-year average')).toBeVisible();
+  await expect(days.last()).toContainText('-9°C');
+  await expect(days.last().getByRole('img', { name: 'Snow', exact: true })).toBeVisible();
+  await panel.screenshot({ path: 'test-results/weather-night.png' });
+  await days.first().getByRole('button').click();
+  await expect(panel.getByText(/03:00 the following morning/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await day.click();
+  await expect(days).toHaveCount(6);
   await page.screenshot({ path: 'test-results/weather-desktop.png' });
   await page.setViewportSize({ width: 375, height: 812 });
   await page.screenshot({ path: 'test-results/weather-mobile.png' });
@@ -56,4 +79,15 @@ test('trip weather distinguishes the forecast from typical weather, including de
   await page.reload();
   await expect(days.last()).toContainText('18°C');
   await page.screenshot({ path: 'test-results/weather-history.png' });
+  await night.click();
+  await expect(days).toHaveCount(3);
+  await expect(days.last()).toContainText('-9°C');
+  await page.screenshot({ path: 'test-results/weather-night-mobile.png' });
+  const updated = page.waitForResponse(
+    (response) => response.url().includes('/__data.json') && response.ok()
+  );
+  await page.clock.fastForward(31 * 60_000);
+  await updated;
+  await expect(night).toHaveAttribute('aria-pressed', 'true');
+  await expect(days.last()).toContainText('-9°C');
 });
