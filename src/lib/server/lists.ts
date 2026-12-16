@@ -29,6 +29,16 @@ export function parseItemAmount(value: unknown): number {
   return Math.round(parsed * 1000) / 1000;
 }
 
+export function parseBringCount(value: unknown): number {
+  const text = String(value ?? '').trim();
+  if (!text) return 1;
+  if (!/^\d+$/.test(text)) throw new Error('Amount must be a whole number between 1 and 50.');
+  const parsed = Number(text);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50)
+    throw new Error('Amount must be a whole number between 1 and 50.');
+  return parsed;
+}
+
 export function migrateLists(db: Database.Database) {
   db.exec(`
 CREATE TABLE IF NOT EXISTS shopping_lists (
@@ -303,6 +313,58 @@ export function saveBringItem(
     'INSERT INTO bring_items(id,trip_id,member_id,title,quantity,done) VALUES(?,?,?,?,?,0)'
   ).run(itemId, tripId, input.member_id, input.title, input.quantity);
   return itemId;
+}
+
+export function addBringItems(
+  db: Database.Database,
+  tripId: string,
+  input: {
+    member_id: string | null;
+    title: string;
+    quantity: string;
+    count?: number;
+    everybody?: boolean;
+  }
+): BringItem[] {
+  const insert = db.prepare(
+    'INSERT INTO bring_items(id,trip_id,member_id,title,quantity,done) VALUES(?,?,?,?,?,0)'
+  );
+  if (input.everybody) {
+    const tripMembers = db
+      .prepare('SELECT id FROM members WHERE trip_id=? ORDER BY rowid')
+      .all(tripId) as { id: string }[];
+    if (!tripMembers.length) throw new Error('Add people to this trip first.');
+    return db.transaction(() =>
+      tripMembers.map((member) => {
+        const itemId = randomUUID();
+        insert.run(itemId, tripId, member.id, input.title, input.quantity);
+        return {
+          id: itemId,
+          trip_id: tripId,
+          member_id: member.id,
+          title: input.title,
+          quantity: input.quantity,
+          done: false
+        };
+      })
+    )();
+  }
+  const count = parseBringCount(input.count ?? 1);
+  if (input.member_id !== null) assertMember(db, tripId, input.member_id);
+  return db.transaction(() =>
+    Array.from({ length: count }, () => {
+      const itemId = randomUUID();
+      insert.run(itemId, tripId, input.member_id, input.title, input.quantity);
+      return {
+        id: itemId,
+        trip_id: tripId,
+        member_id: input.member_id,
+        title: input.title,
+        quantity: input.quantity,
+        done: false
+      };
+    })
+  )();
 }
 
 export function toggleBringItem(

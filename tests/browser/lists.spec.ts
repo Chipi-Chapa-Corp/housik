@@ -132,15 +132,49 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await expect(mikaCard.locator('.list-progress')).toHaveText('1 / 1');
 
     const unassignedCard = page.locator('article[aria-label="Unassigned"]');
-    await unassignedCard.getByLabel('Add unassigned item').fill('Trash bags');
+    const unassignedInput = unassignedCard.getByLabel('Add unassigned item');
+    await unassignedInput.focus();
+    const focusedBg = await unassignedInput.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(focusedBg).toBe('rgba(0, 0, 0, 0)');
+
+    await unassignedInput.fill('Trash bags');
     await unassignedCard.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(unassignedCard.getByText('Trash bags')).toBeVisible();
 
+    await unassignedInput.fill('Power strip');
+    await unassignedCard.getByLabel('Amount', { exact: true }).fill('2');
+    await unassignedCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(unassignedCard.locator('.bring-row', { hasText: 'Power strip' })).toHaveCount(2);
+
+    await unassignedCard.getByRole('button', { name: 'Everybody', exact: true }).click();
+    await expect(unassignedCard.getByLabel('Amount', { exact: true })).toBeDisabled();
+    await unassignedInput.fill('Passport');
+    await unassignedCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(mikaCard.getByText('Passport')).toBeVisible();
+    await expect(page.locator('article[aria-label="Anna"]').getByText('Passport')).toBeVisible();
+    await unassignedCard.getByRole('button', { name: 'Everybody', exact: true }).click();
+
     await page.screenshot({ path: 'test-results/lists-bring-light.png', fullPage: true });
 
-    await unassignedCard.getByRole('button', { name: "I'll bring", exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Switch to dark theme', exact: true })
+      .filter({ visible: true })
+      .click();
+    await page.waitForTimeout(260);
+    await unassignedInput.focus();
+    await page.screenshot({ path: 'test-results/lists-bring-dark.png', fullPage: true });
+    await page
+      .getByRole('button', { name: 'Switch to light theme', exact: true })
+      .filter({ visible: true })
+      .click();
+    await page.waitForTimeout(260);
+
+    await unassignedCard
+      .locator('.bring-row', { hasText: 'Trash bags' })
+      .getByRole('button', { name: "I'll bring", exact: true })
+      .click();
     await expect(mikaCard.getByText('Trash bags')).toBeVisible();
-    await expect(mikaCard.locator('.list-progress')).toHaveText('1 / 2');
+    await expect(mikaCard.locator('.list-progress')).toHaveText('1 / 3');
 
     await mikaCard.getByRole('button', { name: 'Trash bags', exact: true }).click();
     const dialog = page.locator('dialog[open]');
@@ -151,6 +185,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await expect(page.locator('article[aria-label="Anna"]').getByText('60 L')).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: 'test-results/lists-bring-mobile.png', fullPage: true });
     await page.getByRole('tab', { name: /To buy/i }).click();
     await page.screenshot({ path: 'test-results/lists-buy-mobile.png', fullPage: true });
   } finally {

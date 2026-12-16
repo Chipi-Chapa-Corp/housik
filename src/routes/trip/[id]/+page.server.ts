@@ -28,10 +28,12 @@ import { removePlacePhotoFiles } from '#lib/server/place-photos.ts';
 import { googlePhotos } from '#lib/server/google-photos.ts';
 import { amountInput, convertInput, exchangeRates } from '#lib/server/exchange-rates.ts';
 import {
+  addBringItems,
   claimBringItem,
   deleteBringItem,
   deleteShoppingItem,
   deleteShoppingList,
+  parseBringCount,
   parseItemAmount,
   saveBringItem,
   saveShoppingItem,
@@ -529,16 +531,31 @@ export const actions: Actions = {
   }),
   bringItem: wrap((event, f) => {
     const s = requireSession(event);
+    const existingId = String(f.get('id') || '').trim();
     const memberId = String(f.get('member_id') || '').trim();
-    const itemId = saveBringItem(db, s.trip_id, {
-      id: String(f.get('id') || '') || undefined,
+    const title = text(f, 'title', 100);
+    const quantity = String(f.get('quantity') || '')
+      .trim()
+      .slice(0, 40);
+    if (existingId) {
+      const itemId = saveBringItem(db, s.trip_id, {
+        id: existingId,
+        member_id: memberId || null,
+        title,
+        quantity
+      });
+      return { success: true, id: itemId };
+    }
+    const everybody = f.get('everybody') === 'true';
+    const count = everybody ? 1 : parseBringCount(f.get('count'));
+    const items = addBringItems(db, s.trip_id, {
       member_id: memberId || null,
-      title: text(f, 'title', 100),
-      quantity: String(f.get('quantity') || '')
-        .trim()
-        .slice(0, 40)
+      title,
+      quantity,
+      count,
+      everybody
     });
-    return { success: true, id: itemId };
+    return { success: true, id: items[0].id, items };
   }),
   toggleBringItem: wrap((event, f) => {
     const s = requireSession(event);

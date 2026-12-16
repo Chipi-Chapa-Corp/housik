@@ -10,6 +10,7 @@
     Plus,
     ShoppingBasket,
     Trash2,
+    Users,
     X
   } from '@lucide/svelte';
   import Modal from '#lib/Modal.svelte';
@@ -60,6 +61,8 @@
   let hideBought = $state(false);
   let bringFilter = $state<'all' | 'mine' | 'unassigned'>('all');
   let showNewList = $state(false);
+  let unassignedEverybody = $state(false);
+  let unassignedCount = $state('');
   let error = $state('');
 
   let editingList = $state<ShoppingList | null>(null);
@@ -494,32 +497,92 @@
     }
   }
 
-  async function addBringItem(event: SubmitEvent, memberId: string | null) {
+  async function addBringItem(
+    event: SubmitEvent,
+    memberId: string | null,
+    options?: { everybody?: boolean; rawCount?: string }
+  ) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const title = String(new FormData(form).get('title') || '').trim();
     if (!title) return;
+    const everybody = Boolean(options?.everybody);
+    let count = 1;
+    if (!everybody && options?.rawCount !== undefined) {
+      const trimmed = options.rawCount.trim();
+      if (trimmed) {
+        if (!/^\d+$/.test(trimmed)) {
+          error = 'Amount must be a whole number between 1 and 50.';
+          return;
+        }
+        const parsed = Number(trimmed);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+          error = 'Amount must be a whole number between 1 and 50.';
+          return;
+        }
+        count = parsed;
+      }
+    }
+    if (everybody && !members.length) {
+      error = 'Add people to this trip first.';
+      return;
+    }
     error = '';
-    const tempId = `temp-bring-${crypto.randomUUID()}`;
     const tripId = localBring[0]?.trip_id ?? '';
-    localBring = [
-      ...localBring,
-      { id: tempId, trip_id: tripId, member_id: memberId, title, quantity: '', done: false }
-    ];
+    const optimistic: BringItem[] = everybody
+      ? members.map((member) => ({
+          id: `temp-bring-${crypto.randomUUID()}`,
+          trip_id: tripId,
+          member_id: member.id,
+          title,
+          quantity: '',
+          done: false
+        }))
+      : Array.from({ length: count }, () => ({
+          id: `temp-bring-${crypto.randomUUID()}`,
+          trip_id: tripId,
+          member_id: memberId,
+          title,
+          quantity: '',
+          done: false
+        }));
+    localBring = [...localBring, ...optimistic];
     form.reset();
-    const result = await postAction('bringItem', {
-      member_id: memberId ?? '',
+    if (memberId === null) unassignedCount = '';
+    if (everybody && bringFilter === 'unassigned') onNotice("Added to everyone's list");
+    const fields: Record<string, string> = {
+      member_id: everybody ? '' : (memberId ?? ''),
       title,
       quantity: ''
-    });
+    };
+    if (everybody) fields.everybody = 'true';
+    else if (count > 1) fields.count = String(count);
+    const result = await postAction('bringItem', fields);
     if (!result.ok) {
       error = result.error;
       await refreshAll();
       return;
     }
-    if (typeof result.data?.id === 'string') {
-      const realId = result.data.id;
-      localBring = localBring.map((item) => (item.id === tempId ? { ...item, id: realId } : item));
+    const created = Array.isArray(result.data?.items)
+      ? (result.data.items as { id: string; member_id: string | null }[])
+      : typeof result.data?.id === 'string'
+        ? [{ id: result.data.id, member_id: memberId }]
+        : [];
+    if (created.length === optimistic.length) {
+      const idByTemp = new Map<string, string>();
+      if (everybody) {
+        const byMember = new Map(created.map((item) => [item.member_id, item.id]));
+        for (const temp of optimistic) {
+          const realId = byMember.get(temp.member_id);
+          if (realId) idByTemp.set(temp.id, realId);
+        }
+      } else {
+        optimistic.forEach((temp, index) => idByTemp.set(temp.id, created[index].id));
+      }
+      localBring = localBring.map((item) => {
+        const realId = idByTemp.get(item.id);
+        return realId ? { ...item, id: realId } : item;
+      });
     }
   }
 
@@ -1048,22 +1111,57 @@
                     >I'll bring</button
                   >
                 {/if}
+                <button
+                  type="button"
+                  class="icon-btn sm danger row-del"
+                  aria-label={`Remove ${item.title}`}
+                  onclick={() => removeBringItem(item)}><X size={15} /></button
+                >
               </div>
             {:else}
               <p class="bring-empty-note">Nothing unassigned</p>
             {/each}
           </div>
 
-          <form onsubmit={(event) => addBringItem(event, null)} class="write-row">
+          <form
+            onsubmit={(event) =>
+              addBringItem(event, null, {
+                everybody: unassignedEverybody,
+                rawCount: unassignedCount
+              })}
+            class="write-row unassigned-write"
+          >
             <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
             <input
               class="write-name"
               name="title"
-              placeholder="Add unassigned item"
+              placeholder={unassignedEverybody ? 'Add item for everybody' : 'Add unassigned item'}
               aria-label="Add unassigned item"
               required
               maxlength="100"
             />
+            <input
+              class="write-count"
+              name="count"
+              inputmode="numeric"
+              placeholder="Amount"
+              aria-label="Amount"
+              maxlength="2"
+              disabled={unassignedEverybody}
+              bind:value={unassignedCount}
+            />
+            <button
+              type="button"
+              class="write-toggle"
+              class:active={unassignedEverybody}
+              aria-pressed={unassignedEverybody}
+              onclick={() => {
+                unassignedEverybody = !unassignedEverybody;
+                if (unassignedEverybody) unassignedCount = '';
+              }}
+            >
+              <Users size={14} />Everybody
+            </button>
             <button class="write-submit">Add</button>
           </form>
         </article>

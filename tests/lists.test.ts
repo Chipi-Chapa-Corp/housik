@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {
+  addBringItems,
   claimBringItem,
   deleteBringItem,
   deleteShoppingItem,
   deleteShoppingList,
   migrateLists,
+  parseBringCount,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
@@ -173,4 +175,36 @@ test('bring items support claiming, toggling, sorting done last, and member dele
   db.prepare('DELETE FROM trips WHERE id=?').run('t1');
   assert.equal(tripLists(db, 't1').shoppingLists.length, 0);
   assert.equal(tripLists(db, 't1').bringItems.length, 0);
+});
+
+test('addBringItems supports multiple unassigned copies and adding to everybody', () => {
+  const db = createDb();
+  const copies = addBringItems(db, 't1', {
+    member_id: null,
+    title: 'Camping chair',
+    quantity: '',
+    count: 3
+  });
+  assert.equal(copies.length, 3);
+  assert.equal(new Set(copies.map((item) => item.id)).size, 3);
+  assert.ok(copies.every((item) => item.member_id === null && item.title === 'Camping chair'));
+
+  const forAll = addBringItems(db, 't1', {
+    member_id: null,
+    title: 'Passport',
+    quantity: '',
+    everybody: true
+  });
+  assert.deepEqual(
+    forAll.map((item) => item.member_id),
+    ['m1', 'm2']
+  );
+
+  assert.throws(() => parseBringCount('0'), /between 1 and 50/);
+  assert.throws(() => parseBringCount('51'), /between 1 and 50/);
+  assert.throws(() => parseBringCount('1.5'), /between 1 and 50/);
+
+  const loaded = tripLists(db, 't1').bringItems;
+  assert.equal(loaded.filter((item) => item.title === 'Camping chair').length, 3);
+  assert.equal(loaded.filter((item) => item.title === 'Passport').length, 2);
 });
