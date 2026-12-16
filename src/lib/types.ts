@@ -72,6 +72,14 @@ export type ShoppingChoice = {
   member_id: string;
   mode: ShoppingChoiceMode;
 };
+export type ShoppingSubItem = {
+  id: string;
+  item_id: string;
+  title: string;
+  amount: number;
+  unit: string;
+  bought: boolean;
+};
 export type ShoppingItem = {
   id: string;
   list_id: string;
@@ -80,6 +88,7 @@ export type ShoppingItem = {
   unit: string;
   bought: boolean;
   choices: ShoppingChoice[];
+  sub_items: ShoppingSubItem[];
 };
 export type ShoppingList = {
   id: string;

@@ -46,6 +46,65 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(groceriesCard.getByText('Eggs')).toBeVisible();
 
+    await expect(groceriesCard.locator('.list-progress')).toHaveCount(0);
+
+    await groceriesCard.getByLabel('Add item to Groceries').fill('Caesar salad');
+    await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
+    const saladItem = groceriesCard.locator('.buy-item', { hasText: 'Caesar salad' });
+    await saladItem.getByRole('button', { name: 'Actions for Caesar salad', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Add ingredients', exact: true }).click();
+    const saladDialog = page.locator('dialog[open]');
+    await saladDialog.getByLabel('New ingredient name').fill('Chicken breast');
+    await saladDialog.getByLabel('New ingredient amount per 1').fill('300');
+    await saladDialog.getByLabel('New ingredient unit').fill('g');
+    await saladDialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await saladDialog.getByLabel('New ingredient name').fill('Iceberg');
+    await saladDialog.getByLabel('New ingredient amount per 1').fill('1');
+    await saladDialog.getByLabel('New ingredient unit').fill('pcs');
+    await saladDialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await saladDialog.getByLabel('New ingredient name').fill('Parmesan');
+    await saladDialog.getByLabel('New ingredient amount per 1').fill('80');
+    await saladDialog.getByLabel('New ingredient unit').fill('g');
+    await saladDialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(saladItem.locator('.sub-row')).toHaveCount(3);
+    await expect(saladItem.locator('.sub-leader')).toHaveCount(3);
+    await expect(saladItem.locator('.qty-value-btn')).toHaveText('×1');
+    await expect(
+      saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
+    ).toHaveText('300g');
+
+    await saladItem.getByRole('button', { name: 'Increase Caesar salad', exact: true }).click();
+    await expect(saladItem.locator('.qty-value-btn')).toHaveText('×2');
+    await expect(
+      saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
+    ).toHaveText('600g');
+    await expect(
+      saladItem.locator('.sub-row', { hasText: 'Iceberg' }).locator('.sub-qty-btn')
+    ).toHaveText('2pcs');
+    await expect(
+      saladItem.locator('.sub-row', { hasText: 'Parmesan' }).locator('.sub-qty-btn')
+    ).toHaveText('160g');
+
+    const parmesanRow = saladItem.locator('.sub-row', { hasText: 'Parmesan' });
+    await parmesanRow
+      .getByRole('button', { name: 'Edit per-unit quantity for Parmesan', exact: true })
+      .click();
+    await parmesanRow.getByLabel('Per 1 amount for Parmesan').fill('100');
+    await parmesanRow
+      .getByRole('button', { name: 'Save ingredient quantity', exact: true })
+      .click();
+    await expect(parmesanRow.locator('.sub-qty-btn')).toHaveText('200g');
+
+    await parmesanRow.getByRole('button', { name: 'Mark Parmesan bought', exact: true }).click();
+    await expect(saladItem.locator('.sub-row').last()).toContainText('Parmesan');
+    await expect(saladItem.locator('.sub-cue')).toContainText('1/3');
+
+    await groceriesCard.getByRole('button', { name: 'Collapse all', exact: true }).click();
+    await expect(saladItem.locator('.sub-row')).toHaveCount(0);
+    await groceriesCard.getByRole('button', { name: 'Expand all', exact: true }).click();
+    await expect(saladItem.locator('.sub-row')).toHaveCount(3);
+
     const drinksCard = page.getByRole('region', { name: 'Drinks' });
     await drinksCard.getByLabel('Add item to Drinks').fill('Prosecco');
     await drinksCard.getByLabel('Amount for Drinks').fill('3');
@@ -106,8 +165,21 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
 
     await page.getByRole('button', { name: 'Hide bought', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Eggs')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show bought (1)', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Parmesan')).toHaveCount(
+      0
+    );
+    await page.getByRole('button', { name: 'Show bought (2)', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Eggs')).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Groceries' }).getByText('Parmesan')
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole('region', { name: 'Groceries' })
+        .locator('.buy-item', { hasText: 'Caesar salad' })
+        .locator('.sub-row', { hasText: 'Parmesan' })
+        .locator('.sub-qty-btn')
+    ).toHaveText('200g');
 
     await page.screenshot({ path: 'test-results/lists-buy-light.png', fullPage: true });
     await page
@@ -129,7 +201,10 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await expect(mikaCard.getByText('JBL speaker')).toBeVisible();
 
     await mikaCard.getByRole('button', { name: 'Mark JBL speaker packed', exact: true }).click();
-    await expect(mikaCard.locator('.list-progress')).toHaveText('1 / 1');
+    await expect(mikaCard.locator('.list-progress')).toHaveCount(0);
+    await expect(
+      mikaCard.getByRole('button', { name: 'Uncheck JBL speaker', exact: true })
+    ).toHaveAttribute('aria-pressed', 'true');
 
     const unassignedCard = page.locator('article[aria-label="Unassigned"]');
     const unassignedInput = unassignedCard.getByLabel('Add unassigned item');
@@ -174,7 +249,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
       .getByRole('button', { name: "I'll bring", exact: true })
       .click();
     await expect(mikaCard.getByText('Trash bags')).toBeVisible();
-    await expect(mikaCard.locator('.list-progress')).toHaveText('1 / 3');
+    await expect(mikaCard.locator('.bring-row')).toHaveCount(3);
 
     await mikaCard.getByRole('button', { name: 'Trash bags', exact: true }).click();
     const dialog = page.locator('dialog[open]');

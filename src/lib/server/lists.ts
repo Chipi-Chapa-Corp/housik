@@ -5,8 +5,17 @@ import type {
   ShoppingChoice,
   ShoppingChoiceMode,
   ShoppingItem,
-  ShoppingList
+  ShoppingList,
+  ShoppingSubItem
 } from '#lib/types.ts';
+
+export type ShoppingSubItemInput = {
+  id?: string;
+  title: string;
+  amount: number;
+  unit: string;
+  bought?: boolean;
+};
 
 function parseLegacyQuantity(raw: string): { amount: number; unit: string } {
   const trimmed = raw.trim();
@@ -62,6 +71,15 @@ CREATE TABLE IF NOT EXISTS shopping_item_choices (
  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
  mode TEXT NOT NULL CHECK(mode IN ('exclude', 'full')),
  PRIMARY KEY(item_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS shopping_sub_items (
+ id TEXT PRIMARY KEY,
+ trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+ item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
+ title TEXT NOT NULL,
+ amount REAL NOT NULL DEFAULT 1 CHECK(amount > 0),
+ unit TEXT NOT NULL DEFAULT '',
+ bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS bring_items (
  id TEXT PRIMARY KEY,
@@ -135,6 +153,18 @@ export function tripLists(
        ORDER BY c.rowid`
     )
     .all(tripId) as { item_id: string; member_id: string; mode: ShoppingChoiceMode }[];
+  const rawSubItems = db
+    .prepare(
+      'SELECT id,item_id,title,amount,unit,bought FROM shopping_sub_items WHERE trip_id=? ORDER BY bought ASC, rowid ASC'
+    )
+    .all(tripId) as {
+    id: string;
+    item_id: string;
+    title: string;
+    amount: number;
+    unit: string;
+    bought: number;
+  }[];
 
   const choicesByItem = new Map<string, ShoppingChoice[]>();
   for (const row of rawChoices) {
@@ -144,16 +174,33 @@ export function tripLists(
     else choicesByItem.set(row.item_id, [entry]);
   }
 
+  const subItemsByItem = new Map<string, ShoppingSubItem[]>();
+  for (const row of rawSubItems) {
+    const entry: ShoppingSubItem = {
+      id: row.id,
+      item_id: row.item_id,
+      title: row.title,
+      amount: row.amount,
+      unit: row.unit,
+      bought: row.bought === 1
+    };
+    const group = subItemsByItem.get(row.item_id);
+    if (group) group.push(entry);
+    else subItemsByItem.set(row.item_id, [entry]);
+  }
+
   const itemsByList = new Map<string, ShoppingItem[]>();
   for (const row of rawItems) {
+    const subItems = subItemsByItem.get(row.id) ?? [];
     const item: ShoppingItem = {
       id: row.id,
       list_id: row.list_id,
       title: row.title,
       amount: row.amount,
       unit: row.unit,
-      bought: row.bought === 1,
-      choices: choicesByItem.get(row.id) ?? []
+      bought: subItems.length > 0 ? subItems.every((sub) => sub.bought) : row.bought === 1,
+      choices: choicesByItem.get(row.id) ?? [],
+      sub_items: subItems
     };
     const group = itemsByList.get(row.list_id);
     if (group) group.push(item);
@@ -251,21 +298,161 @@ export function updateShoppingItemQuantity(
   if (!result.changes) throw new Error('Item not found.');
 }
 
+export function parseShoppingSubItems(raw: unknown): ShoppingSubItemInput[] {
+  let parsed: unknown;
+  try {
+    parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    throw new Error('Invalid ingredients list.');
+  }
+  if (!Array.isArray(parsed) || parsed.length > 100) throw new Error('Invalid ingredients list.');
+  return parsed.map((entry) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid ingredient.');
+    const record = entry as Record<string, unknown>;
+    const title = String(record.title ?? '')
+      .trim()
+      .slice(0, 100);
+    if (!title) throw new Error('Ingredient name is required.');
+    const id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : undefined;
+    return {
+      id,
+      title,
+      amount: parseItemAmount(record.amount),
+      unit: String(record.unit ?? '')
+        .trim()
+        .slice(0, 20),
+      bought: Boolean(record.bought)
+    };
+  });
+}
+
+export function saveShoppingSubItems(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  subItems: ShoppingSubItemInput[]
+): ShoppingSubItem[] {
+  if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
+    throw new Error('Item not found.');
+  const clean = subItems.map((entry) => {
+    const title = entry.title.trim().slice(0, 100);
+    if (!title) throw new Error('Ingredient name is required.');
+    return {
+      id: entry.id,
+      title,
+      amount: parseItemAmount(entry.amount),
+      unit: entry.unit.trim().slice(0, 20),
+      bought: Boolean(entry.bought)
+    };
+  });
+
+  return db.transaction(() => {
+    const existingRows = db
+      .prepare('SELECT id,bought FROM shopping_sub_items WHERE item_id=? AND trip_id=?')
+      .all(itemId, tripId) as { id: string; bought: number }[];
+    const existing = new Map(existingRows.map((row) => [row.id, row.bought === 1]));
+    const usedIds = new Set<string>();
+
+    db.prepare('DELETE FROM shopping_sub_items WHERE item_id=? AND trip_id=?').run(itemId, tripId);
+    const insert = db.prepare(
+      'INSERT INTO shopping_sub_items(id,trip_id,item_id,title,amount,unit,bought) VALUES(?,?,?,?,?,?,?)'
+    );
+
+    const saved: ShoppingSubItem[] = clean.map((entry) => {
+      const keepExisting = Boolean(entry.id && existing.has(entry.id) && !usedIds.has(entry.id));
+      const subId = keepExisting && entry.id ? entry.id : randomUUID();
+      usedIds.add(subId);
+      const bought = keepExisting && entry.id ? (existing.get(entry.id) ?? false) : entry.bought;
+      insert.run(subId, tripId, itemId, entry.title, entry.amount, entry.unit, Number(bought));
+      return {
+        id: subId,
+        item_id: itemId,
+        title: entry.title,
+        amount: entry.amount,
+        unit: entry.unit,
+        bought
+      };
+    });
+
+    if (saved.length > 0) {
+      const allBought = saved.every((sub) => sub.bought);
+      db.prepare('UPDATE shopping_items SET bought=? WHERE id=? AND trip_id=?').run(
+        Number(allBought),
+        itemId,
+        tripId
+      );
+    }
+
+    return saved;
+  })();
+}
+
+export function updateShoppingSubItemQuantity(
+  db: Database.Database,
+  tripId: string,
+  subId: string,
+  amount: number,
+  unit: string
+) {
+  const validAmount = parseItemAmount(amount);
+  const cleanUnit = unit.trim().slice(0, 20);
+  const result = db
+    .prepare('UPDATE shopping_sub_items SET amount=?,unit=? WHERE id=? AND trip_id=?')
+    .run(validAmount, cleanUnit, subId, tripId);
+  if (!result.changes) throw new Error('Item not found.');
+}
+
 export function toggleShoppingItem(
   db: Database.Database,
   tripId: string,
   itemId: string,
   bought?: boolean
 ) {
-  const result =
-    bought === undefined
-      ? db
-          .prepare('UPDATE shopping_items SET bought=1-bought WHERE id=? AND trip_id=?')
-          .run(itemId, tripId)
-      : db
-          .prepare('UPDATE shopping_items SET bought=? WHERE id=? AND trip_id=?')
-          .run(Number(bought), itemId, tripId);
-  if (!result.changes) throw new Error('Item not found.');
+  db.transaction(() => {
+    const current = db
+      .prepare('SELECT bought FROM shopping_items WHERE id=? AND trip_id=?')
+      .get(itemId, tripId) as { bought: number } | undefined;
+    if (!current) throw new Error('Item not found.');
+    const next = bought === undefined ? (current.bought ? 0 : 1) : Number(bought);
+    db.prepare('UPDATE shopping_items SET bought=? WHERE id=? AND trip_id=?').run(
+      next,
+      itemId,
+      tripId
+    );
+    db.prepare('UPDATE shopping_sub_items SET bought=? WHERE item_id=? AND trip_id=?').run(
+      next,
+      itemId,
+      tripId
+    );
+  })();
+}
+
+export function toggleShoppingSubItem(
+  db: Database.Database,
+  tripId: string,
+  subId: string,
+  bought?: boolean
+) {
+  db.transaction(() => {
+    const current = db
+      .prepare('SELECT item_id,bought FROM shopping_sub_items WHERE id=? AND trip_id=?')
+      .get(subId, tripId) as { item_id: string; bought: number } | undefined;
+    if (!current) throw new Error('Item not found.');
+    const next = bought === undefined ? (current.bought ? 0 : 1) : Number(bought);
+    db.prepare('UPDATE shopping_sub_items SET bought=? WHERE id=? AND trip_id=?').run(
+      next,
+      subId,
+      tripId
+    );
+    const remaining = db
+      .prepare('SELECT 1 FROM shopping_sub_items WHERE item_id=? AND trip_id=? AND bought=0')
+      .get(current.item_id, tripId);
+    db.prepare('UPDATE shopping_items SET bought=? WHERE id=? AND trip_id=?').run(
+      remaining ? 0 : 1,
+      current.item_id,
+      tripId
+    );
+  })();
 }
 
 export function setShoppingItemChoice(

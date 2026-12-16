@@ -9,14 +9,18 @@ import {
   deleteShoppingList,
   migrateLists,
   parseBringCount,
+  parseShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
+  saveShoppingSubItems,
   setShoppingItemChoice,
   toggleBringItem,
   toggleShoppingItem,
+  toggleShoppingSubItem,
   tripLists,
-  updateShoppingItemQuantity
+  updateShoppingItemQuantity,
+  updateShoppingSubItemQuantity
 } from '../src/lib/server/lists.ts';
 
 function createDb() {
@@ -207,4 +211,76 @@ test('addBringItems supports multiple unassigned copies and adding to everybody'
   const loaded = tripLists(db, 't1').bringItems;
   assert.equal(loaded.filter((item) => item.title === 'Camping chair').length, 3);
   assert.equal(loaded.filter((item) => item.title === 'Passport').length, 2);
+});
+
+test('compound shopping items sync sub-items, bought status, per-unit quantities, and cascade delete', () => {
+  const db = createDb();
+  const food = saveShoppingList(db, 't1', { name: 'Food' });
+  const salad = saveShoppingItem(db, 't1', {
+    list_id: food,
+    title: 'Caesar salad',
+    amount: 2,
+    unit: ''
+  });
+
+  const parsed = parseShoppingSubItems(
+    JSON.stringify([
+      { title: 'Chicken', amount: '300', unit: 'g' },
+      { title: 'Parmesan', amount: 80, unit: 'g' }
+    ])
+  );
+  const saved = saveShoppingSubItems(db, 't1', salad, parsed);
+  assert.equal(saved.length, 2);
+  const [chicken, parmesan] = saved;
+
+  toggleShoppingSubItem(db, 't1', parmesan.id, true);
+  let item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.bought, false);
+  assert.deepEqual(
+    item.sub_items.map((sub) => [sub.title, sub.bought]),
+    [
+      ['Chicken', false],
+      ['Parmesan', true]
+    ]
+  );
+
+  const resaved = saveShoppingSubItems(db, 't1', salad, [
+    { id: chicken.id, title: 'Chicken breast', amount: 350, unit: 'g' },
+    { id: parmesan.id, title: 'Parmesan', amount: 80, unit: 'g' },
+    { title: 'Lettuce', amount: 1, unit: 'pcs' }
+  ]);
+  assert.equal(resaved[0].id, chicken.id);
+  assert.equal(resaved[1].id, parmesan.id);
+  assert.equal(resaved[1].bought, true);
+  assert.equal(resaved.length, 3);
+
+  updateShoppingSubItemQuantity(db, 't1', parmesan.id, 100, 'g');
+  assert.throws(
+    () => updateShoppingSubItemQuantity(db, 't2', parmesan.id, 50, 'g'),
+    /Item not found/
+  );
+  assert.throws(
+    () => updateShoppingSubItemQuantity(db, 't1', parmesan.id, 0, 'g'),
+    /greater than zero/
+  );
+
+  toggleShoppingItem(db, 't1', salad, true);
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.bought, true);
+  assert.ok(item.sub_items.every((sub) => sub.bought));
+  assert.equal(item.sub_items.find((sub) => sub.id === parmesan.id)?.amount, 100);
+
+  toggleShoppingSubItem(db, 't1', chicken.id, false);
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.bought, false);
+
+  toggleShoppingSubItem(db, 't1', chicken.id, true);
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.bought, true);
+
+  deleteShoppingItem(db, 't1', salad);
+  const subCount = db.prepare('SELECT COUNT(*) as n FROM shopping_sub_items').get() as {
+    n: number;
+  };
+  assert.equal(subCount.n, 0);
 });

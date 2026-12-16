@@ -4,9 +4,14 @@
   import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
+  import { slide } from 'svelte/transition';
   import {
     Check,
+    ChevronRight,
+    ChevronsDownUp,
+    ChevronsUpDown,
     EllipsisVertical,
+    Layers,
     Minus,
     Pencil,
     Plus,
@@ -23,8 +28,18 @@
     Member,
     ShoppingChoiceMode,
     ShoppingItem,
-    ShoppingList
+    ShoppingList,
+    ShoppingSubItem
   } from '#lib/types.ts';
+
+  type DraftSubItem = {
+    key: string;
+    id?: string;
+    title: string;
+    amount: string;
+    unit: string;
+    bought: boolean;
+  };
 
   let {
     members,
@@ -52,7 +67,8 @@
         ...list,
         items: list.items.map((item) => ({
           ...item,
-          choices: item.choices.map((choice) => ({ ...choice }))
+          choices: item.choices.map((choice) => ({ ...choice })),
+          sub_items: item.sub_items.map((sub) => ({ ...sub }))
         }))
       }));
       localBring = incomingBring.map((item) => ({ ...item }));
@@ -93,6 +109,22 @@
   let inlineUnit = $state('');
   let inlineAmountInput = $state<HTMLInputElement | null>(null);
 
+  let inlineSubQtyId = $state('');
+  let inlineSubAmount = $state('');
+  let inlineSubUnit = $state('');
+  let inlineSubAmountInput = $state<HTMLInputElement | null>(null);
+
+  let collapsedIds = $state<Record<string, boolean>>({});
+  let bumpedItemId = $state('');
+  let bumpTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let draftEditAmount = $state('1');
+  let draftSubs = $state<DraftSubItem[]>([]);
+  let draftNewSubTitle = $state('');
+  let draftNewSubAmount = $state('');
+  let draftNewSubUnit = $state('');
+  let draftNewSubInput = $state<HTMLInputElement | null>(null);
+
   let openMenuItem = $state<ShoppingItem | null>(null);
   let menuEl = $state<HTMLDivElement | null>(null);
   let menuAnchor: HTMLElement | null = null;
@@ -111,11 +143,84 @@
       ? localLists
       : localLists.filter((list) => list.id === activeBuyFilter)
   );
+  function isItemBought(item: ShoppingItem): boolean {
+    return item.sub_items.length > 0 ? item.sub_items.every((sub) => sub.bought) : item.bought;
+  }
+
+  function isExpanded(item: ShoppingItem): boolean {
+    return !collapsedIds[item.id];
+  }
+
+  function toggleExpanded(itemId: string) {
+    inlineSubQtyId = '';
+    collapsedIds = { ...collapsedIds, [itemId]: !collapsedIds[itemId] };
+  }
+
+  function listCompoundItems(list: ShoppingList): ShoppingItem[] {
+    return sortedShoppingItems(list).filter((item) => item.sub_items.length > 0);
+  }
+
+  function anyListExpanded(list: ShoppingList): boolean {
+    return listCompoundItems(list).some((item) => isExpanded(item));
+  }
+
+  function toggleCollapseAll(list: ShoppingList) {
+    const compound = listCompoundItems(list);
+    if (!compound.length) return;
+    const collapse = compound.some((item) => isExpanded(item));
+    const next = { ...collapsedIds };
+    for (const item of compound) next[item.id] = collapse;
+    collapsedIds = next;
+    inlineSubQtyId = '';
+  }
+
+  function slideDuration(): number {
+    if (typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+      return 0;
+    return 180;
+  }
+
+  function triggerBump(itemId: string) {
+    bumpedItemId = itemId;
+    clearTimeout(bumpTimer);
+    bumpTimer = setTimeout(() => {
+      if (bumpedItemId === itemId) bumpedItemId = '';
+    }, 260);
+  }
+
   const buyOpenCount = $derived(
-    localLists.reduce((sum, list) => sum + list.items.filter((item) => !item.bought).length, 0)
+    localLists.reduce(
+      (sum, list) =>
+        sum +
+        list.items.reduce(
+          (itemSum, item) =>
+            itemSum +
+            (item.sub_items.length > 0
+              ? item.sub_items.filter((sub) => !sub.bought).length
+              : item.bought
+                ? 0
+                : 1),
+          0
+        ),
+      0
+    )
   );
   const totalBought = $derived(
-    localLists.reduce((sum, list) => sum + list.items.filter((item) => item.bought).length, 0)
+    localLists.reduce(
+      (sum, list) =>
+        sum +
+        list.items.reduce(
+          (itemSum, item) =>
+            itemSum +
+            (item.sub_items.length > 0
+              ? item.sub_items.filter((sub) => sub.bought).length
+              : item.bought
+                ? 1
+                : 0),
+          0
+        ),
+      0
+    )
   );
   const bringOpenCount = $derived(localBring.filter((item) => !item.done).length);
   const unassignedBring = $derived(localBring.filter((item) => item.member_id === null));
@@ -131,7 +236,12 @@
     return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
   }
 
-  function nextQuantity(amount: number, unit: string, delta: -1 | 1): number {
+  function nextQuantity(amount: number, unit: string, delta: -1 | 1, isCompound = false): number {
+    if (isCompound) {
+      const step = Number.isInteger(amount) ? 1 : 0.5;
+      const min = Number.isInteger(amount) ? 1 : 0.5;
+      return Math.max(min, Math.round((amount + delta * step) * 1000) / 1000);
+    }
     const u = unit.trim().toLowerCase();
     const smallUnit = ['g', 'г', 'ml', 'мл'].includes(u);
     if (smallUnit) {
@@ -150,13 +260,19 @@
   }
 
   function canDecrement(item: ShoppingItem): boolean {
-    return nextQuantity(item.amount, item.unit, -1) < item.amount;
+    return nextQuantity(item.amount, item.unit, -1, item.sub_items.length > 0) < item.amount;
   }
 
   function sortedShoppingItems(list: ShoppingList): ShoppingItem[] {
-    const unbought = list.items.filter((item) => !item.bought);
+    const unbought = list.items.filter((item) => !isItemBought(item));
     if (hideBought) return unbought;
-    return [...unbought, ...list.items.filter((item) => item.bought)];
+    return [...unbought, ...list.items.filter((item) => isItemBought(item))];
+  }
+
+  function sortedSubItems(item: ShoppingItem): ShoppingSubItem[] {
+    const unbought = item.sub_items.filter((sub) => !sub.bought);
+    if (hideBought) return unbought;
+    return [...unbought, ...item.sub_items.filter((sub) => sub.bought)];
   }
 
   function sortedBringItems(memberId: string): BringItem[] {
@@ -316,7 +432,8 @@
       amount,
       unit,
       bought: false,
-      choices: []
+      choices: [],
+      sub_items: []
     };
     localLists = localLists.map((list) =>
       list.id === listId ? { ...list, items: [...list.items, nextItem] } : list
@@ -347,14 +464,20 @@
   }
 
   async function toggleBought(item: ShoppingItem) {
-    const nextBought = !item.bought;
+    const nextBought = !isItemBought(item);
     error = '';
     localLists = localLists.map((list) =>
       list.id === item.list_id
         ? {
             ...list,
             items: list.items.map((entry) =>
-              entry.id === item.id ? { ...entry, bought: nextBought } : entry
+              entry.id === item.id
+                ? {
+                    ...entry,
+                    bought: nextBought,
+                    sub_items: entry.sub_items.map((sub) => ({ ...sub, bought: nextBought }))
+                  }
+                : entry
             )
           }
         : list
@@ -369,9 +492,41 @@
     }
   }
 
+  async function toggleSubBought(item: ShoppingItem, sub: ShoppingSubItem) {
+    const nextBought = !sub.bought;
+    error = '';
+    localLists = localLists.map((list) =>
+      list.id === item.list_id
+        ? {
+            ...list,
+            items: list.items.map((entry) => {
+              if (entry.id !== item.id) return entry;
+              const nextSubs = entry.sub_items.map((row) =>
+                row.id === sub.id ? { ...row, bought: nextBought } : row
+              );
+              return {
+                ...entry,
+                sub_items: nextSubs,
+                bought: nextSubs.every((row) => row.bought)
+              };
+            })
+          }
+        : list
+    );
+    const result = await postAction('toggleShoppingSubItem', {
+      id: sub.id,
+      bought: String(nextBought)
+    });
+    if (!result.ok) {
+      error = result.error;
+      await refreshAll();
+    }
+  }
+
   async function setQuantity(item: ShoppingItem, amount: number, unit: string) {
     error = '';
     const cleanUnit = unit.trim().slice(0, 20);
+    if (item.sub_items.length > 0 && amount !== item.amount) triggerBump(item.id);
     localLists = localLists.map((list) =>
       list.id === item.list_id
         ? {
@@ -394,6 +549,7 @@
   }
 
   async function startInlineQty(item: ShoppingItem) {
+    inlineSubQtyId = '';
     inlineQtyId = item.id;
     inlineAmount = formatAmount(item.amount);
     inlineUnit = item.unit;
@@ -412,6 +568,55 @@
     const rounded = Math.round(parsed * 1000) / 1000;
     inlineQtyId = '';
     await setQuantity(item, rounded, inlineUnit);
+  }
+
+  async function startInlineSubQty(sub: ShoppingSubItem) {
+    inlineQtyId = '';
+    inlineSubQtyId = sub.id;
+    inlineSubAmount = formatAmount(sub.amount);
+    inlineSubUnit = sub.unit;
+    await tick();
+    inlineSubAmountInput?.focus();
+    inlineSubAmountInput?.select();
+  }
+
+  async function saveInlineSubQty(event: SubmitEvent, item: ShoppingItem, sub: ShoppingSubItem) {
+    event.preventDefault();
+    const parsed = Number(inlineSubAmount.trim().replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000) {
+      error = 'Enter a quantity greater than zero.';
+      return;
+    }
+    const rounded = Math.round(parsed * 1000) / 1000;
+    const cleanUnit = inlineSubUnit.trim().slice(0, 20);
+    inlineSubQtyId = '';
+    error = '';
+    localLists = localLists.map((list) =>
+      list.id === item.list_id
+        ? {
+            ...list,
+            items: list.items.map((entry) =>
+              entry.id === item.id
+                ? {
+                    ...entry,
+                    sub_items: entry.sub_items.map((row) =>
+                      row.id === sub.id ? { ...row, amount: rounded, unit: cleanUnit } : row
+                    )
+                  }
+                : entry
+            )
+          }
+        : list
+    );
+    const result = await postAction('shoppingSubItemQuantity', {
+      id: sub.id,
+      amount: String(rounded),
+      unit: cleanUnit
+    });
+    if (!result.ok) {
+      error = result.error;
+      await refreshAll();
+    }
   }
 
   async function toggleChoice(item: ShoppingItem, targetMode: ShoppingChoiceMode) {
@@ -451,9 +656,64 @@
     }
   }
 
+  async function openEditShoppingItem(item: ShoppingItem, focusNewIngredient = false) {
+    closeMenu();
+    error = '';
+    editingShoppingItem = item;
+    draftEditAmount = formatAmount(item.amount);
+    draftSubs = item.sub_items.map((sub) => ({
+      key: sub.id,
+      id: sub.id,
+      title: sub.title,
+      amount: formatAmount(sub.amount),
+      unit: sub.unit,
+      bought: sub.bought
+    }));
+    draftNewSubTitle = '';
+    draftNewSubAmount = '';
+    draftNewSubUnit = '';
+    if (focusNewIngredient) {
+      await tick();
+      draftNewSubInput?.focus();
+    }
+  }
+
+  function appendDraftSub(): boolean {
+    const title = draftNewSubTitle.trim().slice(0, 100);
+    if (!title) return false;
+    const rawAmt = draftNewSubAmount.trim().replace(',', '.');
+    const parsed = rawAmt ? Number(rawAmt) : 1;
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000) {
+      error = 'Enter a quantity greater than zero.';
+      return false;
+    }
+    error = '';
+    draftSubs = [
+      ...draftSubs,
+      {
+        key: `draft-${crypto.randomUUID()}`,
+        title,
+        amount: formatAmount(Math.round(parsed * 1000) / 1000),
+        unit: draftNewSubUnit.trim().slice(0, 20),
+        bought: false
+      }
+    ];
+    draftNewSubTitle = '';
+    draftNewSubAmount = '';
+    draftNewSubUnit = '';
+    draftNewSubInput?.focus();
+    return true;
+  }
+
+  function removeDraftSub(key: string) {
+    draftSubs = draftSubs.filter((entry) => entry.key !== key);
+  }
+
   async function saveEditedShoppingItem(event: SubmitEvent) {
     event.preventDefault();
     if (!editingShoppingItem) return;
+    if (draftNewSubTitle.trim() && !appendDraftSub()) return;
+
     const fd = new FormData(event.currentTarget as HTMLFormElement);
     const title = String(fd.get('title') || '').trim();
     const listId = String(fd.get('list_id') || '');
@@ -470,8 +730,42 @@
       .trim()
       .slice(0, 20);
     const current = editingShoppingItem;
-    const updated: ShoppingItem = { ...current, list_id: listId, title, amount, unit };
+
+    const parsedSubs: ShoppingSubItem[] = [];
+    for (const draft of draftSubs) {
+      const subTitle = draft.title.trim().slice(0, 100);
+      if (!subTitle) {
+        error = 'Ingredient name is required.';
+        return;
+      }
+      const subParsed = Number((draft.amount.trim() || '1').replace(',', '.'));
+      if (!Number.isFinite(subParsed) || subParsed <= 0 || subParsed > 100_000) {
+        error = 'Enter a quantity greater than zero.';
+        return;
+      }
+      parsedSubs.push({
+        id: draft.id ?? `temp-sub-${crypto.randomUUID()}`,
+        item_id: current.id,
+        title: subTitle,
+        amount: Math.round(subParsed * 1000) / 1000,
+        unit: draft.unit.trim().slice(0, 20),
+        bought: draft.bought
+      });
+    }
+
+    const updated: ShoppingItem = {
+      ...current,
+      list_id: listId,
+      title,
+      amount,
+      unit,
+      sub_items: parsedSubs,
+      bought: parsedSubs.length > 0 ? parsedSubs.every((sub) => sub.bought) : current.bought
+    };
     error = '';
+    if (parsedSubs.length > 0 && current.sub_items.length === 0) {
+      collapsedIds = { ...collapsedIds, [current.id]: false };
+    }
     localLists = localLists.map((list) => {
       const without = list.items.filter((entry) => entry.id !== current.id);
       if (list.id === listId) {
@@ -491,11 +785,41 @@
       list_id: listId,
       title,
       amount: String(amount),
-      unit
+      unit,
+      sub_items: JSON.stringify(
+        parsedSubs.map((sub) => ({
+          id: sub.id.startsWith('temp-sub-') ? undefined : sub.id,
+          title: sub.title,
+          amount: sub.amount,
+          unit: sub.unit,
+          bought: sub.bought
+        }))
+      )
     });
     if (!result.ok) {
       error = result.error;
       await refreshAll();
+      return;
+    }
+    if (Array.isArray(result.data?.sub_items)) {
+      const savedSubs = result.data.sub_items as ShoppingSubItem[];
+      localLists = localLists.map((list) =>
+        list.id === listId
+          ? {
+              ...list,
+              items: list.items.map((entry) =>
+                entry.id === current.id
+                  ? {
+                      ...entry,
+                      sub_items: savedSubs,
+                      bought:
+                        savedSubs.length > 0 ? savedSubs.every((sub) => sub.bought) : entry.bought
+                    }
+                  : entry
+              )
+            }
+          : list
+      );
     }
   }
 
@@ -676,6 +1000,7 @@
     if (event.key === 'Escape') {
       closeMenu();
       inlineQtyId = '';
+      inlineSubQtyId = '';
     }
   }}
   onclick={(event) => {
@@ -804,7 +1129,8 @@
           <div class="list-stack">
             {#each visibleLists as list (list.id)}
               {@const items = sortedShoppingItems(list)}
-              {@const left = list.items.filter((item) => !item.bought).length}
+              {@const compoundItems = listCompoundItems(list)}
+              {@const expandedAll = anyListExpanded(list)}
               <section class="list-card" aria-label={list.name}>
                 <div class="list-card-head">
                   <div class="list-card-title">
@@ -830,156 +1156,265 @@
                       >
                     </div>
                   </div>
-                  <span class="list-progress" class:all-done={left === 0 && list.items.length > 0}>
-                    {left === 0 && list.items.length > 0 ? 'All bought' : `${left} left`}
-                  </span>
+                  {#if compoundItems.length > 0}
+                    <button
+                      type="button"
+                      class="text-btn list-collapse-btn"
+                      onclick={() => toggleCollapseAll(list)}
+                    >
+                      {#if expandedAll}
+                        <ChevronsDownUp size={14} />Collapse all
+                      {:else}
+                        <ChevronsUpDown size={14} />Expand all
+                      {/if}
+                    </button>
+                  {/if}
                 </div>
 
                 {#if items.length}
                   {#each items as item (item.id)}
                     {@const split = itemChoices(item)}
                     {@const mutedMe = split.my === 'exclude' || split.otherFull}
+                    {@const isCompound = item.sub_items.length > 0}
+                    {@const bought = isItemBought(item)}
+                    {@const boughtSubs = isCompound
+                      ? item.sub_items.filter((sub) => sub.bought).length
+                      : 0}
+                    {@const partial = isCompound && boughtSubs > 0 && !bought}
+                    {@const expanded = isCompound && isExpanded(item)}
+                    {@const visibleSubs = expanded ? sortedSubItems(item) : []}
                     <div
-                      class="buy-row"
-                      class:bought={item.bought}
-                      class:muted-me={mutedMe}
+                      class="buy-item"
+                      class:compound-open={expanded}
                       animate:flip={{ duration: flipDuration, easing: cubicOut }}
                     >
-                      <button
-                        type="button"
-                        class="check-circle"
-                        class:checked={item.bought}
-                        aria-label={item.bought
-                          ? `Mark ${item.title} not bought`
-                          : `Mark ${item.title} bought`}
-                        aria-pressed={item.bought}
-                        onclick={() => toggleBought(item)}
-                      >
-                        <Check size={13} strokeWidth={3} />
-                      </button>
-
-                      <div class="item-info">
+                      <div class="buy-row" class:bought class:muted-me={mutedMe}>
                         <button
                           type="button"
-                          class="item-headline"
-                          onclick={() => {
-                            editingShoppingItem = item;
-                            error = '';
-                          }}
+                          class="check-circle"
+                          class:checked={bought}
+                          class:partial
+                          aria-label={bought
+                            ? `Mark ${item.title} not bought`
+                            : `Mark ${item.title} bought`}
+                          aria-pressed={bought}
+                          onclick={() => toggleBought(item)}
                         >
-                          <span class="item-title">{item.title}</span>
+                          {#if bought}
+                            <Check size={13} strokeWidth={3} />
+                          {:else if partial}
+                            <Minus size={12} strokeWidth={2.6} />
+                          {/if}
                         </button>
 
-                        {#if split.full.length}
-                          <div class="split-line">
-                            <span>Paid in full by</span>
-                            {#each split.full as member (member.id)}
-                              <NameBubble
-                                name={member.name}
-                                color={member.color}
-                                avatar={member.avatar}
-                              />
-                            {/each}
-                          </div>
-                        {:else if split.excluded.length === members.length && members.length > 0}
-                          <div class="split-line">
-                            <span class="split-warn">No one included</span>
-                          </div>
-                        {:else if split.excluded.length}
-                          <div class="split-line">
-                            <span>Without</span>
-                            {#each split.excluded as member (member.id)}
-                              <NameBubble
-                                name={member.name}
-                                color={member.color}
-                                avatar={member.avatar}
-                              />
-                            {/each}
-                          </div>
-                        {/if}
-                      </div>
-
-                      <div class="row-controls">
-                        {#if inlineQtyId === item.id}
-                          <form
-                            class="qty-inline-edit"
-                            onsubmit={(event) => saveInlineQty(event, item)}
-                          >
-                            <input
-                              bind:this={inlineAmountInput}
-                              class="qty-num-input"
-                              name="amount"
-                              inputmode="decimal"
-                              aria-label={`Amount for ${item.title}`}
-                              bind:value={inlineAmount}
-                              required
-                            />
-                            <input
-                              class="qty-unit-input"
-                              name="unit"
-                              placeholder="unit"
-                              aria-label={`Unit for ${item.title}`}
-                              bind:value={inlineUnit}
-                              maxlength="20"
-                            />
-                            <button class="icon-btn sm" aria-label="Save quantity">
-                              <Check size={15} />
-                            </button>
-                          </form>
-                        {:else}
-                          <div class="qty-stepper" aria-label={`Quantity for ${item.title}`}>
-                            <button
-                              type="button"
-                              class="qty-step-btn"
-                              aria-label={`Decrease ${item.title}`}
-                              disabled={!canDecrement(item)}
-                              onclick={() =>
-                                setQuantity(
-                                  item,
-                                  nextQuantity(item.amount, item.unit, -1),
-                                  item.unit
-                                )}
-                            >
-                              <Minus size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              class="qty-value-btn"
-                              aria-label={`Edit quantity for ${item.title}`}
-                              onclick={() => startInlineQty(item)}
-                            >
-                              <span>{formatAmount(item.amount)}</span>{#if item.unit}<span
-                                  class="qty-unit">{item.unit}</span
-                                >{/if}
-                            </button>
-                            <button
-                              type="button"
-                              class="qty-step-btn"
-                              aria-label={`Increase ${item.title}`}
-                              onclick={() =>
-                                setQuantity(
-                                  item,
-                                  nextQuantity(item.amount, item.unit, 1),
-                                  item.unit
-                                )}
-                            >
-                              <Plus size={14} />
-                            </button>
-                          </div>
-                        {/if}
-
-                        <div class="item-menu-wrap">
+                        <div class="item-info">
                           <button
                             type="button"
-                            class="icon-btn sm"
-                            aria-label={`Actions for ${item.title}`}
-                            aria-expanded={openMenuItem?.id === item.id}
-                            onclick={(event) => toggleMenu(item, event.currentTarget)}
+                            class="item-headline"
+                            aria-expanded={isCompound ? expanded : undefined}
+                            onclick={() => {
+                              if (isCompound) toggleExpanded(item.id);
+                              else openEditShoppingItem(item);
+                            }}
                           >
-                            <EllipsisVertical size={16} />
+                            <span class="item-title">{item.title}</span>
+                            {#if isCompound}
+                              <span class="sub-cue" class:done={bought}>
+                                {boughtSubs
+                                  ? `${boughtSubs}/${item.sub_items.length}`
+                                  : item.sub_items.length}
+                                <ChevronRight size={14} />
+                              </span>
+                            {/if}
                           </button>
+
+                          {#if split.full.length}
+                            <div class="split-line">
+                              <span>Paid in full by</span>
+                              {#each split.full as member (member.id)}
+                                <NameBubble
+                                  name={member.name}
+                                  color={member.color}
+                                  avatar={member.avatar}
+                                />
+                              {/each}
+                            </div>
+                          {:else if split.excluded.length === members.length && members.length > 0}
+                            <div class="split-line">
+                              <span class="split-warn">No one included</span>
+                            </div>
+                          {:else if split.excluded.length}
+                            <div class="split-line">
+                              <span>Without</span>
+                              {#each split.excluded as member (member.id)}
+                                <NameBubble
+                                  name={member.name}
+                                  color={member.color}
+                                  avatar={member.avatar}
+                                />
+                              {/each}
+                            </div>
+                          {/if}
+                        </div>
+
+                        <div class="row-controls">
+                          {#if inlineQtyId === item.id}
+                            <form
+                              class="qty-inline-edit"
+                              onsubmit={(event) => saveInlineQty(event, item)}
+                            >
+                              <input
+                                bind:this={inlineAmountInput}
+                                class="qty-num-input"
+                                name="amount"
+                                inputmode="decimal"
+                                aria-label={`Amount for ${item.title}`}
+                                bind:value={inlineAmount}
+                                required
+                              />
+                              <input
+                                class="qty-unit-input"
+                                name="unit"
+                                placeholder={isCompound ? '×' : 'unit'}
+                                aria-label={`Unit for ${item.title}`}
+                                bind:value={inlineUnit}
+                                maxlength="20"
+                              />
+                              <button class="icon-btn sm" aria-label="Save quantity">
+                                <Check size={15} />
+                              </button>
+                            </form>
+                          {:else}
+                            <div class="qty-stepper" aria-label={`Quantity for ${item.title}`}>
+                              <button
+                                type="button"
+                                class="qty-step-btn"
+                                aria-label={`Decrease ${item.title}`}
+                                disabled={!canDecrement(item)}
+                                onclick={() =>
+                                  setQuantity(
+                                    item,
+                                    nextQuantity(item.amount, item.unit, -1, isCompound),
+                                    item.unit
+                                  )}
+                              >
+                                <Minus size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                class="qty-value-btn"
+                                aria-label={`Edit quantity for ${item.title}`}
+                                onclick={() => startInlineQty(item)}
+                              >
+                                {#if isCompound && !item.unit}
+                                  <span class="qty-unit">×</span><span
+                                    >{formatAmount(item.amount)}</span
+                                  >
+                                {:else}
+                                  <span>{formatAmount(item.amount)}</span>{#if item.unit}<span
+                                      class="qty-unit">{item.unit}</span
+                                    >{/if}
+                                {/if}
+                              </button>
+                              <button
+                                type="button"
+                                class="qty-step-btn"
+                                aria-label={`Increase ${item.title}`}
+                                onclick={() =>
+                                  setQuantity(
+                                    item,
+                                    nextQuantity(item.amount, item.unit, 1, isCompound),
+                                    item.unit
+                                  )}
+                              >
+                                <Plus size={14} />
+                              </button>
+                            </div>
+                          {/if}
+
+                          <div class="item-menu-wrap">
+                            <button
+                              type="button"
+                              class="icon-btn sm"
+                              aria-label={`Actions for ${item.title}`}
+                              aria-expanded={openMenuItem?.id === item.id}
+                              onclick={(event) => toggleMenu(item, event.currentTarget)}
+                            >
+                              <EllipsisVertical size={16} />
+                            </button>
+                          </div>
                         </div>
                       </div>
+
+                      {#if expanded && visibleSubs.length > 0}
+                        <div
+                          class="sub-list"
+                          transition:slide={{ duration: slideDuration(), easing: cubicOut }}
+                        >
+                          {#each visibleSubs as sub (sub.id)}
+                            <div
+                              class="sub-row"
+                              class:bought={sub.bought}
+                              animate:flip={{ duration: flipDuration, easing: cubicOut }}
+                            >
+                              <button
+                                type="button"
+                                class="check-circle sm"
+                                class:checked={sub.bought}
+                                aria-label={sub.bought
+                                  ? `Mark ${sub.title} not bought`
+                                  : `Mark ${sub.title} bought`}
+                                aria-pressed={sub.bought}
+                                onclick={() => toggleSubBought(item, sub)}
+                              >
+                                {#if sub.bought}<Check size={11} strokeWidth={3} />{/if}
+                              </button>
+                              <span class="sub-name">{sub.title}</span>
+                              <span class="dot-leader sub-leader" aria-hidden="true"></span>
+                              {#if inlineSubQtyId === sub.id}
+                                <form
+                                  class="qty-inline-edit sub-inline-edit"
+                                  onsubmit={(event) => saveInlineSubQty(event, item, sub)}
+                                >
+                                  <span class="sub-edit-lbl">per 1</span>
+                                  <input
+                                    bind:this={inlineSubAmountInput}
+                                    class="qty-num-input"
+                                    name="amount"
+                                    inputmode="decimal"
+                                    aria-label={`Per 1 amount for ${sub.title}`}
+                                    bind:value={inlineSubAmount}
+                                    required
+                                  />
+                                  <input
+                                    class="qty-unit-input"
+                                    name="unit"
+                                    placeholder="unit"
+                                    aria-label={`Unit for ${sub.title}`}
+                                    bind:value={inlineSubUnit}
+                                    maxlength="20"
+                                  />
+                                  <button class="icon-btn sm" aria-label="Save ingredient quantity">
+                                    <Check size={14} />
+                                  </button>
+                                </form>
+                              {:else}
+                                <button
+                                  type="button"
+                                  class="sub-qty-btn"
+                                  class:pop={bumpedItemId === item.id}
+                                  title={`${formatAmount(sub.amount)}${sub.unit ? ` ${sub.unit}` : ''} per 1`}
+                                  aria-label={`Edit per-unit quantity for ${sub.title}`}
+                                  onclick={() => startInlineSubQty(sub)}
+                                >
+                                  <span>{formatAmount(sub.amount * item.amount)}</span
+                                  >{#if sub.unit}<span class="qty-unit">{sub.unit}</span>{/if}
+                                </button>
+                              {/if}
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
                     </div>
                   {/each}
                 {:else if list.items.length > 0}
@@ -1064,16 +1499,9 @@
         <div class="people-grid bring-grid">
           {#each shownBringMembers as member (member.id)}
             {@const items = sortedBringItems(member.id)}
-            {@const done = items.filter((item) => item.done).length}
             <article class="person-card bring-card" aria-label={member.name}>
               <div class="person-card-top bring-card-top">
                 <NameBubble name={member.name} color={member.color} avatar={member.avatar} />
-                <span
-                  class="list-progress"
-                  class:all-done={items.length > 0 && done === items.length}
-                >
-                  {done} / {items.length}
-                </span>
               </div>
 
               <div class="bring-rows">
@@ -1138,7 +1566,6 @@
             <article class="person-card bring-card unassigned" aria-label="Unassigned">
               <div class="person-card-top bring-card-top">
                 <h3>Unassigned</h3>
-                <span class="list-progress">{unassignedBring.length}</span>
               </div>
 
               <div class="bring-rows">
@@ -1256,18 +1683,16 @@
       </button>
       <div class="item-menu-sep" role="separator"></div>
     {/if}
-    <button
-      type="button"
-      role="menuitem"
-      onclick={() => {
-        editingShoppingItem = activeItem;
-        error = '';
-        closeMenu();
-      }}
-    >
-      <span>Edit</span>
-      <Pencil size={15} />
+    <button type="button" role="menuitem" onclick={() => openEditShoppingItem(activeItem, true)}>
+      <span>{activeItem.sub_items.length > 0 ? 'Edit ingredients' : 'Add ingredients'}</span>
+      <Layers size={15} />
     </button>
+    {#if activeItem.sub_items.length === 0}
+      <button type="button" role="menuitem" onclick={() => openEditShoppingItem(activeItem, false)}>
+        <span>Edit</span>
+        <Pencil size={15} />
+      </button>
+    {/if}
     <button
       type="button"
       role="menuitem"
@@ -1347,6 +1772,8 @@
   title="Edit item"
 >
   {#if editingShoppingItem}
+    {@const modalHasSubs = draftSubs.length > 0 || draftNewSubTitle.trim().length > 0}
+    {@const parsedModalAmt = Number(draftEditAmount.trim().replace(',', '.'))}
     <form onsubmit={saveEditedShoppingItem} class="stack">
       <label
         >Item<input
@@ -1358,29 +1785,122 @@
       >
       <div class="form-grid">
         <label
-          >Amount<input
+          >{modalHasSubs ? 'Count' : 'Amount'}<input
             name="amount"
             inputmode="decimal"
-            value={formatAmount(editingShoppingItem.amount)}
+            bind:value={draftEditAmount}
             required
           /></label
         >
         <label
           >Unit<input
             name="unit"
-            placeholder="g, kg, L…"
+            placeholder={modalHasSubs ? '×' : 'g, kg, L…'}
             value={editingShoppingItem.unit}
             maxlength="20"
           /></label
         >
       </div>
-      <label
-        >List<select name="list_id" value={editingShoppingItem.list_id}>
-          {#each localLists as list (list.id)}
-            <option value={list.id}>{list.name}</option>
-          {/each}
-        </select></label
-      >
+      {#if localLists.length > 1}
+        <label
+          >List<select name="list_id" value={editingShoppingItem.list_id}>
+            {#each localLists as list (list.id)}
+              <option value={list.id}>{list.name}</option>
+            {/each}
+          </select></label
+        >
+      {:else}
+        <input type="hidden" name="list_id" value={editingShoppingItem.list_id} />
+      {/if}
+
+      <div class="ing-editor">
+        <div class="ing-editor-head">
+          <span>Ingredients</span>
+          <small>
+            Per 1{#if Number.isFinite(parsedModalAmt) && parsedModalAmt > 1}
+              · list shows ×{formatAmount(parsedModalAmt)}{/if}
+          </small>
+        </div>
+
+        {#if draftSubs.length}
+          <div class="ing-editor-list">
+            {#each draftSubs as sub (sub.key)}
+              <div class="ing-editor-row">
+                <input
+                  bind:value={sub.title}
+                  aria-label="Ingredient name"
+                  placeholder="Ingredient"
+                  maxlength="100"
+                />
+                <input
+                  class="ing-num"
+                  inputmode="decimal"
+                  bind:value={sub.amount}
+                  aria-label={`Per 1 amount for ${sub.title || 'ingredient'}`}
+                  placeholder="1"
+                  maxlength="12"
+                />
+                <input
+                  bind:value={sub.unit}
+                  aria-label={`Unit for ${sub.title || 'ingredient'}`}
+                  placeholder="unit"
+                  maxlength="20"
+                />
+                <button
+                  type="button"
+                  class="icon-btn sm danger"
+                  aria-label={`Remove ${sub.title || 'ingredient'}`}
+                  onclick={() => removeDraftSub(sub.key)}><X size={15} /></button
+                >
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="ing-editor-add">
+          <input
+            bind:this={draftNewSubInput}
+            bind:value={draftNewSubTitle}
+            placeholder="+ Add ingredient"
+            aria-label="New ingredient name"
+            maxlength="100"
+            onkeydown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                appendDraftSub();
+              }
+            }}
+          />
+          <input
+            class="ing-num"
+            inputmode="decimal"
+            bind:value={draftNewSubAmount}
+            placeholder="Per 1"
+            aria-label="New ingredient amount per 1"
+            maxlength="12"
+            onkeydown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                appendDraftSub();
+              }
+            }}
+          />
+          <input
+            bind:value={draftNewSubUnit}
+            placeholder="Unit"
+            aria-label="New ingredient unit"
+            maxlength="20"
+            onkeydown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                appendDraftSub();
+              }
+            }}
+          />
+          <button type="button" class="btn secondary compact" onclick={appendDraftSub}>Add</button>
+        </div>
+      </div>
+
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <button

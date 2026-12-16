@@ -35,13 +35,17 @@ import {
   deleteShoppingList,
   parseBringCount,
   parseItemAmount,
+  parseShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
+  saveShoppingSubItems,
   setShoppingItemChoice,
   toggleBringItem,
   toggleShoppingItem,
-  updateShoppingItemQuantity
+  toggleShoppingSubItem,
+  updateShoppingItemQuantity,
+  updateShoppingSubItemQuantity
 } from '#lib/server/lists.ts';
 
 const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
@@ -488,20 +492,45 @@ export const actions: Actions = {
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);
-    const itemId = saveShoppingItem(db, s.trip_id, {
-      id: String(f.get('id') || '') || undefined,
-      list_id: text(f, 'list_id'),
-      title: text(f, 'title', 100),
-      amount: parseItemAmount(f.get('amount')),
-      unit: String(f.get('unit') || '')
-        .trim()
-        .slice(0, 20)
-    });
-    return { success: true, id: itemId };
+    const hasSubItems = f.has('sub_items');
+    const subItemsInput = hasSubItems ? parseShoppingSubItems(f.get('sub_items')) : undefined;
+    const result = db.transaction(() => {
+      const itemId = saveShoppingItem(db, s.trip_id, {
+        id: String(f.get('id') || '') || undefined,
+        list_id: text(f, 'list_id'),
+        title: text(f, 'title', 100),
+        amount: parseItemAmount(f.get('amount')),
+        unit: String(f.get('unit') || '')
+          .trim()
+          .slice(0, 20)
+      });
+      const subItems =
+        subItemsInput !== undefined
+          ? saveShoppingSubItems(db, s.trip_id, itemId, subItemsInput)
+          : undefined;
+      return { id: itemId, sub_items: subItems };
+    })();
+    return {
+      success: true,
+      id: result.id,
+      ...(result.sub_items !== undefined ? { sub_items: result.sub_items } : {})
+    };
   }),
   shoppingItemQuantity: wrap((event, f) => {
     const s = requireSession(event);
     updateShoppingItemQuantity(
+      db,
+      s.trip_id,
+      text(f, 'id'),
+      parseItemAmount(f.get('amount')),
+      String(f.get('unit') || '')
+        .trim()
+        .slice(0, 20)
+    );
+  }),
+  shoppingSubItemQuantity: wrap((event, f) => {
+    const s = requireSession(event);
+    updateShoppingSubItemQuantity(
       db,
       s.trip_id,
       text(f, 'id'),
@@ -516,6 +545,12 @@ export const actions: Actions = {
     const rawBought = f.get('bought');
     const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
     toggleShoppingItem(db, s.trip_id, text(f, 'id'), bought);
+  }),
+  toggleShoppingSubItem: wrap((event, f) => {
+    const s = requireSession(event);
+    const rawBought = f.get('bought');
+    const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
+    toggleShoppingSubItem(db, s.trip_id, text(f, 'id'), bought);
   }),
   shoppingChoice: wrap((event, f) => {
     const s = requireSession(event);
