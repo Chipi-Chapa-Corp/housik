@@ -321,6 +321,12 @@
     height: 28px;
     margin-left: auto;
   }
+  .member-toggle :global(svg) {
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .member-input:has(input[aria-expanded='true']) .member-toggle :global(svg) {
+    transform: rotate(180deg);
+  }
   .member-options {
     position: fixed;
     inset: auto;
@@ -332,6 +338,19 @@
     color: var(--ink);
     box-shadow: var(--shadow-md);
     overflow: hidden;
+  }
+  .member-options:popover-open {
+    animation: select-pop-in 0.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes select-pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-5px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
   .member-options button {
     display: flex;

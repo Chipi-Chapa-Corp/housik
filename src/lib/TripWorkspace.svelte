@@ -49,6 +49,7 @@
   import ReceiptViewer from '#lib/ReceiptViewer.svelte';
   import ThemeToggle from '#lib/ThemeToggle.svelte';
   import TripLists from '#lib/TripLists.svelte';
+  import { slidePill } from '#lib/slide-pill.ts';
   import { cents } from '#lib/money.ts';
   import { inputCurrency, toCzk } from '#lib/currency.ts';
   import type { Expense, Tag, Payment } from '#lib/types.ts';
@@ -58,11 +59,20 @@
   import { departureDate } from '#lib/dates.ts';
   import type { PageData } from '../routes/trip/[id]/$types';
   let { data }: { data: Extract<PageData, { access: 'member' }> } = $props();
+  const tabOrder = ['home', 'lists', 'expenses', 'people', 'receipts', 'settle'] as const;
   let tab = $state('home'),
+    tabDir = $state<'next' | 'prev' | 'none'>('none'),
     filter = $state('all'),
     receiptFilter = $state(''),
     groupReceipts = $state(false),
     search = $state('');
+  function setTab(next: string) {
+    if (next === tab) return;
+    const from = tabOrder.indexOf(tab as (typeof tabOrder)[number]);
+    const to = tabOrder.indexOf(next as (typeof tabOrder)[number]);
+    tabDir = from >= 0 && to >= 0 ? (to > from ? 'next' : 'prev') : 'none';
+    tab = next;
+  }
   let receiptPopupId = $state(''),
     deletingReceiptId = $state(''),
     deleteReceiptBack = $state(false);
@@ -512,18 +522,18 @@
 <div class="app-shell">
   <header class="top-dock">
     <a href="/" class="dock-back"><ArrowLeft size={16} /><span>Trips</span></a>
-    <nav class="dock-nav" aria-label="Trip">
-      <button class:active={tab === 'home'} onclick={() => (tab = 'home')}
+    <nav class="dock-nav" aria-label="Trip" use:slidePill={tab}>
+      <button class:active={tab === 'home'} onclick={() => setTab('home')}
         ><House size={16} />Home</button
-      ><button class:active={tab === 'lists'} onclick={() => (tab = 'lists')}
+      ><button class:active={tab === 'lists'} onclick={() => setTab('lists')}
         ><ListChecks size={16} />Lists</button
-      ><button class:active={tab === 'expenses'} onclick={() => (tab = 'expenses')}
+      ><button class:active={tab === 'expenses'} onclick={() => setTab('expenses')}
         ><LayoutGrid size={16} />Expenses</button
-      ><button class:active={tab === 'people'} onclick={() => (tab = 'people')}
+      ><button class:active={tab === 'people'} onclick={() => setTab('people')}
         ><Users size={16} />People</button
-      ><button class:active={tab === 'receipts'} onclick={() => (tab = 'receipts')}
+      ><button class:active={tab === 'receipts'} onclick={() => setTab('receipts')}
         ><ReceiptText size={16} />Receipts</button
-      ><button class:active={tab === 'settle'} onclick={() => (tab = 'settle')}
+      ><button class:active={tab === 'settle'} onclick={() => setTab('settle')}
         ><Wallet size={16} />Settle up{#if outstanding > 0}<span class="nav-dot"
           ></span>{/if}</button
       >
@@ -548,437 +558,446 @@
       </div>
     </div>
 
-    {#if tab === 'home'}
-      <header class="trip-heading">
-        <div class="trip-title-row">
-          <h1>{data.trip.name}</h1>
-          <button class="icon-btn" aria-label="Trip settings" onclick={() => open('settings')}
-            ><Settings2 size={19} /></button
-          >
-        </div>
-        <div class="trip-meta-row">
-          <div class="trip-subtitle">
-            <div class="trip-detail meta-chip">
-              <CalendarDays size={16} />
-              <div class="trip-detail-value">
-                <span>{dateRange}</span><span class="dot-sep">·</span><span
-                  >{data.trip.nights} nights</span
-                >
-              </div>
+    {#key tab}
+      <div class="tab-panel" data-dir={tabDir}>
+        {#if tab === 'home'}
+          <header class="trip-heading">
+            <div class="trip-title-row">
+              <h1>{data.trip.name}</h1>
+              <button class="icon-btn" aria-label="Trip settings" onclick={() => open('settings')}
+                ><Settings2 size={19} /></button
+              >
             </div>
-            {#if data.trip.house || data.trip.posting_url}
-              {#if data.trip.posting_url}
-                <a
-                  class="trip-detail location-link link-chip"
-                  href={data.trip.posting_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <House size={16} class="chip-ico" />
-                  <span>{data.trip.house || 'Posting link'}</span>
-                  <ArrowUpRight size={15} class="chip-arrow" />
-                </a>
-              {:else}
+            <div class="trip-meta-row">
+              <div class="trip-subtitle">
                 <div class="trip-detail meta-chip">
-                  <House size={16} />
-                  <div class="trip-detail-value"><span>{data.trip.house}</span></div>
-                </div>
-              {/if}
-            {/if}
-            {#if locationLinks.length}
-              <div class="trip-detail location-group">
-                {#each locationLinks as link}
-                  <a
-                    class="location-link link-chip"
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <MapPin size={16} class="chip-ico" />
-                    <span>{link.label}</span>
-                    <ArrowUpRight size={15} class="chip-arrow" />
-                  </a>
-                {/each}
-              </div>
-            {:else if data.trip.address}
-              <div class="trip-detail meta-chip">
-                <MapPin size={16} />
-                <div class="trip-detail-value"><span>{data.trip.address}</span></div>
-              </div>
-            {/if}
-          </div>
-          <div class="name-list">
-            {#each data.members as m}<NameBubble
-                name={m.name}
-                color={m.color}
-                avatar={m.avatar}
-              />{/each}
-          </div>
-        </div>
-      </header>
-
-      <section class="stats balance-plaque" aria-label="Trip totals">
-        <div class="stat plaque-primary">
-          <div class="stat-label">
-            {mine.net === 0 ? 'Settled' : mine.net > 0 ? 'You receive' : 'You pay'}
-          </div>
-          <strong class:positive={mine.net > 0} class:negative={mine.net < 0}
-            >{money(mine.net)}</strong
-          >
-        </div>
-        <div class="plaque-sep" aria-hidden="true"></div>
-        <div class="stat plaque-total">
-          <div class="stat-label">Total</div>
-          <strong>{money(total)}</strong>
-        </div>
-        <button class="btn-tactile balance-stat" onclick={() => (tab = 'settle')}
-          ><span>Settle</span><ArrowRight size={17} /></button
-        >
-      </section>
-
-      <div class="weather-barograph">
-        <TripWeather weather={data.weather} onLocation={() => open('settings')} />
-      </div>
-
-      {#if data.placePhotos.length}
-        <PlacePhotos
-          photos={data.placePhotos}
-          tripId={data.trip.id}
-          onViewerChange={(open) => (placePhotoViewer = open)}
-          onRemoved={() => {
-            notice = 'Removed';
-            setTimeout(() => (notice = ''), 3000);
-          }}
-        />
-      {:else}
-        <button
-          type="button"
-          class="add-place-photos"
-          disabled={photosUploading}
-          onclick={() => placePhotoInput.click()}
-        >
-          <Plus size={20} />{photosUploading ? photoProgress : 'Add place photos'}
-        </button>
-      {/if}
-      {#if photoError && modal !== 'settings'}<p class="form-error" role="alert">
-          {photoError}
-        </p>{/if}
-    {:else if tab === 'lists'}
-      <TripLists
-        members={data.members}
-        currentMemberId={data.session.member_id}
-        shoppingLists={data.shoppingLists}
-        bringItems={data.bringItems}
-        onNotice={(text) => {
-          notice = text;
-          setTimeout(() => (notice = ''), 2400);
-        }}
-      />
-    {:else if tab === 'expenses'}
-      <section class="expenses-section">
-        <div class="section-heading">
-          <h2>Expenses</h2>
-          <button class="btn primary" onclick={() => addExpense()}
-            ><Plus size={16} />Add expense</button
-          >
-        </div>
-        <div class="expense-toolbar">
-          <div class="filters" aria-label="Expense type">
-            {#each [['all', 'All'], ['rent', 'Stay'], ['product', 'Groceries'], ['other', 'Extras']] as [value, label]}<button
-                class:active={filter === value}
-                onclick={() => {
-                  filter = value;
-                  receiptFilter = '';
-                }}>{label}</button
-              >{/each}
-          </div>
-          <div class="toolbar-right">
-            <label class="receipt-group-toggle"
-              ><input type="checkbox" bind:checked={groupReceipts} />Group receipts</label
-            >
-            <button
-              class="icon-btn"
-              aria-label="Tags"
-              title="Tags"
-              onclick={() => {
-                editingTag = null;
-                open('tags');
-              }}><TagIcon size={17} /></button
-            ><label class="search-box"
-              ><Search size={16} /><input
-                aria-label="Search expenses"
-                placeholder="Search"
-                bind:value={search}
-              /></label
-            >
-          </div>
-        </div>
-        <div class="expense-table">
-          {#each expenseRows as row}
-            {@const expense = row.expense}
-            {@const receipt = data.receipts.find((receipt) => receipt.id === row.receiptId)}
-            {@const rentShare =
-              expense.kind === 'rent'
-                ? (allocate(expense, data.members, data.tags).get(data.session.member_id!) ?? 0)
-                : 0}
-            <button
-              class="expense-row"
-              onclick={() => (row.receiptId ? openReceipt(row.receiptId) : viewExpense(expense))}
-              ><span class="expense-info"
-                ><span class="expense-icon {expense.kind}"
-                  >{#if row.receiptId}<ReceiptText
-                      size={20}
-                      strokeWidth={1.8}
-                    />{:else if expense.kind === 'rent'}<House
-                      size={20}
-                      strokeWidth={1.8}
-                    />{:else if expense.kind === 'other'}<Car
-                      size={20}
-                      strokeWidth={1.8}
-                    />{:else}<ShoppingBasket size={20} strokeWidth={1.8} />{/if}</span
-                ><span class="expense-name"
-                  ><strong
-                    >{row.receiptId
-                      ? `${person(receipt?.uploader_id ?? expense.payer_id).name}: ${row.items.length} items`
-                      : expense.title}</strong
-                  ><span class="expense-meta"
-                    >{#if expense.receipt_id}<span class="tag-pill with-receipt"
-                        ><ReceiptText size={14} />With receipt</span
-                      >{/if}{#if !row.receiptId}{#each visibleTags(expense) as tag}<span
-                          class="tag-pill">{tag.name}</span
-                        >{/each}{#if expense.kind === 'rent'}<span
-                          >{money(rentShare)} ({money(Math.round(rentShare / data.trip.nights))} / night)</span
-                        >{:else if !expense.tag_ids?.length}{expense.note ||
-                          ''}{/if}{#if expense.kind !== 'rent' && expense.choices.length}<span
-                          class="custom-share">Custom split</span
-                        >{/if}{/if}</span
-                  ></span
-                ></span
-              ><span class="paid-by"
-                ><NameBubble
-                  name={person(receipt?.uploader_id ?? expense.payer_id).name}
-                  color={person(receipt?.uploader_id ?? expense.payer_id).color}
-                  avatar={person(receipt?.uploader_id ?? expense.payer_id).avatar}
-                /></span
-              ><strong class="expense-total"
-                >{money(row.items.reduce((sum, item) => sum + item.amount, 0))}</strong
-              ><ChevronRight size={16} class="muted exp-chev" /></button
-            >{:else}<div class="empty-state">
-              <ShoppingBasket size={31} strokeWidth={1.3} />
-              <h3>{search ? 'No matches' : 'No expenses'}</h3>
-            </div>{/each}
-        </div>
-      </section>
-    {:else if tab === 'people'}
-      <section>
-        <div class="section-heading">
-          <h2>People</h2>
-          <button
-            class="btn primary"
-            onclick={() => {
-              memberUsername = '';
-              open('invite');
-            }}><Plus size={16} />Invite</button
-          >
-        </div>
-        <div class="people-grid">
-          {#each data.ledger as row}<article class="person-card">
-              <div class="person-card-top">
-                <NameBubble
-                  name={person(row.id).name}
-                  color={person(row.id).color}
-                  avatar={person(row.id).avatar}
-                />
-                <span
-                  class="person-status"
-                  class:positive={row.net > 0}
-                  class:negative={row.net < 0}
-                  >{row.net === 0 ? 'All square' : row.net > 0 ? 'Gets back' : 'Owes'}</span
-                >
-              </div>
-              <strong class="person-net">
-                {@render balanceAmount(row.net, row.spent - row.share, true)}
-              </strong>
-              <div class="person-details">
-                <span>Share<strong>{money(-row.share)}</strong></span><span
-                  >Purchases paid<strong>{money(row.spent)}</strong></span
-                ><span>Transfers sent<strong>{money(row.sent)}</strong></span><span
-                  >Received<strong>{money(-row.received)}</strong></span
-                >
-              </div>
-            </article>{/each}
-        </div>
-      </section>
-    {:else if tab === 'settle'}
-      <section>
-        <div class="section-heading">
-          <h2>Settle up</h2>
-          <div class="button-group">
-            <button class="btn secondary" onclick={exportTransfers}
-              ><Download size={16} /><span class="hide-small">Export</span></button
-            >{#if data.members.length > 1}<button
-                class="btn primary"
-                onclick={() => recordPayment()}><Plus size={16} />Payment</button
-              >{/if}
-          </div>
-        </div>
-        <div class="settlement-tiers">
-          <div class="settle-tier unpaid-panel">
-            <h3 class="tier-heading">Unpaid</h3>
-            <div class="ticket-list">
-              {#each data.settlement.transfers as t}
-                {@const isMineReceive = t.to === data.session.member_id}
-                {@const isMinePay = t.from === data.session.member_id}
-                {@const tone = isMineReceive ? 'positive' : isMinePay ? 'negative' : 'neutral'}
-                <div class="ticket-wrap">
-                  <div class="transfer-row ticket">
-                    <div class="ticket-main">
-                      <div class="transfer-people">
-                        <NameBubble
-                          name={person(t.from).name}
-                          color={person(t.from).color}
-                          avatar={person(t.from).avatar}
-                        /><ArrowRight size={16} />
-                        <NameBubble
-                          name={person(t.to).name}
-                          color={person(t.to).color}
-                          avatar={person(t.to).avatar}
-                        />
-                      </div>
-                    </div>
-                    <div class="ticket-actions">
-                      {#if isMineReceive || isMinePay}<button
-                          class="btn primary compact"
-                          onclick={() => recordPayment(t.from, t.to, t.amount)}
-                        >
-                          Settle<ArrowRight size={14} />
-                        </button>{/if}
-                    </div>
-                    <div class="ticket-stub">
-                      <strong class="transfer-amount">
-                        {@render balanceAmount(t.amount, t.total, false, tone)}
-                      </strong>
-                    </div>
+                  <CalendarDays size={16} />
+                  <div class="trip-detail-value">
+                    <span>{dateRange}</span><span class="dot-sep">·</span><span
+                      >{data.trip.nights} nights</span
+                    >
                   </div>
                 </div>
-              {:else}<div class="empty-state success-state">
-                  <CircleCheck size={38} strokeWidth={1.4} />
-                  <h3>{pendingPayments.length ? 'Awaiting confirmation' : 'All square.'}</h3>
-                </div>{/each}
-            </div>
-          </div>
-
-          <div class="settle-tier pending-panel">
-            <h3 class="tier-heading pending-heading">Pending</h3>
-            <div class="ticket-list">
-              {#each pendingPayments as payment}{@render paymentRow(payment)}{:else}
-                <div class="empty-state small-empty"><p>No pending payments</p></div>
-              {/each}
-            </div>
-          </div>
-
-          <div class="settle-tier paid-panel">
-            <h3 class="tier-heading">Paid</h3>
-            <div class="ticket-list">
-              {#each paidPayments as payment}{@render paymentRow(payment)}{:else}
-                <div class="empty-state small-empty">
-                  <Wallet size={24} strokeWidth={1.4} />
-                  <p>No payments</p>
-                </div>
-              {/each}
-            </div>
-          </div>
-        </div>
-        {#if message && !modal}<p class="form-error" role="alert">{message}</p>{/if}
-      </section>
-    {:else if tab === 'receipts'}
-      <section>
-        <div class="section-heading">
-          <h2>Receipts</h2>
-          {#if data.session.member_id}<button class="btn primary" onclick={newReceipt}
-              ><Upload size={16} />Add receipt</button
-            >{/if}
-        </div>
-        {#if data.receipts.length}<div class="receipt-grid">
-            {#each data.receipts as receipt}
-              {@const items = data.expenses.filter((expense) => expense.receipt_id === receipt.id)}
-              <article class="receipt-card joined-receipt">
-                <div class="joined-receipt-photo">
-                  <ReceiptPreview
-                    joined
-                    src={`/trip/${data.trip.id}/receipt/${receipt.id}`}
-                    mime={receipt.mime}
-                    name={receipt.merchant}
-                    label={`Open receipt ${receipt.merchant}`}
-                    onEnlarge={() => openReceipt(receipt.id)}
-                  />
-                </div>
-                <div class="joined-receipt-paper">
-                  <ReceiptSummary
-                    total={money(items.reduce((sum, expense) => sum + expense.amount, 0))}
-                    count={items.length}
-                  />
-                  {#if items.length}
-                    <div class="receipt-preview-lines">
-                      {#each items.slice(0, 3) as item}
-                        <div class="receipt-preview-line">
-                          <span>{item.title}</span>
-                          <span class="dot-leader" aria-hidden="true"></span>
-                          <strong>{money(item.amount)}</strong>
-                        </div>
-                      {/each}
-                      {#if items.length > 3}
-                        <span class="receipt-more-count">+{items.length - 3} more</span>
-                      {/if}
+                {#if data.trip.house || data.trip.posting_url}
+                  {#if data.trip.posting_url}
+                    <a
+                      class="trip-detail location-link link-chip"
+                      href={data.trip.posting_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <House size={16} class="chip-ico" />
+                      <span>{data.trip.house || 'Posting link'}</span>
+                      <ArrowUpRight size={15} class="chip-arrow" />
+                    </a>
+                  {:else}
+                    <div class="trip-detail meta-chip">
+                      <House size={16} />
+                      <div class="trip-detail-value"><span>{data.trip.house}</span></div>
                     </div>
                   {/if}
-                  <p class="receipt-author">
-                    Uploaded by <NameBubble
-                      name={person(receipt.uploader_id).name}
-                      color={person(receipt.uploader_id).color}
-                      avatar={person(receipt.uploader_id).avatar}
+                {/if}
+                {#if locationLinks.length}
+                  <div class="trip-detail location-group">
+                    {#each locationLinks as link}
+                      <a
+                        class="location-link link-chip"
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <MapPin size={16} class="chip-ico" />
+                        <span>{link.label}</span>
+                        <ArrowUpRight size={15} class="chip-arrow" />
+                      </a>
+                    {/each}
+                  </div>
+                {:else if data.trip.address}
+                  <div class="trip-detail meta-chip">
+                    <MapPin size={16} />
+                    <div class="trip-detail-value"><span>{data.trip.address}</span></div>
+                  </div>
+                {/if}
+              </div>
+              <div class="name-list">
+                {#each data.members as m}<NameBubble
+                    name={m.name}
+                    color={m.color}
+                    avatar={m.avatar}
+                  />{/each}
+              </div>
+            </div>
+          </header>
+
+          <section class="stats balance-plaque" aria-label="Trip totals">
+            <div class="stat plaque-primary">
+              <div class="stat-label">
+                {mine.net === 0 ? 'Settled' : mine.net > 0 ? 'You receive' : 'You pay'}
+              </div>
+              <strong class:positive={mine.net > 0} class:negative={mine.net < 0}
+                >{money(mine.net)}</strong
+              >
+            </div>
+            <div class="plaque-sep" aria-hidden="true"></div>
+            <div class="stat plaque-total">
+              <div class="stat-label">Total</div>
+              <strong>{money(total)}</strong>
+            </div>
+            <button class="btn-tactile balance-stat" onclick={() => setTab('settle')}
+              ><span>Settle</span><ArrowRight size={17} /></button
+            >
+          </section>
+
+          <div class="weather-barograph">
+            <TripWeather weather={data.weather} onLocation={() => open('settings')} />
+          </div>
+
+          {#if data.placePhotos.length}
+            <PlacePhotos
+              photos={data.placePhotos}
+              tripId={data.trip.id}
+              onViewerChange={(open) => (placePhotoViewer = open)}
+              onRemoved={() => {
+                notice = 'Removed';
+                setTimeout(() => (notice = ''), 3000);
+              }}
+            />
+          {:else}
+            <button
+              type="button"
+              class="add-place-photos"
+              disabled={photosUploading}
+              onclick={() => placePhotoInput.click()}
+            >
+              <Plus size={20} />{photosUploading ? photoProgress : 'Add place photos'}
+            </button>
+          {/if}
+          {#if photoError && modal !== 'settings'}<p class="form-error" role="alert">
+              {photoError}
+            </p>{/if}
+        {:else if tab === 'lists'}
+          <TripLists
+            members={data.members}
+            currentMemberId={data.session.member_id}
+            shoppingLists={data.shoppingLists}
+            bringItems={data.bringItems}
+            onNotice={(text) => {
+              notice = text;
+              setTimeout(() => (notice = ''), 2400);
+            }}
+          />
+        {:else if tab === 'expenses'}
+          <section class="expenses-section">
+            <div class="section-heading">
+              <h2>Expenses</h2>
+              <button class="btn primary" onclick={() => addExpense()}
+                ><Plus size={16} />Add expense</button
+              >
+            </div>
+            <div class="expense-toolbar">
+              <div class="filters" aria-label="Expense type" use:slidePill={filter}>
+                {#each [['all', 'All'], ['rent', 'Stay'], ['product', 'Groceries'], ['other', 'Extras']] as [value, label]}<button
+                    class:active={filter === value}
+                    onclick={() => {
+                      filter = value;
+                      receiptFilter = '';
+                    }}>{label}</button
+                  >{/each}
+              </div>
+              <div class="toolbar-right">
+                <label class="receipt-group-toggle"
+                  ><input type="checkbox" bind:checked={groupReceipts} />Group receipts</label
+                >
+                <button
+                  class="icon-btn"
+                  aria-label="Tags"
+                  title="Tags"
+                  onclick={() => {
+                    editingTag = null;
+                    open('tags');
+                  }}><TagIcon size={17} /></button
+                ><label class="search-box"
+                  ><Search size={16} /><input
+                    aria-label="Search expenses"
+                    placeholder="Search"
+                    bind:value={search}
+                  /></label
+                >
+              </div>
+            </div>
+            <div class="expense-table">
+              {#each expenseRows as row}
+                {@const expense = row.expense}
+                {@const receipt = data.receipts.find((receipt) => receipt.id === row.receiptId)}
+                {@const rentShare =
+                  expense.kind === 'rent'
+                    ? (allocate(expense, data.members, data.tags).get(data.session.member_id!) ?? 0)
+                    : 0}
+                <button
+                  class="expense-row"
+                  onclick={() =>
+                    row.receiptId ? openReceipt(row.receiptId) : viewExpense(expense)}
+                  ><span class="expense-info"
+                    ><span class="expense-icon {expense.kind}"
+                      >{#if row.receiptId}<ReceiptText
+                          size={20}
+                          strokeWidth={1.8}
+                        />{:else if expense.kind === 'rent'}<House
+                          size={20}
+                          strokeWidth={1.8}
+                        />{:else if expense.kind === 'other'}<Car
+                          size={20}
+                          strokeWidth={1.8}
+                        />{:else}<ShoppingBasket size={20} strokeWidth={1.8} />{/if}</span
+                    ><span class="expense-name"
+                      ><strong
+                        >{row.receiptId
+                          ? `${person(receipt?.uploader_id ?? expense.payer_id).name}: ${row.items.length} items`
+                          : expense.title}</strong
+                      ><span class="expense-meta"
+                        >{#if expense.receipt_id}<span class="tag-pill with-receipt"
+                            ><ReceiptText size={14} />With receipt</span
+                          >{/if}{#if !row.receiptId}{#each visibleTags(expense) as tag}<span
+                              class="tag-pill">{tag.name}</span
+                            >{/each}{#if expense.kind === 'rent'}<span
+                              >{money(rentShare)} ({money(Math.round(rentShare / data.trip.nights))} /
+                              night)</span
+                            >{:else if !expense.tag_ids?.length}{expense.note ||
+                              ''}{/if}{#if expense.kind !== 'rent' && expense.choices.length}<span
+                              class="custom-share">Custom split</span
+                            >{/if}{/if}</span
+                      ></span
+                    ></span
+                  ><span class="paid-by"
+                    ><NameBubble
+                      name={person(receipt?.uploader_id ?? expense.payer_id).name}
+                      color={person(receipt?.uploader_id ?? expense.payer_id).color}
+                      avatar={person(receipt?.uploader_id ?? expense.payer_id).avatar}
+                    /></span
+                  ><strong class="expense-total"
+                    >{money(row.items.reduce((sum, item) => sum + item.amount, 0))}</strong
+                  ><ChevronRight size={16} class="muted exp-chev" /></button
+                >{:else}<div class="empty-state">
+                  <ShoppingBasket size={31} strokeWidth={1.3} />
+                  <h3>{search ? 'No matches' : 'No expenses'}</h3>
+                </div>{/each}
+            </div>
+          </section>
+        {:else if tab === 'people'}
+          <section>
+            <div class="section-heading">
+              <h2>People</h2>
+              <button
+                class="btn primary"
+                onclick={() => {
+                  memberUsername = '';
+                  open('invite');
+                }}><Plus size={16} />Invite</button
+              >
+            </div>
+            <div class="people-grid">
+              {#each data.ledger as row}<article class="person-card">
+                  <div class="person-card-top">
+                    <NameBubble
+                      name={person(row.id).name}
+                      color={person(row.id).color}
+                      avatar={person(row.id).avatar}
                     />
-                  </p>
-                  <div class="receipt-card-bottom">
-                    <a
-                      class="text-btn"
-                      href="/trip/{data.trip.id}/receipt/{receipt.id}"
-                      target="_blank"
-                      rel="noreferrer">Original <ArrowUpRight size={15} /></a
-                    >
-                    <button
-                      class="receipt-items-link text-btn"
-                      onclick={() => openReceipt(receipt.id)}
-                      >View items <ArrowRight size={14} /></button
-                    >
-                    <button
-                      class="icon-btn sm danger"
-                      aria-label={`Delete receipt ${receipt.merchant}`}
-                      onclick={() => confirmDeleteReceipt(receipt.id)}><Trash2 size={16} /></button
+                    <span
+                      class="person-status"
+                      class:positive={row.net > 0}
+                      class:negative={row.net < 0}
+                      >{row.net === 0 ? 'All square' : row.net > 0 ? 'Gets back' : 'Owes'}</span
                     >
                   </div>
+                  <strong class="person-net">
+                    {@render balanceAmount(row.net, row.spent - row.share, true)}
+                  </strong>
+                  <div class="person-details">
+                    <span>Share<strong>{money(-row.share)}</strong></span><span
+                      >Purchases paid<strong>{money(row.spent)}</strong></span
+                    ><span>Transfers sent<strong>{money(row.sent)}</strong></span><span
+                      >Received<strong>{money(-row.received)}</strong></span
+                    >
+                  </div>
+                </article>{/each}
+            </div>
+          </section>
+        {:else if tab === 'settle'}
+          <section>
+            <div class="section-heading">
+              <h2>Settle up</h2>
+              <div class="button-group">
+                <button class="btn secondary" onclick={exportTransfers}
+                  ><Download size={16} /><span class="hide-small">Export</span></button
+                >{#if data.members.length > 1}<button
+                    class="btn primary"
+                    onclick={() => recordPayment()}><Plus size={16} />Payment</button
+                  >{/if}
+              </div>
+            </div>
+            <div class="settlement-tiers">
+              <div class="settle-tier unpaid-panel">
+                <h3 class="tier-heading">Unpaid</h3>
+                <div class="ticket-list">
+                  {#each data.settlement.transfers as t}
+                    {@const isMineReceive = t.to === data.session.member_id}
+                    {@const isMinePay = t.from === data.session.member_id}
+                    {@const tone = isMineReceive ? 'positive' : isMinePay ? 'negative' : 'neutral'}
+                    <div class="ticket-wrap">
+                      <div class="transfer-row ticket">
+                        <div class="ticket-main">
+                          <div class="transfer-people">
+                            <NameBubble
+                              name={person(t.from).name}
+                              color={person(t.from).color}
+                              avatar={person(t.from).avatar}
+                            /><ArrowRight size={16} />
+                            <NameBubble
+                              name={person(t.to).name}
+                              color={person(t.to).color}
+                              avatar={person(t.to).avatar}
+                            />
+                          </div>
+                        </div>
+                        <div class="ticket-actions">
+                          {#if isMineReceive || isMinePay}<button
+                              class="btn primary compact"
+                              onclick={() => recordPayment(t.from, t.to, t.amount)}
+                            >
+                              Settle<ArrowRight size={14} />
+                            </button>{/if}
+                        </div>
+                        <div class="ticket-stub">
+                          <strong class="transfer-amount">
+                            {@render balanceAmount(t.amount, t.total, false, tone)}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  {:else}<div class="empty-state success-state">
+                      <CircleCheck size={38} strokeWidth={1.4} />
+                      <h3>{pendingPayments.length ? 'Awaiting confirmation' : 'All square.'}</h3>
+                    </div>{/each}
                 </div>
-              </article>{/each}
-          </div>{:else}<div class="empty-state receipt-empty">
-            <ReceiptText size={42} strokeWidth={1.2} />
-            <h3>No receipts</h3>
-          </div>{/if}
-      </section>
-    {/if}
+              </div>
+
+              <div class="settle-tier pending-panel">
+                <h3 class="tier-heading pending-heading">Pending</h3>
+                <div class="ticket-list">
+                  {#each pendingPayments as payment}{@render paymentRow(payment)}{:else}
+                    <div class="empty-state small-empty"><p>No pending payments</p></div>
+                  {/each}
+                </div>
+              </div>
+
+              <div class="settle-tier paid-panel">
+                <h3 class="tier-heading">Paid</h3>
+                <div class="ticket-list">
+                  {#each paidPayments as payment}{@render paymentRow(payment)}{:else}
+                    <div class="empty-state small-empty">
+                      <Wallet size={24} strokeWidth={1.4} />
+                      <p>No payments</p>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            </div>
+            {#if message && !modal}<p class="form-error" role="alert">{message}</p>{/if}
+          </section>
+        {:else if tab === 'receipts'}
+          <section>
+            <div class="section-heading">
+              <h2>Receipts</h2>
+              {#if data.session.member_id}<button class="btn primary" onclick={newReceipt}
+                  ><Upload size={16} />Add receipt</button
+                >{/if}
+            </div>
+            {#if data.receipts.length}<div class="receipt-grid">
+                {#each data.receipts as receipt}
+                  {@const items = data.expenses.filter(
+                    (expense) => expense.receipt_id === receipt.id
+                  )}
+                  <article class="receipt-card joined-receipt">
+                    <div class="joined-receipt-photo">
+                      <ReceiptPreview
+                        joined
+                        src={`/trip/${data.trip.id}/receipt/${receipt.id}`}
+                        mime={receipt.mime}
+                        name={receipt.merchant}
+                        label={`Open receipt ${receipt.merchant}`}
+                        onEnlarge={() => openReceipt(receipt.id)}
+                      />
+                    </div>
+                    <div class="joined-receipt-paper">
+                      <ReceiptSummary
+                        total={money(items.reduce((sum, expense) => sum + expense.amount, 0))}
+                        count={items.length}
+                      />
+                      {#if items.length}
+                        <div class="receipt-preview-lines">
+                          {#each items.slice(0, 3) as item}
+                            <div class="receipt-preview-line">
+                              <span>{item.title}</span>
+                              <span class="dot-leader" aria-hidden="true"></span>
+                              <strong>{money(item.amount)}</strong>
+                            </div>
+                          {/each}
+                          {#if items.length > 3}
+                            <span class="receipt-more-count">+{items.length - 3} more</span>
+                          {/if}
+                        </div>
+                      {/if}
+                      <p class="receipt-author">
+                        Uploaded by <NameBubble
+                          name={person(receipt.uploader_id).name}
+                          color={person(receipt.uploader_id).color}
+                          avatar={person(receipt.uploader_id).avatar}
+                        />
+                      </p>
+                      <div class="receipt-card-bottom">
+                        <a
+                          class="text-btn"
+                          href="/trip/{data.trip.id}/receipt/{receipt.id}"
+                          target="_blank"
+                          rel="noreferrer">Original <ArrowUpRight size={15} /></a
+                        >
+                        <button
+                          class="receipt-items-link text-btn"
+                          onclick={() => openReceipt(receipt.id)}
+                          >View items <ArrowRight size={14} /></button
+                        >
+                        <button
+                          class="icon-btn sm danger"
+                          aria-label={`Delete receipt ${receipt.merchant}`}
+                          onclick={() => confirmDeleteReceipt(receipt.id)}
+                          ><Trash2 size={16} /></button
+                        >
+                      </div>
+                    </div>
+                  </article>{/each}
+              </div>{:else}<div class="empty-state receipt-empty">
+                <ReceiptText size={42} strokeWidth={1.2} />
+                <h3>No receipts</h3>
+              </div>{/if}
+          </section>
+        {/if}
+      </div>
+    {/key}
   </main>
 
-  <nav class="mobile-tabs" aria-label="Trip sections">
-    <button class:active={tab === 'home'} onclick={() => (tab = 'home')}
+  <nav class="mobile-tabs" aria-label="Trip sections" use:slidePill={tab}>
+    <button class:active={tab === 'home'} onclick={() => setTab('home')}
       ><House size={18} /><span>Home</span></button
-    ><button class:active={tab === 'lists'} onclick={() => (tab = 'lists')}
+    ><button class:active={tab === 'lists'} onclick={() => setTab('lists')}
       ><ListChecks size={18} /><span>Lists</span></button
-    ><button class:active={tab === 'expenses'} onclick={() => (tab = 'expenses')}
+    ><button class:active={tab === 'expenses'} onclick={() => setTab('expenses')}
       ><LayoutGrid size={18} /><span>Expenses</span></button
-    ><button class:active={tab === 'people'} onclick={() => (tab = 'people')}
+    ><button class:active={tab === 'people'} onclick={() => setTab('people')}
       ><Users size={18} /><span>People</span></button
-    ><button class:active={tab === 'receipts'} onclick={() => (tab = 'receipts')}
+    ><button class:active={tab === 'receipts'} onclick={() => setTab('receipts')}
       ><ReceiptText size={18} /><span>Receipts</span></button
-    ><button class:active={tab === 'settle'} onclick={() => (tab = 'settle')}
+    ><button class:active={tab === 'settle'} onclick={() => setTab('settle')}
       ><Wallet size={18} /><span>Settle up</span></button
     >
   </nav>
@@ -1033,8 +1052,8 @@
           count={popupItems.length}
         />
         <div class="receipt-item-list">
-          {#each popupItems as item (item.id)}
-            <div class="receipt-detail-item">
+          {#each popupItems as item, index (item.id)}
+            <div class="receipt-detail-item" style:--i={Math.min(index, 10)}>
               <button class="receipt-item-open" onclick={() => viewExpense(item)}>
                 <span class="receipt-item-name">{item.title}</span>
                 <span class="dot-leader" aria-hidden="true"></span>
@@ -1094,7 +1113,7 @@
 >
   <form method="POST" action="?/expense" use:enhance={submit} class="stack">
     {#if editing}<input type="hidden" name="id" value={editing.id} />{/if}
-    <div class="segmented">
+    <div class="segmented" use:slidePill={kind}>
       {#each [['rent', 'Stay'], ['product', 'Groceries'], ['other', 'Extra']] as [v, l]}<button
           type="button"
           class:active={kind === v}

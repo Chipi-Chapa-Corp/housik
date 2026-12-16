@@ -2,6 +2,8 @@
   import { deserialize } from '$app/forms';
   import { refreshAll } from '$app/navigation';
   import { tick } from 'svelte';
+  import { flip } from 'svelte/animate';
+  import { cubicOut } from 'svelte/easing';
   import {
     Check,
     EllipsisVertical,
@@ -15,6 +17,7 @@
   } from '@lucide/svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
+  import { slidePill } from '#lib/slide-pill.ts';
   import type {
     BringItem,
     Member,
@@ -57,9 +60,24 @@
   });
 
   let mode = $state<'buy' | 'bring'>('buy');
+  let modeDir = $state<'next' | 'prev' | 'none'>('none');
   let buyFilter = $state('all');
   let hideBought = $state(false);
   let bringFilter = $state<'all' | 'mine' | 'unassigned'>('all');
+
+  function setMode(next: 'buy' | 'bring') {
+    if (next === mode) return;
+    modeDir = next === 'bring' ? 'next' : 'prev';
+    mode = next;
+    error = '';
+    closeMenu();
+  }
+
+  function flipDuration(): number {
+    if (typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+      return 0;
+    return 220;
+  }
   let showNewList = $state(false);
   let unassignedEverybody = $state(false);
   let unassignedCount = $state('');
@@ -677,17 +695,18 @@
   <div class="section-heading lists-heading">
     <div class="lists-heading-left">
       <h2>Lists</h2>
-      <div class="filters" role="tablist" aria-label="List type">
+      <div
+        class="filters"
+        role="tablist"
+        aria-label="List type"
+        use:slidePill={`${mode}:${buyOpenCount}:${bringOpenCount}`}
+      >
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'buy'}
           class:active={mode === 'buy'}
-          onclick={() => {
-            mode = 'buy';
-            error = '';
-            closeMenu();
-          }}
+          onclick={() => setMode('buy')}
         >
           To buy{#if buyOpenCount > 0}<span class="pill-count">{buyOpenCount}</span>{/if}
         </button>
@@ -696,11 +715,7 @@
           role="tab"
           aria-selected={mode === 'bring'}
           class:active={mode === 'bring'}
-          onclick={() => {
-            mode = 'bring';
-            error = '';
-            closeMenu();
-          }}
+          onclick={() => setMode('bring')}
         >
           To bring{#if bringOpenCount > 0}<span class="pill-count">{bringOpenCount}</span>{/if}
         </button>
@@ -724,450 +739,492 @@
     <p class="form-error" role="alert">{error}</p>
   {/if}
 
-  {#if mode === 'buy'}
-    {#if localLists.length > 1 || totalBought > 0}
-      <div class="lists-toolbar">
-        {#if localLists.length > 1}
-          <div class="filters" aria-label="Shopping lists">
-            <button
-              type="button"
-              class:active={activeBuyFilter === 'all'}
-              onclick={() => (buyFilter = 'all')}>All</button
-            >
-            {#each localLists as list (list.id)}
+  {#key mode}
+    <div class="tab-panel" data-dir={modeDir}>
+      {#if mode === 'buy'}
+        {#if localLists.length > 1 || totalBought > 0}
+          <div class="lists-toolbar">
+            {#if localLists.length > 1}
+              <div
+                class="filters"
+                aria-label="Shopping lists"
+                use:slidePill={`${activeBuyFilter}:${localLists.map((list) => list.name).join(',')}`}
+              >
+                <button
+                  type="button"
+                  class:active={activeBuyFilter === 'all'}
+                  onclick={() => (buyFilter = 'all')}>All</button
+                >
+                {#each localLists as list (list.id)}
+                  <button
+                    type="button"
+                    class:active={activeBuyFilter === list.id}
+                    onclick={() => (buyFilter = list.id)}>{list.name}</button
+                  >
+                {/each}
+              </div>
+            {:else}
+              <div></div>
+            {/if}
+            {#if totalBought > 0}
               <button
                 type="button"
-                class:active={activeBuyFilter === list.id}
-                onclick={() => (buyFilter = list.id)}>{list.name}</button
+                class="text-btn lists-toggle"
+                class:active={hideBought}
+                onclick={() => (hideBought = !hideBought)}
               >
-            {/each}
+                {hideBought ? `Show bought (${totalBought})` : 'Hide bought'}
+              </button>
+            {/if}
           </div>
-        {:else}
-          <div></div>
         {/if}
-        {#if totalBought > 0}
-          <button
-            type="button"
-            class="text-btn lists-toggle"
-            class:active={hideBought}
-            onclick={() => (hideBought = !hideBought)}
-          >
-            {hideBought ? `Show bought (${totalBought})` : 'Hide bought'}
-          </button>
+
+        {#if showNewList}
+          <form onsubmit={createList} class="new-list-card">
+            <input
+              name="name"
+              placeholder="List name"
+              aria-label="List name"
+              required
+              maxlength="40"
+            />
+            <button class="btn primary compact">Create</button>
+            <button
+              type="button"
+              class="text-btn"
+              onclick={() => {
+                showNewList = false;
+                error = '';
+              }}>Cancel</button
+            >
+          </form>
         {/if}
-      </div>
-    {/if}
 
-    {#if showNewList}
-      <form onsubmit={createList} class="new-list-card">
-        <input name="name" placeholder="List name" aria-label="List name" required maxlength="40" />
-        <button class="btn primary compact">Create</button>
-        <button
-          type="button"
-          class="text-btn"
-          onclick={() => {
-            showNewList = false;
-            error = '';
-          }}>Cancel</button
-        >
-      </form>
-    {/if}
-
-    {#if visibleLists.length}
-      <div class="list-stack">
-        {#each visibleLists as list (list.id)}
-          {@const items = sortedShoppingItems(list)}
-          {@const left = list.items.filter((item) => !item.bought).length}
-          <section class="list-card" aria-label={list.name}>
-            <div class="list-card-head">
-              <div class="list-card-title">
-                <h3>{list.name}</h3>
-                <div class="list-head-actions">
-                  <button
-                    type="button"
-                    class="icon-btn sm"
-                    aria-label={`Rename ${list.name}`}
-                    onclick={() => {
-                      editingList = list;
-                      error = '';
-                    }}><Pencil size={14} /></button
-                  >
-                  <button
-                    type="button"
-                    class="icon-btn sm danger"
-                    aria-label={`Delete ${list.name}`}
-                    onclick={() => {
-                      deletingList = list;
-                      error = '';
-                    }}><Trash2 size={14} /></button
-                  >
-                </div>
-              </div>
-              <span class="list-progress" class:all-done={left === 0 && list.items.length > 0}>
-                {left === 0 && list.items.length > 0 ? 'All bought' : `${left} left`}
-              </span>
-            </div>
-
-            {#if items.length}
-              {#each items as item (item.id)}
-                {@const split = itemChoices(item)}
-                {@const mutedMe = split.my === 'exclude' || split.otherFull}
-                <div class="buy-row" class:bought={item.bought} class:muted-me={mutedMe}>
-                  <button
-                    type="button"
-                    class="check-circle"
-                    class:checked={item.bought}
-                    aria-label={item.bought
-                      ? `Mark ${item.title} not bought`
-                      : `Mark ${item.title} bought`}
-                    aria-pressed={item.bought}
-                    onclick={() => toggleBought(item)}
-                  >
-                    <Check size={13} strokeWidth={3} />
-                  </button>
-
-                  <div class="item-info">
-                    <button
-                      type="button"
-                      class="item-headline"
-                      onclick={() => {
-                        editingShoppingItem = item;
-                        error = '';
-                      }}
-                    >
-                      <span class="item-title">{item.title}</span>
-                    </button>
-
-                    {#if split.full.length}
-                      <div class="split-line">
-                        <span>Paid in full by</span>
-                        {#each split.full as member (member.id)}
-                          <NameBubble
-                            name={member.name}
-                            color={member.color}
-                            avatar={member.avatar}
-                          />
-                        {/each}
-                      </div>
-                    {:else if split.excluded.length === members.length && members.length > 0}
-                      <div class="split-line">
-                        <span class="split-warn">No one included</span>
-                      </div>
-                    {:else if split.excluded.length}
-                      <div class="split-line">
-                        <span>Without</span>
-                        {#each split.excluded as member (member.id)}
-                          <NameBubble
-                            name={member.name}
-                            color={member.color}
-                            avatar={member.avatar}
-                          />
-                        {/each}
-                      </div>
-                    {/if}
-                  </div>
-
-                  <div class="row-controls">
-                    {#if inlineQtyId === item.id}
-                      <form
-                        class="qty-inline-edit"
-                        onsubmit={(event) => saveInlineQty(event, item)}
-                      >
-                        <input
-                          bind:this={inlineAmountInput}
-                          class="qty-num-input"
-                          name="amount"
-                          inputmode="decimal"
-                          aria-label={`Amount for ${item.title}`}
-                          bind:value={inlineAmount}
-                          required
-                        />
-                        <input
-                          class="qty-unit-input"
-                          name="unit"
-                          placeholder="unit"
-                          aria-label={`Unit for ${item.title}`}
-                          bind:value={inlineUnit}
-                          maxlength="20"
-                        />
-                        <button class="icon-btn sm" aria-label="Save quantity">
-                          <Check size={15} />
-                        </button>
-                      </form>
-                    {:else}
-                      <div class="qty-stepper" aria-label={`Quantity for ${item.title}`}>
-                        <button
-                          type="button"
-                          class="qty-step-btn"
-                          aria-label={`Decrease ${item.title}`}
-                          disabled={!canDecrement(item)}
-                          onclick={() =>
-                            setQuantity(item, nextQuantity(item.amount, item.unit, -1), item.unit)}
-                        >
-                          <Minus size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          class="qty-value-btn"
-                          aria-label={`Edit quantity for ${item.title}`}
-                          onclick={() => startInlineQty(item)}
-                        >
-                          <span>{formatAmount(item.amount)}</span>{#if item.unit}<span
-                              class="qty-unit">{item.unit}</span
-                            >{/if}
-                        </button>
-                        <button
-                          type="button"
-                          class="qty-step-btn"
-                          aria-label={`Increase ${item.title}`}
-                          onclick={() =>
-                            setQuantity(item, nextQuantity(item.amount, item.unit, 1), item.unit)}
-                        >
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                    {/if}
-
-                    <div class="item-menu-wrap">
+        {#if visibleLists.length}
+          <div class="list-stack">
+            {#each visibleLists as list (list.id)}
+              {@const items = sortedShoppingItems(list)}
+              {@const left = list.items.filter((item) => !item.bought).length}
+              <section class="list-card" aria-label={list.name}>
+                <div class="list-card-head">
+                  <div class="list-card-title">
+                    <h3>{list.name}</h3>
+                    <div class="list-head-actions">
                       <button
                         type="button"
                         class="icon-btn sm"
-                        aria-label={`Actions for ${item.title}`}
-                        aria-expanded={openMenuItem?.id === item.id}
-                        onclick={(event) => toggleMenu(item, event.currentTarget)}
+                        aria-label={`Rename ${list.name}`}
+                        onclick={() => {
+                          editingList = list;
+                          error = '';
+                        }}><Pencil size={14} /></button
                       >
-                        <EllipsisVertical size={16} />
-                      </button>
+                      <button
+                        type="button"
+                        class="icon-btn sm danger"
+                        aria-label={`Delete ${list.name}`}
+                        onclick={() => {
+                          deletingList = list;
+                          error = '';
+                        }}><Trash2 size={14} /></button
+                      >
                     </div>
                   </div>
+                  <span class="list-progress" class:all-done={left === 0 && list.items.length > 0}>
+                    {left === 0 && list.items.length > 0 ? 'All bought' : `${left} left`}
+                  </span>
                 </div>
-              {/each}
-            {:else if list.items.length > 0}
-              <p class="list-empty-note">All items bought</p>
-            {/if}
 
-            <form onsubmit={(event) => addShoppingItem(event, list.id)} class="write-row">
-              <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
-              <input
-                class="write-name"
-                name="title"
-                placeholder="Add item"
-                aria-label={`Add item to ${list.name}`}
-                required
-                maxlength="100"
-              />
-              <input
-                class="write-amount"
-                name="amount"
-                inputmode="decimal"
-                placeholder="1"
-                aria-label={`Amount for ${list.name}`}
-                maxlength="12"
-              />
-              <input
-                class="write-unit"
-                name="unit"
-                placeholder="Unit"
-                aria-label={`Unit for ${list.name}`}
-                maxlength="20"
-              />
-              <button class="write-submit">Add</button>
-            </form>
-          </section>
-        {/each}
-      </div>
-    {:else if !showNewList}
-      <div class="empty-state">
-        <ShoppingBasket size={34} strokeWidth={1.3} />
-        <h3>No shopping lists</h3>
-        <button
-          type="button"
-          class="btn primary compact"
-          onclick={() => {
-            showNewList = true;
-            error = '';
-          }}><Plus size={16} />New list</button
-        >
-      </div>
-    {/if}
-  {:else}
-    <div class="lists-toolbar">
-      <div class="filters" aria-label="Filter people">
-        <button
-          type="button"
-          class:active={bringFilter === 'all'}
-          onclick={() => (bringFilter = 'all')}>Everyone</button
-        >
-        {#if currentMemberId}
-          <button
-            type="button"
-            class:active={bringFilter === 'mine'}
-            onclick={() => (bringFilter = 'mine')}>Mine</button
-          >
-        {/if}
-        <button
-          type="button"
-          class:active={bringFilter === 'unassigned'}
-          onclick={() => (bringFilter = 'unassigned')}
-        >
-          Unassigned{#if unassignedBring.length > 0}<span class="pill-count"
-              >{unassignedBring.length}</span
-            >{/if}
-        </button>
-      </div>
-    </div>
+                {#if items.length}
+                  {#each items as item (item.id)}
+                    {@const split = itemChoices(item)}
+                    {@const mutedMe = split.my === 'exclude' || split.otherFull}
+                    <div
+                      class="buy-row"
+                      class:bought={item.bought}
+                      class:muted-me={mutedMe}
+                      animate:flip={{ duration: flipDuration, easing: cubicOut }}
+                    >
+                      <button
+                        type="button"
+                        class="check-circle"
+                        class:checked={item.bought}
+                        aria-label={item.bought
+                          ? `Mark ${item.title} not bought`
+                          : `Mark ${item.title} bought`}
+                        aria-pressed={item.bought}
+                        onclick={() => toggleBought(item)}
+                      >
+                        <Check size={13} strokeWidth={3} />
+                      </button>
 
-    <div class="people-grid bring-grid">
-      {#each shownBringMembers as member (member.id)}
-        {@const items = sortedBringItems(member.id)}
-        {@const done = items.filter((item) => item.done).length}
-        <article class="person-card bring-card" aria-label={member.name}>
-          <div class="person-card-top bring-card-top">
-            <NameBubble name={member.name} color={member.color} avatar={member.avatar} />
-            <span class="list-progress" class:all-done={items.length > 0 && done === items.length}>
-              {done} / {items.length}
-            </span>
-          </div>
+                      <div class="item-info">
+                        <button
+                          type="button"
+                          class="item-headline"
+                          onclick={() => {
+                            editingShoppingItem = item;
+                            error = '';
+                          }}
+                        >
+                          <span class="item-title">{item.title}</span>
+                        </button>
 
-          <div class="bring-rows">
-            {#each items as item (item.id)}
-              <div class="bring-row" class:done={item.done}>
-                <button
-                  type="button"
-                  class="check-circle"
-                  class:checked={item.done}
-                  aria-label={item.done ? `Uncheck ${item.title}` : `Mark ${item.title} packed`}
-                  aria-pressed={item.done}
-                  onclick={() => toggleBring(item)}
-                >
-                  <Check size={13} strokeWidth={3} />
-                </button>
+                        {#if split.full.length}
+                          <div class="split-line">
+                            <span>Paid in full by</span>
+                            {#each split.full as member (member.id)}
+                              <NameBubble
+                                name={member.name}
+                                color={member.color}
+                                avatar={member.avatar}
+                              />
+                            {/each}
+                          </div>
+                        {:else if split.excluded.length === members.length && members.length > 0}
+                          <div class="split-line">
+                            <span class="split-warn">No one included</span>
+                          </div>
+                        {:else if split.excluded.length}
+                          <div class="split-line">
+                            <span>Without</span>
+                            {#each split.excluded as member (member.id)}
+                              <NameBubble
+                                name={member.name}
+                                color={member.color}
+                                avatar={member.avatar}
+                              />
+                            {/each}
+                          </div>
+                        {/if}
+                      </div>
 
-                <button
-                  type="button"
-                  class="bring-label"
-                  onclick={() => {
-                    editingBringItem = item;
-                    error = '';
-                  }}
-                >
-                  <span>{item.title}</span>{#if item.quantity}<span class="bring-qty">
-                      · {item.quantity}</span
-                    >{/if}
-                </button>
+                      <div class="row-controls">
+                        {#if inlineQtyId === item.id}
+                          <form
+                            class="qty-inline-edit"
+                            onsubmit={(event) => saveInlineQty(event, item)}
+                          >
+                            <input
+                              bind:this={inlineAmountInput}
+                              class="qty-num-input"
+                              name="amount"
+                              inputmode="decimal"
+                              aria-label={`Amount for ${item.title}`}
+                              bind:value={inlineAmount}
+                              required
+                            />
+                            <input
+                              class="qty-unit-input"
+                              name="unit"
+                              placeholder="unit"
+                              aria-label={`Unit for ${item.title}`}
+                              bind:value={inlineUnit}
+                              maxlength="20"
+                            />
+                            <button class="icon-btn sm" aria-label="Save quantity">
+                              <Check size={15} />
+                            </button>
+                          </form>
+                        {:else}
+                          <div class="qty-stepper" aria-label={`Quantity for ${item.title}`}>
+                            <button
+                              type="button"
+                              class="qty-step-btn"
+                              aria-label={`Decrease ${item.title}`}
+                              disabled={!canDecrement(item)}
+                              onclick={() =>
+                                setQuantity(
+                                  item,
+                                  nextQuantity(item.amount, item.unit, -1),
+                                  item.unit
+                                )}
+                            >
+                              <Minus size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              class="qty-value-btn"
+                              aria-label={`Edit quantity for ${item.title}`}
+                              onclick={() => startInlineQty(item)}
+                            >
+                              <span>{formatAmount(item.amount)}</span>{#if item.unit}<span
+                                  class="qty-unit">{item.unit}</span
+                                >{/if}
+                            </button>
+                            <button
+                              type="button"
+                              class="qty-step-btn"
+                              aria-label={`Increase ${item.title}`}
+                              onclick={() =>
+                                setQuantity(
+                                  item,
+                                  nextQuantity(item.amount, item.unit, 1),
+                                  item.unit
+                                )}
+                            >
+                              <Plus size={14} />
+                            </button>
+                          </div>
+                        {/if}
 
-                <button
-                  type="button"
-                  class="icon-btn sm danger row-del"
-                  aria-label={`Remove ${item.title}`}
-                  onclick={() => removeBringItem(item)}><X size={15} /></button
-                >
-              </div>
-            {:else}
-              <p class="bring-empty-note">Nothing yet</p>
-            {/each}
-          </div>
-
-          <form onsubmit={(event) => addBringItem(event, member.id)} class="write-row">
-            <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
-            <input
-              class="write-name"
-              name="title"
-              placeholder="Add item"
-              aria-label={`Add item for ${member.name}`}
-              required
-              maxlength="100"
-            />
-            <button class="write-submit">Add</button>
-          </form>
-        </article>
-      {/each}
-
-      {#if bringFilter === 'all' || bringFilter === 'unassigned'}
-        <article class="person-card bring-card unassigned" aria-label="Unassigned">
-          <div class="person-card-top bring-card-top">
-            <h3>Unassigned</h3>
-            <span class="list-progress">{unassignedBring.length}</span>
-          </div>
-
-          <div class="bring-rows">
-            {#each unassignedBring as item (item.id)}
-              <div class="bring-row">
-                <button
-                  type="button"
-                  class="bring-label"
-                  onclick={() => {
-                    editingBringItem = item;
-                    error = '';
-                  }}
-                >
-                  <span>{item.title}</span>{#if item.quantity}<span class="bring-qty">
-                      · {item.quantity}</span
-                    >{/if}
-                </button>
-
-                {#if currentMemberId}
-                  <button type="button" class="btn soft compact" onclick={() => claimBring(item)}
-                    >I'll bring</button
-                  >
+                        <div class="item-menu-wrap">
+                          <button
+                            type="button"
+                            class="icon-btn sm"
+                            aria-label={`Actions for ${item.title}`}
+                            aria-expanded={openMenuItem?.id === item.id}
+                            onclick={(event) => toggleMenu(item, event.currentTarget)}
+                          >
+                            <EllipsisVertical size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  {/each}
+                {:else if list.items.length > 0}
+                  <p class="list-empty-note">All items bought</p>
                 {/if}
-                <button
-                  type="button"
-                  class="icon-btn sm danger row-del"
-                  aria-label={`Remove ${item.title}`}
-                  onclick={() => removeBringItem(item)}><X size={15} /></button
-                >
-              </div>
-            {:else}
-              <p class="bring-empty-note">Nothing unassigned</p>
+
+                <form onsubmit={(event) => addShoppingItem(event, list.id)} class="write-row">
+                  <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
+                  <input
+                    class="write-name"
+                    name="title"
+                    placeholder="Add item"
+                    aria-label={`Add item to ${list.name}`}
+                    required
+                    maxlength="100"
+                  />
+                  <input
+                    class="write-amount"
+                    name="amount"
+                    inputmode="decimal"
+                    placeholder="1"
+                    aria-label={`Amount for ${list.name}`}
+                    maxlength="12"
+                  />
+                  <input
+                    class="write-unit"
+                    name="unit"
+                    placeholder="Unit"
+                    aria-label={`Unit for ${list.name}`}
+                    maxlength="20"
+                  />
+                  <button class="write-submit">Add</button>
+                </form>
+              </section>
             {/each}
           </div>
-
-          <form
-            onsubmit={(event) =>
-              addBringItem(event, null, {
-                everybody: unassignedEverybody,
-                rawCount: unassignedCount
-              })}
-            class="write-row unassigned-write"
-          >
-            <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
-            <input
-              class="write-name"
-              name="title"
-              placeholder={unassignedEverybody ? 'Add item for everybody' : 'Add unassigned item'}
-              aria-label="Add unassigned item"
-              required
-              maxlength="100"
-            />
-            <input
-              class="write-count"
-              name="count"
-              inputmode="numeric"
-              placeholder="Amount"
-              aria-label="Amount"
-              maxlength="2"
-              disabled={unassignedEverybody}
-              bind:value={unassignedCount}
-            />
+        {:else if !showNewList}
+          <div class="empty-state">
+            <ShoppingBasket size={34} strokeWidth={1.3} />
+            <h3>No shopping lists</h3>
             <button
               type="button"
-              class="write-toggle"
-              class:active={unassignedEverybody}
-              aria-pressed={unassignedEverybody}
+              class="btn primary compact"
               onclick={() => {
-                unassignedEverybody = !unassignedEverybody;
-                if (unassignedEverybody) unassignedCount = '';
-              }}
+                showNewList = true;
+                error = '';
+              }}><Plus size={16} />New list</button
             >
-              <Users size={14} />Everybody
+          </div>
+        {/if}
+      {:else}
+        <div class="lists-toolbar">
+          <div
+            class="filters"
+            aria-label="Filter people"
+            use:slidePill={`${bringFilter}:${unassignedBring.length}`}
+          >
+            <button
+              type="button"
+              class:active={bringFilter === 'all'}
+              onclick={() => (bringFilter = 'all')}>Everyone</button
+            >
+            {#if currentMemberId}
+              <button
+                type="button"
+                class:active={bringFilter === 'mine'}
+                onclick={() => (bringFilter = 'mine')}>Mine</button
+              >
+            {/if}
+            <button
+              type="button"
+              class:active={bringFilter === 'unassigned'}
+              onclick={() => (bringFilter = 'unassigned')}
+            >
+              Unassigned{#if unassignedBring.length > 0}<span class="pill-count"
+                  >{unassignedBring.length}</span
+                >{/if}
             </button>
-            <button class="write-submit">Add</button>
-          </form>
-        </article>
+          </div>
+        </div>
+
+        <div class="people-grid bring-grid">
+          {#each shownBringMembers as member (member.id)}
+            {@const items = sortedBringItems(member.id)}
+            {@const done = items.filter((item) => item.done).length}
+            <article class="person-card bring-card" aria-label={member.name}>
+              <div class="person-card-top bring-card-top">
+                <NameBubble name={member.name} color={member.color} avatar={member.avatar} />
+                <span
+                  class="list-progress"
+                  class:all-done={items.length > 0 && done === items.length}
+                >
+                  {done} / {items.length}
+                </span>
+              </div>
+
+              <div class="bring-rows">
+                {#each items as item (item.id)}
+                  <div
+                    class="bring-row"
+                    class:done={item.done}
+                    animate:flip={{ duration: flipDuration, easing: cubicOut }}
+                  >
+                    <button
+                      type="button"
+                      class="check-circle"
+                      class:checked={item.done}
+                      aria-label={item.done ? `Uncheck ${item.title}` : `Mark ${item.title} packed`}
+                      aria-pressed={item.done}
+                      onclick={() => toggleBring(item)}
+                    >
+                      <Check size={13} strokeWidth={3} />
+                    </button>
+
+                    <button
+                      type="button"
+                      class="bring-label"
+                      onclick={() => {
+                        editingBringItem = item;
+                        error = '';
+                      }}
+                    >
+                      <span>{item.title}</span>{#if item.quantity}<span class="bring-qty">
+                          · {item.quantity}</span
+                        >{/if}
+                    </button>
+
+                    <button
+                      type="button"
+                      class="icon-btn sm danger row-del"
+                      aria-label={`Remove ${item.title}`}
+                      onclick={() => removeBringItem(item)}><X size={15} /></button
+                    >
+                  </div>
+                {:else}
+                  <p class="bring-empty-note">Nothing yet</p>
+                {/each}
+              </div>
+
+              <form onsubmit={(event) => addBringItem(event, member.id)} class="write-row">
+                <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
+                <input
+                  class="write-name"
+                  name="title"
+                  placeholder="Add item"
+                  aria-label={`Add item for ${member.name}`}
+                  required
+                  maxlength="100"
+                />
+                <button class="write-submit">Add</button>
+              </form>
+            </article>
+          {/each}
+
+          {#if bringFilter === 'all' || bringFilter === 'unassigned'}
+            <article class="person-card bring-card unassigned" aria-label="Unassigned">
+              <div class="person-card-top bring-card-top">
+                <h3>Unassigned</h3>
+                <span class="list-progress">{unassignedBring.length}</span>
+              </div>
+
+              <div class="bring-rows">
+                {#each unassignedBring as item (item.id)}
+                  <div class="bring-row">
+                    <button
+                      type="button"
+                      class="bring-label"
+                      onclick={() => {
+                        editingBringItem = item;
+                        error = '';
+                      }}
+                    >
+                      <span>{item.title}</span>{#if item.quantity}<span class="bring-qty">
+                          · {item.quantity}</span
+                        >{/if}
+                    </button>
+
+                    {#if currentMemberId}
+                      <button
+                        type="button"
+                        class="btn soft compact"
+                        onclick={() => claimBring(item)}>I'll bring</button
+                      >
+                    {/if}
+                    <button
+                      type="button"
+                      class="icon-btn sm danger row-del"
+                      aria-label={`Remove ${item.title}`}
+                      onclick={() => removeBringItem(item)}><X size={15} /></button
+                    >
+                  </div>
+                {:else}
+                  <p class="bring-empty-note">Nothing unassigned</p>
+                {/each}
+              </div>
+
+              <form
+                onsubmit={(event) =>
+                  addBringItem(event, null, {
+                    everybody: unassignedEverybody,
+                    rawCount: unassignedCount
+                  })}
+                class="write-row unassigned-write"
+              >
+                <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
+                <input
+                  class="write-name"
+                  name="title"
+                  placeholder={unassignedEverybody
+                    ? 'Add item for everybody'
+                    : 'Add unassigned item'}
+                  aria-label="Add unassigned item"
+                  required
+                  maxlength="100"
+                />
+                <input
+                  class="write-count"
+                  name="count"
+                  inputmode="numeric"
+                  placeholder="Amount"
+                  aria-label="Amount"
+                  maxlength="2"
+                  disabled={unassignedEverybody}
+                  bind:value={unassignedCount}
+                />
+                <button
+                  type="button"
+                  class="write-toggle"
+                  class:active={unassignedEverybody}
+                  aria-pressed={unassignedEverybody}
+                  onclick={() => {
+                    unassignedEverybody = !unassignedEverybody;
+                    if (unassignedEverybody) unassignedCount = '';
+                  }}
+                >
+                  <Users size={14} />Everybody
+                </button>
+                <button class="write-submit">Add</button>
+              </form>
+            </article>
+          {/if}
+        </div>
       {/if}
     </div>
-  {/if}
+  {/key}
 </section>
 
 <div bind:this={menuEl} popover="manual" role="menu" class="item-menu" aria-label="Item actions">

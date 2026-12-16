@@ -275,6 +275,19 @@
     box-shadow: var(--shadow-md);
     line-height: 1.5;
   }
+  [popover]:popover-open {
+    animation: weather-pop-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes weather-pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
   dl {
     margin: 6px 0 12px;
     display: grid;

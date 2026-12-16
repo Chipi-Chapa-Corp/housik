@@ -149,6 +149,10 @@
   }
   .member-picker :global(svg) {
     flex-shrink: 0;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .member-picker[aria-expanded='true'] :global(svg) {
+    transform: rotate(180deg);
   }
   .member-picker:disabled {
     opacity: 1;
@@ -167,6 +171,19 @@
     background: var(--surface);
     color: var(--ink);
     box-shadow: var(--shadow-md);
+  }
+  .member-options:popover-open {
+    animation: member-pop-in 0.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes member-pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-5px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
   .member-options > button {
     display: flex;

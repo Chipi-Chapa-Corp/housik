@@ -10,9 +10,13 @@
   title={theme.current === 'dark' ? 'Light theme' : 'Dark theme'}
   onclick={() => theme.toggle()}
 >
-  {#if theme.current === 'dark'}
-    <Sun size={18} />
-  {:else}
-    <Moon size={18} />
-  {/if}
+  {#key theme.current}
+    <span class="theme-icon-swap">
+      {#if theme.current === 'dark'}
+        <Sun size={18} />
+      {:else}
+        <Moon size={18} />
+      {/if}
+    </span>
+  {/key}
 </button>

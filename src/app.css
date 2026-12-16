@@ -584,6 +584,24 @@ legend {
   color: var(--ink-2);
 }
 
+.theme-icon-swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: theme-icon-in 0.22s var(--ease) both;
+}
+
+@keyframes theme-icon-in {
+  from {
+    opacity: 0;
+    transform: rotate(-40deg) scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
 .button-group {
   display: flex;
   align-items: center;
@@ -916,7 +934,17 @@ legend {
   color: var(--plaque-ink);
 }
 
+.dock-back .lucide-arrow-left {
+  transition: transform 0.18s var(--ease);
+}
+
+.dock-back:hover .lucide-arrow-left {
+  transform: translateX(-3px);
+}
+
 .dock-nav {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -924,6 +952,7 @@ legend {
 
 .dock-nav button {
   position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -932,6 +961,7 @@ legend {
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--plaque-muted);
+  transition: background-color 0.16s var(--ease);
 }
 
 .dock-nav button:hover {
@@ -942,6 +972,41 @@ legend {
 .dock-nav button.active {
   background: #ffffff;
   color: #16181c;
+}
+
+.dock-nav.is-sliding button.active,
+.dock-nav.is-sliding button.active:hover {
+  background: transparent;
+  color: var(--plaque-ink);
+}
+
+.slide-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  width: var(--pill-w, 0px);
+  height: var(--pill-h, 0px);
+  transform: translate3d(var(--pill-x, 0px), var(--pill-y, 0px), 0);
+  will-change: transform, width;
+}
+
+.is-sliding > .slide-pill {
+  opacity: 1;
+}
+
+.slide-pill.ready {
+  transition:
+    transform 0.22s var(--ease),
+    width 0.22s var(--ease),
+    height 0.22s var(--ease);
+}
+
+.dock-nav .slide-pill {
+  border-radius: 999px;
+  background: #ffffff;
 }
 
 .nav-dot {
@@ -991,6 +1056,43 @@ legend {
   display: flex;
   flex-direction: column;
   gap: 28px;
+}
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
+.tab-panel[data-dir='next'] {
+  animation: tab-enter-next 0.19s var(--ease) both;
+}
+
+.tab-panel[data-dir='prev'] {
+  animation: tab-enter-prev 0.19s var(--ease) both;
+}
+
+@keyframes tab-enter-next {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tab-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .trip-heading {
@@ -1266,6 +1368,8 @@ legend {
 }
 
 .filters {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1275,6 +1379,8 @@ legend {
 }
 
 .filters button {
+  position: relative;
+  z-index: 1;
   padding: 7px 14px;
   border-radius: 999px;
   font-size: 0.9375rem;
@@ -1292,6 +1398,17 @@ legend {
 .filters button.active {
   background: var(--surface);
   color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.filters.is-sliding button.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.filters .slide-pill {
+  border-radius: 999px;
+  background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
 
@@ -1891,6 +2008,14 @@ legend {
   background: var(--line-strong);
 }
 
+.receipt-items-link .lucide-arrow-right {
+  transition: transform 0.18s var(--ease);
+}
+
+.receipt-items-link:hover .lucide-arrow-right {
+  transform: translateX(3px);
+}
+
 .receipt-open-orig {
   display: inline-flex;
   align-items: center;
@@ -1980,6 +2105,34 @@ dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 
+dialog:not(.image-viewer)[open]::backdrop {
+  animation: backdrop-in 0.18s ease-out both;
+}
+
+dialog:not(.image-viewer):not([data-variant='receipt'])[open] {
+  animation: modal-pop-in 0.21s var(--ease) both;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 dialog[data-variant='surface'] {
   background: var(--canvas);
 }
@@ -1991,6 +2144,43 @@ dialog[data-variant='receipt'] {
   border-radius: 0;
   box-shadow: none;
   filter: var(--shadow-paper);
+}
+
+dialog[data-variant='receipt'][open] {
+  animation: receipt-slip-in 0.34s var(--ease) both;
+}
+
+dialog[data-variant='receipt'][open] .detail-total {
+  animation: receipt-line-in 0.24s var(--ease) 0.06s both;
+}
+
+dialog[data-variant='receipt'][open] .split-list {
+  animation: receipt-line-in 0.26s var(--ease) 0.1s both;
+}
+
+@keyframes receipt-slip-in {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) translateY(-34px) rotateX(-10deg) scale(0.965);
+  }
+  32% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) translateY(0) rotateX(0deg) scale(1);
+  }
+}
+
+@keyframes receipt-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 dialog[data-variant='receipt'] .modal-scroll {
@@ -2210,6 +2400,7 @@ dialog[data-variant='receipt'] .modal-scroll {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  animation: receipt-photo-in 0.24s var(--ease) both;
 }
 
 .receipt-detail-photo .receipt-preview {
@@ -2223,6 +2414,8 @@ dialog[data-variant='receipt'] .modal-scroll {
   flex-direction: column;
   gap: 14px;
   filter: var(--shadow-paper);
+  transform-origin: top center;
+  animation: paper-print 0.36s var(--ease) both;
   clip-path: polygon(
     0 8px,
     4% 0,
@@ -2290,6 +2483,45 @@ dialog[data-variant='receipt'] .modal-scroll {
   gap: 8px;
   padding: 9px 0;
   border-bottom: 1px dashed var(--line);
+  animation: receipt-line-in 0.2s var(--ease) calc(0.06s + var(--i, 0) * 18ms) both;
+}
+
+.paper-sheet .barcode {
+  animation: barcode-print 0.28s var(--ease) 0.12s both;
+}
+
+@keyframes receipt-photo-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes paper-print {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scaleY(0.86);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+@keyframes barcode-print {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
 }
 
 .receipt-detail-item:last-child {
@@ -2354,6 +2586,8 @@ dialog[data-variant='receipt'] .modal-scroll {
 }
 
 .segmented {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
@@ -2364,6 +2598,8 @@ dialog[data-variant='receipt'] .modal-scroll {
 }
 
 .segmented button {
+  position: relative;
+  z-index: 1;
   min-height: 38px;
   padding: 6px 10px;
   border-radius: 9px;
@@ -2379,6 +2615,17 @@ dialog[data-variant='receipt'] .modal-scroll {
 .segmented button.active {
   background: var(--surface);
   color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.segmented.is-sliding button.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.segmented .slide-pill {
+  border-radius: 9px;
+  background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
 
@@ -2531,6 +2778,14 @@ dialog[data-variant='receipt'] .modal-scroll {
   min-width: 0;
 }
 
+.people-trigger svg {
+  transition: transform 0.18s var(--ease);
+}
+
+.people-trigger[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
 .people-options {
   display: none;
   position: absolute;
@@ -2539,7 +2794,7 @@ dialog[data-variant='receipt'] .modal-scroll {
   right: 0;
   z-index: 40;
   background: var(--surface);
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: 14px;
   box-shadow: var(--shadow-md);
   padding: 8px;
@@ -2547,6 +2802,7 @@ dialog[data-variant='receipt'] .modal-scroll {
 
 .people-options.open {
   display: block;
+  animation: menu-pop 0.15s var(--ease) both;
 }
 
 .people-options-scroll {
@@ -2642,6 +2898,21 @@ dialog[data-variant='receipt'] .modal-scroll {
   box-shadow: var(--shadow-dock);
 }
 
+.toast[popover]:popover-open {
+  animation: toast-in 0.22s var(--ease) both;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @media (max-width: 820px) {
   .top-dock {
     display: none;
@@ -2699,6 +2970,7 @@ dialog[data-variant='receipt'] .modal-scroll {
 
   .mobile-tabs {
     position: fixed;
+    isolation: isolate;
     left: 10px;
     right: 10px;
     bottom: max(10px, env(safe-area-inset-bottom));
@@ -2717,6 +2989,7 @@ dialog[data-variant='receipt'] .modal-scroll {
 
   .mobile-tabs button {
     position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2742,6 +3015,16 @@ dialog[data-variant='receipt'] .modal-scroll {
   .mobile-tabs button.active {
     background: #ffffff;
     color: #16181c;
+  }
+
+  .mobile-tabs.is-sliding button.active {
+    background: transparent;
+    color: var(--plaque-ink);
+  }
+
+  .mobile-tabs .slide-pill {
+    border-radius: 16px;
+    background: #ffffff;
   }
 
   .mobile-tabs .nav-dot {
@@ -2970,6 +3253,18 @@ dialog[data-variant='receipt'] .modal-scroll {
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: var(--shadow-sm);
+  animation: card-slide-in 0.17s var(--ease) both;
+}
+
+@keyframes card-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .new-list-card input {
@@ -3075,6 +3370,19 @@ dialog[data-variant='receipt'] .modal-scroll {
   background: var(--cta-bg);
   border-color: var(--cta-bg);
   color: var(--cta-fg);
+  animation: check-pop 0.22s var(--ease);
+}
+
+@keyframes check-pop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .buy-row {
@@ -3147,6 +3455,7 @@ dialog[data-variant='receipt'] .modal-scroll {
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--ink-3);
+  animation: receipt-line-in 0.16s var(--ease) both;
 }
 
 .split-line .name-bubble {
@@ -3232,6 +3541,18 @@ dialog[data-variant='receipt'] .modal-scroll {
   padding: 4px 6px;
   border-radius: 12px;
   background: var(--surface-sub);
+  animation: qty-edit-in 0.14s var(--ease) both;
+}
+
+@keyframes qty-edit-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .qty-inline-edit input {
@@ -3274,6 +3595,22 @@ dialog[data-variant='receipt'] .modal-scroll {
 
 .item-menu:not(:popover-open) {
   display: none;
+}
+
+.item-menu:popover-open {
+  transform-origin: top right;
+  animation: menu-pop 0.15s var(--ease) both;
+}
+
+@keyframes menu-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .item-menu button {
@@ -3659,5 +3996,7 @@ dialog[data-variant='receipt'] .modal-scroll {
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

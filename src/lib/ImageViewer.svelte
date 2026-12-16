@@ -292,9 +292,13 @@
     background: #1c2029cc;
     backdrop-filter: blur(3px);
   }
+  dialog.image-viewer[open]::backdrop {
+    animation: viewer-backdrop-in 0.18s ease-out both;
+  }
   .media-shell {
     position: relative;
     max-width: 100%;
+    animation: viewer-shell-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .media-content {
     position: relative;
@@ -307,6 +311,33 @@
     width: 100%;
     height: 100%;
     border: 0;
+    animation: viewer-media-swap 0.16s ease-out both;
+  }
+  @keyframes viewer-backdrop-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes viewer-shell-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  @keyframes viewer-media-swap {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
   .media-image,
   .media-video {
@@ -331,6 +362,13 @@
     height: 40px;
     padding: 0;
     border-radius: 50%;
+    transition:
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.16s ease;
+  }
+  .media-arrow:hover:not(:disabled) {
+    background: #ffffff;
+    transform: translateY(-50%) scale(1.06);
   }
   .media-actions {
     position: absolute;
