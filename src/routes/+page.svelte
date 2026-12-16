@@ -12,6 +12,7 @@
   } from '@lucide/svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
+  import ThemeToggle from '#lib/ThemeToggle.svelte';
   import { departureDate } from '#lib/dates.ts';
   let { data } = $props();
   let createOpen = $state(false),
@@ -38,7 +39,7 @@
       style: 'currency',
       currency,
       minimumFractionDigits: 2
-    }).format(n / 100);
+    }).format(Math.abs(n) / 100);
 </script>
 
 <svelte:head
@@ -48,7 +49,10 @@
   {#if !data.user}
     <main class="auth-main">
       <section class="signin-card">
-        <h1>Sign in</h1>
+        <div class="auth-head">
+          <h1>Sign in</h1>
+          <ThemeToggle />
+        </div>
         <div class="stack">
           {#if data.authError}<p class="form-error" role="alert">{data.authError}</p>{/if}
           {#if data.telegramConfigured}
@@ -72,9 +76,10 @@
           }}><Plus size={16} />New trip</button
         >
         <div class="header-right">
+          <ThemeToggle />
           <NameBubble name={data.user.name} avatar={data.user.avatar} />
           <form method="POST" action="?/logout">
-            <button class="icon-btn" aria-label="Sign out"><LogOut size={20} /></button>
+            <button class="icon-btn" aria-label="Sign out"><LogOut size={18} /></button>
           </form>
         </div>
       </div>
@@ -83,13 +88,32 @@
               ><div class="trip-card-body">
                 <div class="trip-card-title">
                   <h2>{trip.name}</h2>
-                  <ArrowUpRight size={18} />
+                  <ArrowUpRight size={20} />
                 </div>
-                {#if trip.house}<p>{trip.house}</p>{/if}
+                {#if trip.house}<p class="trip-card-house">{trip.house}</p>{/if}
+                {#if trip.members.length}
+                  <div class="trip-card-members">
+                    {#each trip.members as m}
+                      <NameBubble name={m.name} color={m.color} avatar={m.avatar} />
+                    {/each}
+                  </div>
+                {/if}
                 <div class="trip-card-meta">
-                  <span><CalendarDays size={14} />{trip.nights} nights</span><span
-                    ><Users size={14} />{trip.people}</span
-                  ><strong>{money(trip.total, trip.currency)}</strong>
+                  <span><CalendarDays size={15} />{trip.nights} nights</span>
+                  <span><Users size={15} />{trip.people}</span>
+                  <div class="trip-card-totals">
+                    <strong>{money(trip.total, trip.currency)}</strong>
+                    {#if trip.net !== 0}
+                      <span
+                        class="trip-card-net"
+                        class:positive={trip.net > 0}
+                        class:negative={trip.net < 0}
+                      >
+                        {trip.net > 0 ? 'You receive' : 'You pay'}
+                        {money(trip.net, trip.currency)}
+                      </span>
+                    {/if}
+                  </div>
                 </div>
               </div></a
             >{/each}

@@ -81,13 +81,18 @@
     position: absolute;
     inset: 0;
     overflow: hidden;
-    background: linear-gradient(135deg, #e2e5e9, #eceef1);
+    background: linear-gradient(135deg, var(--surface-sub), var(--surface-quiet));
   }
   .skeleton::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(100deg, transparent 20%, #ffffff75 50%, transparent 80%);
+    background: linear-gradient(
+      100deg,
+      transparent 20%,
+      color-mix(in srgb, var(--surface) 46%, transparent) 50%,
+      transparent 80%
+    );
     transform: translateX(-100%);
     animation: shimmer 1.5s ease-in-out infinite;
   }
@@ -96,7 +101,7 @@
     inset: 0;
     display: grid;
     place-items: center;
-    color: #747c87;
+    color: var(--ink-3);
   }
   @keyframes shimmer {
     to {

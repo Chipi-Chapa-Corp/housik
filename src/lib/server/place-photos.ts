@@ -100,3 +100,7 @@ export async function removePlacePhoto(tripId: string, photoId: string) {
   await files.remove(photoId).catch((error) => console.error('Photo file cleanup failed:', error));
   return true;
 }
+
+export async function removePlacePhotoFiles(ids: string[]) {
+  await Promise.all(ids.map((photoId) => files.remove(photoId).catch(() => {})));
+}

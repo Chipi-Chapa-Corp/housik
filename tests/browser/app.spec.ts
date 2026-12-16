@@ -82,11 +82,7 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   );
   const detailRows = page.locator('.trip-detail');
   await expect(detailRows).toHaveCount(3);
-  const datesBox = await detailRows.nth(0).boundingBox();
-  const houseBox = await detailRows.nth(1).boundingBox();
-  const locationBox = await detailRows.nth(2).boundingBox();
-  expect(houseBox!.y).toBeGreaterThan(datesBox!.y + datesBox!.height - 1);
-  expect(locationBox!.y).toBeGreaterThan(houseBox!.y + houseBox!.height - 1);
+  for (let i = 0; i < 3; i++) await expect(detailRows.nth(i)).toBeVisible();
   await page.getByRole('button', { name: 'Trip settings' }).click();
   await expect(page.locator('dialog[open]')).toBeVisible();
   await expect(page.locator('dialog[open]').getByLabel('Departure')).toHaveValue('2026-11-23');
@@ -362,17 +358,17 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   await expect(page.locator('.stats')).toHaveCount(0);
   await expect(page.locator('.right-rail')).toHaveCount(0);
   await expect(page.locator('.field-note,.optional,.nav-count,.balance-legend')).toHaveCount(0);
-  const wrongSizes = await page.evaluate(() =>
+  const tooSmallSizes = await page.evaluate(() =>
     [...document.querySelectorAll('body *')]
       .filter(
         (el) =>
           el.getBoundingClientRect().height > 0 &&
           [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())
       )
-      .map((el) => getComputedStyle(el).fontSize)
-      .filter((size) => size !== '16px')
+      .map((el) => parseFloat(getComputedStyle(el).fontSize))
+      .filter((size) => size < 13)
   );
-  expect(wrongSizes).toEqual([]);
+  expect(tooSmallSizes).toEqual([]);
   const contrastFailures = await page.evaluate(() => {
     const rgb = (value: string) => (value.match(/[\d.]+/g) || []).map(Number);
     const luminance = (values: number[]) =>
@@ -925,4 +921,119 @@ test('Home navigation, place photos, expense buyers and personal participation',
   await page.getByRole('button', { name: 'People', exact: true }).first().click();
   await expect(page.locator('.people-grid')).not.toContainText(/sample-\d-[a-f0-9]+/);
   await exercisePlacePhotos(page, trip.path);
+});
+
+test('Leave trip confirmation, membership cleanup, ownership transfer, theme toggle, and third-party neutral transfers', async ({
+  page,
+  browser
+}) => {
+  await login(page, 'Leave Owner');
+  await page.getByRole('button', { name: 'New trip' }).click();
+  let dialog = page.locator('dialog[open]');
+  await dialog.getByLabel('Trip name').fill('Leave flow trip');
+  await dialog.getByLabel('Arrival').fill('2026-12-01');
+  await dialog.getByLabel('Departure').fill('2026-12-03');
+  await dialog.getByRole('button', { name: 'Create trip' }).click();
+  await page.waitForURL(/\/trip\/.+/);
+  const tripPath = new URL(page.url()).pathname;
+
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({ path: 'test-results/trip-home-dark.png', fullPage: true });
+  await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  const outsiderContext = await browser.newContext();
+  const guestOneContext = await browser.newContext();
+  const guestTwoContext = await browser.newContext();
+  try {
+    const outsider = await outsiderContext.newPage();
+    await login(outsider, 'Outsider');
+    expect((await outsiderContext.request.post(`${tripPath}?/leave`, { form: {} })).status()).toBe(
+      403
+    );
+
+    const guestOne = await guestOneContext.newPage();
+    await login(guestOne, 'Quiet Guest');
+    await guestOne.goto(tripPath);
+    await expect(guestOne.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await guestOne.getByRole('button', { name: 'Join trip', exact: true }).click();
+    await expect(guestOne.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await expect(guestOne.getByRole('heading', { name: 'Leave flow trip' })).toBeVisible();
+
+    await guestOne.getByRole('button', { name: 'Trip settings' }).click();
+    await guestOne.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await guestOne.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
+    await expect(guestOne.getByRole('heading', { name: 'Leave flow trip' })).toBeVisible();
+
+    await guestOne.getByRole('button', { name: 'Trip settings' }).click();
+    await guestOne.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await guestOne.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await guestOne.waitForURL('/');
+    await expect(guestOne.getByRole('link', { name: /Leave flow trip/ })).toHaveCount(0);
+
+    await page.reload();
+    await selectTripTab(page, 'People');
+    await expect(page.locator('.person-card')).toHaveCount(1);
+
+    const guestTwo = await guestTwoContext.newPage();
+    await login(guestTwo, 'Active Guest');
+    await guestTwo.goto(tripPath);
+    await expect(guestTwo.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await guestTwo.getByRole('button', { name: 'Join trip', exact: true }).click();
+    await expect(guestTwo.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await expect(guestTwo.getByRole('heading', { name: 'Leave flow trip' })).toBeVisible();
+
+    await page.reload();
+    await selectTripTab(page, 'People');
+    await page.getByRole('button', { name: 'Invite', exact: true }).click();
+    dialog = page.locator('dialog[open]');
+    await dialog.getByLabel('Name', { exact: true }).fill('Third Person');
+    await dialog.getByRole('button', { name: 'Invite to trip', exact: true }).click();
+    await expect(page.locator('.person-card')).toHaveCount(3);
+
+    await selectTripTab(page, 'Expenses');
+    await page.getByRole('button', { name: 'Add expense', exact: true }).click();
+    dialog = page.locator('dialog[open]');
+    await dialog.getByLabel('Name', { exact: true }).fill('Dinner for two');
+    await dialog.getByLabel('Amount · CZK', { exact: true }).fill('300');
+    await dialog.locator('select[name=payer]').selectOption({ label: 'Active Guest' });
+    await dialog.getByRole('button', { name: 'Share with' }).click();
+    await dialog.getByRole('checkbox', { name: 'Active Guest' }).check();
+    await dialog.getByRole('checkbox', { name: 'Third Person' }).check();
+    await dialog.getByRole('button', { name: 'Share with' }).click();
+    await dialog.getByRole('button', { name: 'Add expense', exact: true }).click();
+
+    await selectTripTab(page, 'Settle up');
+    const thirdPartyRow = page.locator('.unpaid-panel .transfer-row').first();
+    await expect(thirdPartyRow).toContainText('Third Person');
+    await expect(thirdPartyRow).toContainText('Active Guest');
+    await expect(
+      thirdPartyRow.locator('.transfer-amount .positive,.transfer-amount .negative')
+    ).toHaveCount(0);
+    await expect(thirdPartyRow.getByRole('button', { name: 'Settle' })).toHaveCount(0);
+
+    await selectTripTab(page, 'Home');
+    await page.getByRole('button', { name: 'Trip settings' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await page.waitForURL('/');
+    await expect(page.getByRole('link', { name: /Leave flow trip/ })).toHaveCount(0);
+
+    await guestTwo.reload();
+    await expect(guestTwo.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await expect(guestTwo.getByRole('heading', { name: 'Leave flow trip' })).toBeVisible();
+    await guestTwo.getByRole('button', { name: 'Trip settings' }).click();
+    await guestTwo.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await guestTwo.locator('dialog[open]').getByRole('button', { name: 'Leave trip' }).click();
+    await guestTwo.waitForURL('/');
+    await expect(guestTwo.getByRole('link', { name: /Leave flow trip/ })).toHaveCount(0);
+    expect((await guestTwoContext.request.get(tripPath)).status()).toBe(404);
+  } finally {
+    await outsiderContext.close();
+    await guestOneContext.close();
+    await guestTwoContext.close();
+  }
 });

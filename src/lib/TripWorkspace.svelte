@@ -30,7 +30,9 @@
     MapPin,
     CircleCheck,
     Copy,
-    Send
+    Send,
+    DoorOpen,
+    ListChecks
   } from '@lucide/svelte';
   import Modal from '#lib/Modal.svelte';
   import Toast from '#lib/Toast.svelte';
@@ -45,6 +47,8 @@
   import ReceiptPreview from '#lib/ReceiptPreview.svelte';
   import ReceiptSummary from '#lib/ReceiptSummary.svelte';
   import ReceiptViewer from '#lib/ReceiptViewer.svelte';
+  import ThemeToggle from '#lib/ThemeToggle.svelte';
+  import TripLists from '#lib/TripLists.svelte';
   import { cents } from '#lib/money.ts';
   import { inputCurrency, toCzk } from '#lib/currency.ts';
   import type { Expense, Tag, Payment } from '#lib/types.ts';
@@ -401,130 +405,160 @@
     a.click();
     URL.revokeObjectURL(url);
   }
+  const barcodeWidths = [
+    2, 1, 3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 3, 1, 2, 4, 1, 2, 3, 1, 2, 1, 3, 2, 1, 3
+  ];
 </script>
 
-{#snippet balanceAmount(amount: number, original = 0, showSettledTotal = false)}
+{#snippet balanceAmount(
+  amount: number,
+  original = 0,
+  showSettledTotal = false,
+  tone?: 'positive' | 'negative' | 'neutral'
+)}
+  {@const resolvedTone = tone ?? (amount > 0 ? 'positive' : amount < 0 ? 'negative' : 'neutral')}
   <span class="balance-amount">
-    <span class:positive={amount > 0} class:negative={amount < 0}>
+    <span class:positive={resolvedTone === 'positive'} class:negative={resolvedTone === 'negative'}>
       {money(amount === 0 && showSettledTotal ? original : amount)}
     </span>
-    {#if amount * original > 0 && Math.abs(amount) < Math.abs(original)}
+    {#if Math.abs(amount) > 0 && Math.abs(original) > Math.abs(amount) && amount * original >= 0}
       <span class="settled-amount"> / {money(original)}</span>
     {/if}
   </span>
 {/snippet}
 
 {#snippet paymentRow(payment: Payment)}
-  <div class="payment-row" data-state={payment.confirmed_at === null ? 'pending' : 'paid'}>
-    <div class="payment-parties">
-      <NameBubble
-        name={person(payment.from_id).name}
-        color={person(payment.from_id).color}
-        avatar={person(payment.from_id).avatar}
-      />
-      <ArrowRight size={18} />
-      <NameBubble
-        name={person(payment.to_id).name}
-        color={person(payment.to_id).color}
-        avatar={person(payment.to_id).avatar}
-      />
-    </div>
-    <strong
-      class="payment-amount"
-      class:negative={payment.confirmed_at === null && payment.from_id === data.session.member_id}
-      class:positive={payment.confirmed_at === null && payment.to_id === data.session.member_id}
-      >{money(payment.amount)}</strong
+  {@const isPending = payment.confirmed_at === null}
+  {@const isMineReceiver = payment.to_id === data.session.member_id}
+  {@const isMineSender = payment.from_id === data.session.member_id}
+  <div class="ticket-wrap" class:paid={!isPending}>
+    <div
+      class="payment-row ticket"
+      class:pending={isPending}
+      class:paid={!isPending}
+      data-state={isPending ? 'pending' : 'paid'}
     >
-    <div class="payment-actions">
-      {#if payment.confirmed_at === null && payment.to_id === data.session.member_id}
-        <form method="POST" action="?/confirmPayment" use:enhance={submit}>
-          <input type="hidden" name="id" value={payment.id} />
-          <button class="btn secondary compact" disabled={busy}
-            ><Check size={16} />Confirm received</button
+      <div class="ticket-main">
+        <div class="payment-parties">
+          <NameBubble
+            name={person(payment.from_id).name}
+            color={person(payment.from_id).color}
+            avatar={person(payment.from_id).avatar}
+          />
+          <ArrowRight size={16} />
+          <NameBubble
+            name={person(payment.to_id).name}
+            color={person(payment.to_id).color}
+            avatar={person(payment.to_id).avatar}
+          />
+        </div>
+        {#if payment.note || payment.date || payment.confirmed_at}
+          <div class="ticket-meta">
+            {#if payment.note}<p class="payment-note">{payment.note}</p>{/if}
+            <div class="payment-timeline">
+              <span
+                ><Send size={13} aria-label="Sent" /><time datetime={payment.date}
+                  >{payment.date}</time
+                ></span
+              >
+              {#if payment.confirmed_at}<span
+                  ><CircleCheck size={13} aria-label="Confirmed" /><time
+                    datetime={payment.confirmed_at}>{payment.confirmed_at.slice(0, 10)}</time
+                  ></span
+                >{/if}
+            </div>
+          </div>
+        {/if}
+      </div>
+      <div class="payment-actions ticket-actions">
+        {#if isPending && isMineReceiver}
+          <form method="POST" action="?/confirmPayment" use:enhance={submit}>
+            <input type="hidden" name="id" value={payment.id} />
+            <button class="btn primary compact" disabled={busy}
+              ><Check size={15} />Confirm received</button
+            >
+          </form>
+        {/if}
+        {#if isMineSender || isMineReceiver}
+          <button
+            class="icon-btn sm payment-undo"
+            aria-label={isPending ? 'Remove payment' : 'Move to Pending'}
+            title={isPending ? 'Remove payment' : 'Move to Pending'}
+            disabled={busy}
+            onclick={() => {
+              pendingPayment = payment;
+              open('undo');
+            }}><X size={16} /></button
           >
-        </form>
-      {/if}
-      {#if [payment.from_id, payment.to_id].includes(data.session.member_id!)}
-        <button
-          class="icon-btn payment-undo"
-          aria-label={payment.confirmed_at === null ? 'Remove payment' : 'Move to Pending'}
-          title={payment.confirmed_at === null ? 'Remove payment' : 'Move to Pending'}
-          disabled={busy}
-          onclick={() => {
-            pendingPayment = payment;
-            open('undo');
-          }}><X size={16} /></button
-        >
-      {/if}
-    </div>
-    {#if payment.note}<p class="payment-note">{payment.note}</p>{/if}
-    <div class="payment-timeline">
-      <span
-        ><Send size={16} aria-label="Sent" /><time datetime={payment.date}>{payment.date}</time
-        ></span
-      >
-      {#if payment.confirmed_at}<span
-          ><CircleCheck size={16} aria-label="Confirmed" /><time datetime={payment.confirmed_at}
-            >{payment.confirmed_at.slice(0, 10)}</time
-          ></span
-        >{/if}
+        {/if}
+      </div>
+      <div class="ticket-stub">
+        <div class="stub-row">
+          <strong
+            class="payment-amount"
+            class:negative={isPending && isMineSender}
+            class:positive={isPending && isMineReceiver}
+            class:muted={!isPending}>{money(payment.amount)}</strong
+          >
+          {#if !isPending}
+            <span class="paid-stamp" aria-hidden="true"><Check size={12} /></span>
+          {/if}
+        </div>
+      </div>
     </div>
   </div>
 {/snippet}
 
 <div class="app-shell">
-  <aside class="sidebar">
-    <a href="/" class="brand">Housik</a>
-    <a href="/" class="back-link"><ArrowLeft size={15} /> All trips</a>
-    <nav aria-label="Trip">
+  <header class="top-dock">
+    <a href="/" class="dock-back"><ArrowLeft size={16} /><span>Trips</span></a>
+    <nav class="dock-nav" aria-label="Trip">
       <button class:active={tab === 'home'} onclick={() => (tab = 'home')}
-        ><House size={18} />Home</button
+        ><House size={16} />Home</button
+      ><button class:active={tab === 'lists'} onclick={() => (tab = 'lists')}
+        ><ListChecks size={16} />Lists</button
       ><button class:active={tab === 'expenses'} onclick={() => (tab = 'expenses')}
-        ><LayoutGrid size={18} />Expenses</button
+        ><LayoutGrid size={16} />Expenses</button
       ><button class:active={tab === 'people'} onclick={() => (tab = 'people')}
-        ><Users size={18} />People</button
+        ><Users size={16} />People</button
       ><button class:active={tab === 'receipts'} onclick={() => (tab = 'receipts')}
-        ><ReceiptText size={18} />Receipts</button
+        ><ReceiptText size={16} />Receipts</button
       ><button class:active={tab === 'settle'} onclick={() => (tab = 'settle')}
-        ><Wallet size={18} />Settle up{#if outstanding > 0}<span class="nav-dot"
+        ><Wallet size={16} />Settle up{#if outstanding > 0}<span class="nav-dot"
           ></span>{/if}</button
       >
     </nav>
-    <div class="sidebar-bottom">
-      <div class="profile">
-        <NameBubble name={data.session.user.name} color={0} avatar={data.session.user.avatar} />
-        <form method="POST" action="?/logout">
-          <button class="icon-btn" aria-label="Sign out"><LogOut size={16} /></button>
-        </form>
-      </div>
-    </div>
-  </aside>
-  <main class="trip-main">
-    <div class="mobile-bar">
-      <a href="/" class="back-link"><ArrowLeft size={15} />Trips</a>
+    <div class="dock-right">
+      <ThemeToggle />
+      <NameBubble name={data.session.user.name} color={0} avatar={data.session.user.avatar} />
       <form method="POST" action="?/logout">
         <button class="icon-btn" aria-label="Sign out"><LogOut size={17} /></button>
       </form>
     </div>
-    <div class="mobile-tabs">
-      <button class:active={tab === 'home'} onclick={() => (tab = 'home')}>Home</button><button
-        class:active={tab === 'expenses'}
-        onclick={() => (tab = 'expenses')}>Expenses</button
-      ><button class:active={tab === 'people'} onclick={() => (tab = 'people')}>People</button
-      ><button class:active={tab === 'receipts'} onclick={() => (tab = 'receipts')}>Receipts</button
-      ><button class:active={tab === 'settle'} onclick={() => (tab = 'settle')}>Settle up</button>
+  </header>
+
+  <main class="trip-main">
+    <div class="mobile-bar">
+      <a href="/" class="dock-back"><ArrowLeft size={16} />Trips</a>
+      <div class="mobile-bar-right">
+        <ThemeToggle />
+        <form method="POST" action="?/logout">
+          <button class="icon-btn" aria-label="Sign out"><LogOut size={17} /></button>
+        </form>
+      </div>
     </div>
+
     {#if tab === 'home'}
       <header class="trip-heading">
         <div class="trip-title-row">
           <h1>{data.trip.name}</h1>
           <button class="icon-btn" aria-label="Trip settings" onclick={() => open('settings')}
-            ><Settings2 size={20} /></button
+            ><Settings2 size={19} /></button
           >
         </div>
         <div class="trip-meta-row">
           <div class="trip-subtitle">
-            <div class="trip-detail">
+            <div class="trip-detail meta-chip">
               <CalendarDays size={16} />
               <div class="trip-detail-value">
                 <span>{dateRange}</span><span class="dot-sep">·</span><span
@@ -533,32 +567,43 @@
               </div>
             </div>
             {#if data.trip.house || data.trip.posting_url}
-              <div class="trip-detail">
-                <House size={16} />
-                <div class="trip-detail-value">
-                  {#if data.trip.posting_url}<a
-                      class="location-link"
-                      href={data.trip.posting_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      >{data.trip.house || 'Posting link'}<ArrowUpRight size={16} /></a
-                    >{:else}<span>{data.trip.house}</span>{/if}
+              {#if data.trip.posting_url}
+                <a
+                  class="trip-detail location-link link-chip"
+                  href={data.trip.posting_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <House size={16} class="chip-ico" />
+                  <span>{data.trip.house || 'Posting link'}</span>
+                  <ArrowUpRight size={15} class="chip-arrow" />
+                </a>
+              {:else}
+                <div class="trip-detail meta-chip">
+                  <House size={16} />
+                  <div class="trip-detail-value"><span>{data.trip.house}</span></div>
                 </div>
-              </div>
+              {/if}
             {/if}
-            {#if locationLinks.length || data.trip.address}
-              <div class="trip-detail">
+            {#if locationLinks.length}
+              <div class="trip-detail location-group">
+                {#each locationLinks as link}
+                  <a
+                    class="location-link link-chip"
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <MapPin size={16} class="chip-ico" />
+                    <span>{link.label}</span>
+                    <ArrowUpRight size={15} class="chip-arrow" />
+                  </a>
+                {/each}
+              </div>
+            {:else if data.trip.address}
+              <div class="trip-detail meta-chip">
                 <MapPin size={16} />
-                <div class="trip-detail-value">
-                  {#if locationLinks.length}{#each locationLinks as link, i}{#if i > 0}<span
-                          class="dot-sep">·</span
-                        >{/if}<a
-                        class="location-link"
-                        href={link.href}
-                        target="_blank"
-                        rel="noopener noreferrer">{link.label}<ArrowUpRight size={16} /></a
-                      >{/each}{:else}<span>{data.trip.address}</span>{/if}
-                </div>
+                <div class="trip-detail-value"><span>{data.trip.address}</span></div>
               </div>
             {/if}
           </div>
@@ -571,13 +616,9 @@
           </div>
         </div>
       </header>
-      <TripWeather weather={data.weather} onLocation={() => open('settings')} />
-      <section class="stats" aria-label="Trip totals">
-        <div class="stat">
-          <div class="stat-label">Total</div>
-          <strong>{money(total)}</strong>
-        </div>
-        <div class="stat">
+
+      <section class="stats balance-plaque" aria-label="Trip totals">
+        <div class="stat plaque-primary">
           <div class="stat-label">
             {mine.net === 0 ? 'Settled' : mine.net > 0 ? 'You receive' : 'You pay'}
           </div>
@@ -585,13 +626,20 @@
             >{money(mine.net)}</strong
           >
         </div>
-        <button class="stat balance-stat" onclick={() => (tab = 'settle')}
-          ><div class="stat-label">
-            Settle
-            <ArrowUpRight size={20} />
-          </div>
-        </button>
+        <div class="plaque-sep" aria-hidden="true"></div>
+        <div class="stat plaque-total">
+          <div class="stat-label">Total</div>
+          <strong>{money(total)}</strong>
+        </div>
+        <button class="btn-tactile balance-stat" onclick={() => (tab = 'settle')}
+          ><span>Settle</span><ArrowRight size={17} /></button
+        >
       </section>
+
+      <div class="weather-barograph">
+        <TripWeather weather={data.weather} onLocation={() => open('settings')} />
+      </div>
+
       {#if data.placePhotos.length}
         <PlacePhotos
           photos={data.placePhotos}
@@ -615,114 +663,116 @@
       {#if photoError && modal !== 'settings'}<p class="form-error" role="alert">
           {photoError}
         </p>{/if}
+    {:else if tab === 'lists'}
+      <TripLists
+        members={data.members}
+        currentMemberId={data.session.member_id}
+        shoppingLists={data.shoppingLists}
+        bringItems={data.bringItems}
+        onNotice={(text) => {
+          notice = text;
+          setTimeout(() => (notice = ''), 2400);
+        }}
+      />
     {:else if tab === 'expenses'}
-      <div class="content-grid">
-        <section class="expenses-section">
-          <div class="section-heading">
-            <div>
-              <h2>Expenses</h2>
-            </div>
-            <button class="btn primary" onclick={() => addExpense()}
-              ><Plus size={16} />Add expense</button
+      <section class="expenses-section">
+        <div class="section-heading">
+          <h2>Expenses</h2>
+          <button class="btn primary" onclick={() => addExpense()}
+            ><Plus size={16} />Add expense</button
+          >
+        </div>
+        <div class="expense-toolbar">
+          <div class="filters" aria-label="Expense type">
+            {#each [['all', 'All'], ['rent', 'Stay'], ['product', 'Groceries'], ['other', 'Extras']] as [value, label]}<button
+                class:active={filter === value}
+                onclick={() => {
+                  filter = value;
+                  receiptFilter = '';
+                }}>{label}</button
+              >{/each}
+          </div>
+          <div class="toolbar-right">
+            <label class="receipt-group-toggle"
+              ><input type="checkbox" bind:checked={groupReceipts} />Group receipts</label
+            >
+            <button
+              class="icon-btn"
+              aria-label="Tags"
+              title="Tags"
+              onclick={() => {
+                editingTag = null;
+                open('tags');
+              }}><TagIcon size={17} /></button
+            ><label class="search-box"
+              ><Search size={16} /><input
+                aria-label="Search expenses"
+                placeholder="Search"
+                bind:value={search}
+              /></label
             >
           </div>
-          <div class="expense-toolbar">
-            <div class="filters" aria-label="Expense type">
-              {#each [['all', 'All'], ['rent', 'Stay'], ['product', 'Groceries'], ['other', 'Extras']] as [value, label]}<button
-                  class:active={filter === value}
-                  onclick={() => {
-                    filter = value;
-                    receiptFilter = '';
-                  }}>{label}</button
-                >{/each}
-            </div>
-            <div class="toolbar-right">
-              <label class="receipt-group-toggle"
-                ><input type="checkbox" bind:checked={groupReceipts} />Group receipts</label
-              >
-              <button
-                class="icon-btn"
-                aria-label="Tags"
-                title="Tags"
-                onclick={() => {
-                  editingTag = null;
-                  open('tags');
-                }}><TagIcon size={17} /></button
-              ><label class="search-box"
-                ><Search size={16} /><input
-                  aria-label="Search expenses"
-                  placeholder="Search"
-                  bind:value={search}
-                /></label
-              >
-            </div>
-          </div>
-          <div class="expense-table">
-            <div class="table-labels">
-              <span>EXPENSE</span><span>PAID BY</span><span>AMOUNT</span><span></span>
-            </div>
-            {#each expenseRows as row}
-              {@const expense = row.expense}
-              {@const receipt = data.receipts.find((receipt) => receipt.id === row.receiptId)}
-              {@const rentShare =
-                expense.kind === 'rent'
-                  ? (allocate(expense, data.members, data.tags).get(data.session.member_id!) ?? 0)
-                  : 0}
-              <button
-                class="expense-row"
-                onclick={() => (row.receiptId ? openReceipt(row.receiptId) : viewExpense(expense))}
-                ><span class="expense-info"
-                  ><span class="expense-icon {expense.kind}"
-                    >{#if row.receiptId}<ReceiptText
-                        size={23}
-                        strokeWidth={1.6}
-                      />{:else if expense.kind === 'rent'}<House
-                        size={21}
-                        strokeWidth={1.6}
-                      />{:else if expense.kind === 'other'}<Car
-                        size={21}
-                        strokeWidth={1.6}
-                      />{:else}<ShoppingBasket size={21} strokeWidth={1.6} />{/if}</span
-                  ><span class="expense-name"
-                    ><strong
-                      >{row.receiptId
-                        ? `${person(receipt?.uploader_id ?? expense.payer_id).name}: ${row.items.length} items`
-                        : expense.title}</strong
-                    ><span class="expense-meta"
-                      >{#if expense.receipt_id}<span class="tag-pill with-receipt"
-                          ><ReceiptText size={18} />With receipt</span
-                        >{/if}{#if !row.receiptId}{#each visibleTags(expense) as tag}<span
-                            class="tag-pill">{tag.name}</span
-                          >{/each}{#if expense.kind === 'rent'}<span
-                            >{money(rentShare)} ({money(Math.round(rentShare / data.trip.nights))} / night)</span
-                          >{:else if !expense.tag_ids?.length}{expense.note ||
-                            ''}{/if}{#if expense.kind !== 'rent' && expense.choices.length}<span
-                            class="custom-share">Custom split</span
-                          >{/if}{/if}</span
-                    ></span
+        </div>
+        <div class="expense-table">
+          {#each expenseRows as row}
+            {@const expense = row.expense}
+            {@const receipt = data.receipts.find((receipt) => receipt.id === row.receiptId)}
+            {@const rentShare =
+              expense.kind === 'rent'
+                ? (allocate(expense, data.members, data.tags).get(data.session.member_id!) ?? 0)
+                : 0}
+            <button
+              class="expense-row"
+              onclick={() => (row.receiptId ? openReceipt(row.receiptId) : viewExpense(expense))}
+              ><span class="expense-info"
+                ><span class="expense-icon {expense.kind}"
+                  >{#if row.receiptId}<ReceiptText
+                      size={20}
+                      strokeWidth={1.8}
+                    />{:else if expense.kind === 'rent'}<House
+                      size={20}
+                      strokeWidth={1.8}
+                    />{:else if expense.kind === 'other'}<Car
+                      size={20}
+                      strokeWidth={1.8}
+                    />{:else}<ShoppingBasket size={20} strokeWidth={1.8} />{/if}</span
+                ><span class="expense-name"
+                  ><strong
+                    >{row.receiptId
+                      ? `${person(receipt?.uploader_id ?? expense.payer_id).name}: ${row.items.length} items`
+                      : expense.title}</strong
+                  ><span class="expense-meta"
+                    >{#if expense.receipt_id}<span class="tag-pill with-receipt"
+                        ><ReceiptText size={14} />With receipt</span
+                      >{/if}{#if !row.receiptId}{#each visibleTags(expense) as tag}<span
+                          class="tag-pill">{tag.name}</span
+                        >{/each}{#if expense.kind === 'rent'}<span
+                          >{money(rentShare)} ({money(Math.round(rentShare / data.trip.nights))} / night)</span
+                        >{:else if !expense.tag_ids?.length}{expense.note ||
+                          ''}{/if}{#if expense.kind !== 'rent' && expense.choices.length}<span
+                          class="custom-share">Custom split</span
+                        >{/if}{/if}</span
                   ></span
-                ><span class="paid-by"
-                  ><NameBubble
-                    name={person(receipt?.uploader_id ?? expense.payer_id).name}
-                    color={person(receipt?.uploader_id ?? expense.payer_id).color}
-                    avatar={person(receipt?.uploader_id ?? expense.payer_id).avatar}
-                  /></span
-                ><strong class="expense-total"
-                  >{money(row.items.reduce((sum, item) => sum + item.amount, 0))}</strong
-                ><ChevronRight size={16} class="muted" /></button
-              >{:else}<div class="empty-state">
-                <ShoppingBasket size={31} strokeWidth={1.2} />
-                <h3>{search ? 'No matches' : 'No expenses'}</h3>
-              </div>{/each}
-          </div>
-        </section>
-      </div>
+                ></span
+              ><span class="paid-by"
+                ><NameBubble
+                  name={person(receipt?.uploader_id ?? expense.payer_id).name}
+                  color={person(receipt?.uploader_id ?? expense.payer_id).color}
+                  avatar={person(receipt?.uploader_id ?? expense.payer_id).avatar}
+                /></span
+              ><strong class="expense-total"
+                >{money(row.items.reduce((sum, item) => sum + item.amount, 0))}</strong
+              ><ChevronRight size={16} class="muted exp-chev" /></button
+            >{:else}<div class="empty-state">
+              <ShoppingBasket size={31} strokeWidth={1.3} />
+              <h3>{search ? 'No matches' : 'No expenses'}</h3>
+            </div>{/each}
+        </div>
+      </section>
     {:else if tab === 'people'}
       <section>
         <div class="section-heading">
-          <div>
-            <h2>People</h2>
-          </div>
+          <h2>People</h2>
           <button
             class="btn primary"
             onclick={() => {
@@ -739,7 +789,10 @@
                   color={person(row.id).color}
                   avatar={person(row.id).avatar}
                 />
-                <span class="person-status" class:positive={row.net > 0}
+                <span
+                  class="person-status"
+                  class:positive={row.net > 0}
+                  class:negative={row.net < 0}
                   >{row.net === 0 ? 'All square' : row.net > 0 ? 'Gets back' : 'Owes'}</span
                 >
               </div>
@@ -759,9 +812,7 @@
     {:else if tab === 'settle'}
       <section>
         <div class="section-heading">
-          <div>
-            <h2>Settle up</h2>
-          </div>
+          <h2>Settle up</h2>
           <div class="button-group">
             <button class="btn secondary" onclick={exportTransfers}
               ><Download size={16} /><span class="hide-small">Export</span></button
@@ -771,53 +822,71 @@
               >{/if}
           </div>
         </div>
-        <div class="settlement-grid">
-          <div class="panel unpaid-panel">
-            <div class="panel-title"><h3>Unpaid</h3></div>
-            {#each data.settlement.transfers as t}<div class="transfer-row">
-                <div class="transfer-people">
-                  <NameBubble
-                    name={person(t.from).name}
-                    color={person(t.from).color}
-                    avatar={person(t.from).avatar}
-                  /><ArrowRight size={18} />
-                  <NameBubble
-                    name={person(t.to).name}
-                    color={person(t.to).color}
-                    avatar={person(t.to).avatar}
-                  />
+        <div class="settlement-tiers">
+          <div class="settle-tier unpaid-panel">
+            <h3 class="tier-heading">Unpaid</h3>
+            <div class="ticket-list">
+              {#each data.settlement.transfers as t}
+                {@const isMineReceive = t.to === data.session.member_id}
+                {@const isMinePay = t.from === data.session.member_id}
+                {@const tone = isMineReceive ? 'positive' : isMinePay ? 'negative' : 'neutral'}
+                <div class="ticket-wrap">
+                  <div class="transfer-row ticket">
+                    <div class="ticket-main">
+                      <div class="transfer-people">
+                        <NameBubble
+                          name={person(t.from).name}
+                          color={person(t.from).color}
+                          avatar={person(t.from).avatar}
+                        /><ArrowRight size={16} />
+                        <NameBubble
+                          name={person(t.to).name}
+                          color={person(t.to).color}
+                          avatar={person(t.to).avatar}
+                        />
+                      </div>
+                    </div>
+                    <div class="ticket-actions">
+                      {#if isMineReceive || isMinePay}<button
+                          class="btn primary compact"
+                          onclick={() => recordPayment(t.from, t.to, t.amount)}
+                        >
+                          Settle<ArrowRight size={14} />
+                        </button>{/if}
+                    </div>
+                    <div class="ticket-stub">
+                      <strong class="transfer-amount">
+                        {@render balanceAmount(t.amount, t.total, false, tone)}
+                      </strong>
+                    </div>
+                  </div>
                 </div>
-                <strong class="transfer-amount">
-                  {@render balanceAmount(
-                    t.to === data.session.member_id ? t.amount : -t.amount,
-                    t.to === data.session.member_id ? t.total : -t.total
-                  )}
-                </strong>
-                {#if t.from === data.session.member_id || t.to === data.session.member_id}<button
-                    class="btn secondary compact"
-                    onclick={() => recordPayment(t.from, t.to, t.amount)}
-                  >
-                    <ArrowRight size={14} />Settle
-                  </button>{/if}
-              </div>{:else}<div class="empty-state success-state">
-                <CircleCheck size={42} strokeWidth={1.3} />
-                <h3>{pendingPayments.length ? 'Awaiting confirmation' : 'All square.'}</h3>
-              </div>{/each}
+              {:else}<div class="empty-state success-state">
+                  <CircleCheck size={38} strokeWidth={1.4} />
+                  <h3>{pendingPayments.length ? 'Awaiting confirmation' : 'All square.'}</h3>
+                </div>{/each}
+            </div>
           </div>
-          <div class="panel pending-panel">
-            <div class="panel-title"><h3>Pending</h3></div>
-            {#each pendingPayments as payment}{@render paymentRow(payment)}{:else}
-              <div class="empty-state small-empty"><p>No pending payments</p></div>
-            {/each}
+
+          <div class="settle-tier pending-panel">
+            <h3 class="tier-heading pending-heading">Pending</h3>
+            <div class="ticket-list">
+              {#each pendingPayments as payment}{@render paymentRow(payment)}{:else}
+                <div class="empty-state small-empty"><p>No pending payments</p></div>
+              {/each}
+            </div>
           </div>
-          <div class="panel paid-panel">
-            <div class="panel-title"><h3>Paid</h3></div>
-            {#each paidPayments as payment}{@render paymentRow(payment)}{:else}
-              <div class="empty-state small-empty">
-                <Wallet size={28} strokeWidth={1.3} />
-                <p>No payments</p>
-              </div>
-            {/each}
+
+          <div class="settle-tier paid-panel">
+            <h3 class="tier-heading">Paid</h3>
+            <div class="ticket-list">
+              {#each paidPayments as payment}{@render paymentRow(payment)}{:else}
+                <div class="empty-state small-empty">
+                  <Wallet size={24} strokeWidth={1.4} />
+                  <p>No payments</p>
+                </div>
+              {/each}
+            </div>
           </div>
         </div>
         {#if message && !modal}<p class="form-error" role="alert">{message}</p>{/if}
@@ -825,9 +894,7 @@
     {:else if tab === 'receipts'}
       <section>
         <div class="section-heading">
-          <div>
-            <h2>Receipts</h2>
-          </div>
+          <h2>Receipts</h2>
           {#if data.session.member_id}<button class="btn primary" onclick={newReceipt}
               ><Upload size={16} />Add receipt</button
             >{/if}
@@ -835,54 +902,86 @@
         {#if data.receipts.length}<div class="receipt-grid">
             {#each data.receipts as receipt}
               {@const items = data.expenses.filter((expense) => expense.receipt_id === receipt.id)}
-              <article class="receipt-card">
-                <ReceiptPreview
-                  joined
-                  src={`/trip/${data.trip.id}/receipt/${receipt.id}`}
-                  mime={receipt.mime}
-                  name={receipt.merchant}
-                  label={`Open receipt ${receipt.merchant}`}
-                  onEnlarge={() => openReceipt(receipt.id)}
-                />
-                <ReceiptSummary
-                  total={money(items.reduce((sum, expense) => sum + expense.amount, 0))}
-                  count={items.length}
-                />
-                <p class="receipt-author">
-                  Uploaded by <NameBubble
-                    name={person(receipt.uploader_id).name}
-                    color={person(receipt.uploader_id).color}
-                    avatar={person(receipt.uploader_id).avatar}
+              <article class="receipt-card joined-receipt">
+                <div class="joined-receipt-photo">
+                  <ReceiptPreview
+                    joined
+                    src={`/trip/${data.trip.id}/receipt/${receipt.id}`}
+                    mime={receipt.mime}
+                    name={receipt.merchant}
+                    label={`Open receipt ${receipt.merchant}`}
+                    onEnlarge={() => openReceipt(receipt.id)}
                   />
-                </p>
-                <div class="receipt-card-bottom">
-                  <a
-                    class="text-btn"
-                    href="/trip/{data.trip.id}/receipt/{receipt.id}"
-                    target="_blank"
-                    rel="noreferrer">Original <ArrowUpRight size={15} /></a
-                  >
                 </div>
-                <div class="receipt-card-actions">
-                  <button
-                    class="receipt-items-link text-btn"
-                    onclick={() => openReceipt(receipt.id)}
-                    >View items <ArrowRight size={14} /></button
-                  >
-                  <button
-                    class="icon-btn danger"
-                    aria-label={`Delete receipt ${receipt.merchant}`}
-                    onclick={() => confirmDeleteReceipt(receipt.id)}><Trash2 size={18} /></button
-                  >
+                <div class="joined-receipt-paper">
+                  <ReceiptSummary
+                    total={money(items.reduce((sum, expense) => sum + expense.amount, 0))}
+                    count={items.length}
+                  />
+                  {#if items.length}
+                    <div class="receipt-preview-lines">
+                      {#each items.slice(0, 3) as item}
+                        <div class="receipt-preview-line">
+                          <span>{item.title}</span>
+                          <span class="dot-leader" aria-hidden="true"></span>
+                          <strong>{money(item.amount)}</strong>
+                        </div>
+                      {/each}
+                      {#if items.length > 3}
+                        <span class="receipt-more-count">+{items.length - 3} more</span>
+                      {/if}
+                    </div>
+                  {/if}
+                  <p class="receipt-author">
+                    Uploaded by <NameBubble
+                      name={person(receipt.uploader_id).name}
+                      color={person(receipt.uploader_id).color}
+                      avatar={person(receipt.uploader_id).avatar}
+                    />
+                  </p>
+                  <div class="receipt-card-bottom">
+                    <a
+                      class="text-btn"
+                      href="/trip/{data.trip.id}/receipt/{receipt.id}"
+                      target="_blank"
+                      rel="noreferrer">Original <ArrowUpRight size={15} /></a
+                    >
+                    <button
+                      class="receipt-items-link text-btn"
+                      onclick={() => openReceipt(receipt.id)}
+                      >View items <ArrowRight size={14} /></button
+                    >
+                    <button
+                      class="icon-btn sm danger"
+                      aria-label={`Delete receipt ${receipt.merchant}`}
+                      onclick={() => confirmDeleteReceipt(receipt.id)}><Trash2 size={16} /></button
+                    >
+                  </div>
                 </div>
               </article>{/each}
-          </div>{:else}<div class="panel empty-state receipt-empty">
-            <ReceiptText size={45} strokeWidth={1.1} />
+          </div>{:else}<div class="empty-state receipt-empty">
+            <ReceiptText size={42} strokeWidth={1.2} />
             <h3>No receipts</h3>
           </div>{/if}
       </section>
     {/if}
   </main>
+
+  <nav class="mobile-tabs" aria-label="Trip sections">
+    <button class:active={tab === 'home'} onclick={() => (tab = 'home')}
+      ><House size={18} /><span>Home</span></button
+    ><button class:active={tab === 'lists'} onclick={() => (tab = 'lists')}
+      ><ListChecks size={18} /><span>Lists</span></button
+    ><button class:active={tab === 'expenses'} onclick={() => (tab = 'expenses')}
+      ><LayoutGrid size={18} /><span>Expenses</span></button
+    ><button class:active={tab === 'people'} onclick={() => (tab = 'people')}
+      ><Users size={18} /><span>People</span></button
+    ><button class:active={tab === 'receipts'} onclick={() => (tab = 'receipts')}
+      ><ReceiptText size={18} /><span>Receipts</span></button
+    ><button class:active={tab === 'settle'} onclick={() => (tab = 'settle')}
+      ><Wallet size={18} /><span>Settle up</span></button
+    >
+  </nav>
 </div>
 {#if notice}<Toast
     message={notice}
@@ -902,54 +1001,73 @@
   onClose={closeReceipt}
   open={modal === 'receipt-detail'}
   wide
+  variant="surface"
   title={popupReceipt
     ? `${person(popupReceipt.uploader_id).name}: ${popupItems.length} items`
     : 'Receipt'}
 >
   {#if popupReceipt}
-    <ReceiptPreview
-      joined
-      src={`/trip/${data.trip.id}/receipt/${popupReceipt.id}`}
-      mime={popupReceipt.mime}
-      name={popupReceipt.merchant}
-      onEnlarge={() =>
-        (viewedReceipt = {
-          src: `/trip/${data.trip.id}/receipt/${popupReceipt.id}`,
-          mime: popupReceipt.mime,
-          name: popupReceipt.merchant
-        })}
-    />
-    <ReceiptSummary
-      total={money(popupItems.reduce((sum, item) => sum + item.amount, 0))}
-      count={popupItems.length}
-    />
-    <div class="receipt-item-list">
-      {#each popupItems as item (item.id)}
-        <div class="receipt-detail-item">
-          <button class="receipt-item-open" onclick={() => viewExpense(item)}>
-            <span>{item.title}</span><strong>{money(item.amount)}</strong>
-          </button>
-          <button
-            class="icon-btn"
-            aria-label={`Edit ${item.title}`}
-            onclick={() => editExpense(item)}><Pencil size={18} /></button
-          >
-          <form method="POST" action="?/deleteExpense" use:enhance={submit}>
-            <input type="hidden" name="id" value={item.id} />
-            <button class="icon-btn danger" aria-label={`Delete ${item.title}`} disabled={busy}
-              ><Trash2 size={18} /></button
-            >
-          </form>
+    <div class="receipt-detail-split">
+      <div class="receipt-detail-photo">
+        <ReceiptPreview
+          src={`/trip/${data.trip.id}/receipt/${popupReceipt.id}`}
+          mime={popupReceipt.mime}
+          name={popupReceipt.merchant}
+          onEnlarge={() =>
+            (viewedReceipt = {
+              src: `/trip/${data.trip.id}/receipt/${popupReceipt.id}`,
+              mime: popupReceipt.mime,
+              name: popupReceipt.merchant
+            })}
+        />
+        <a
+          class="text-btn receipt-open-orig"
+          href="/trip/{data.trip.id}/receipt/{popupReceipt.id}"
+          target="_blank"
+          rel="noreferrer">Original <ArrowUpRight size={15} /></a
+        >
+      </div>
+      <div class="paper-sheet">
+        <ReceiptSummary
+          total={money(popupItems.reduce((sum, item) => sum + item.amount, 0))}
+          count={popupItems.length}
+        />
+        <div class="receipt-item-list">
+          {#each popupItems as item (item.id)}
+            <div class="receipt-detail-item">
+              <button class="receipt-item-open" onclick={() => viewExpense(item)}>
+                <span class="receipt-item-name">{item.title}</span>
+                <span class="dot-leader" aria-hidden="true"></span>
+                <strong>{money(item.amount)}</strong>
+              </button>
+              <button
+                class="icon-btn sm"
+                aria-label={`Edit ${item.title}`}
+                onclick={() => editExpense(item)}><Pencil size={15} /></button
+              >
+              <form method="POST" action="?/deleteExpense" use:enhance={submit}>
+                <input type="hidden" name="id" value={item.id} />
+                <button
+                  class="icon-btn sm danger"
+                  aria-label={`Delete ${item.title}`}
+                  disabled={busy}><Trash2 size={15} /></button
+                >
+              </form>
+            </div>
+          {:else}<p class="muted">No items</p>{/each}
         </div>
-      {:else}<p class="muted">No items</p>{/each}
-    </div>
-    {#if message}<p class="form-error" role="alert">{message}</p>{/if}
-    <div class="receipt-popup-actions">
-      <button
-        class="icon-btn danger"
-        aria-label={`Delete receipt ${popupReceipt.merchant}`}
-        onclick={() => confirmDeleteReceipt(popupReceipt.id)}><Trash2 size={18} /></button
-      >
+        {#if message}<p class="form-error" role="alert">{message}</p>{/if}
+        <div class="receipt-popup-actions">
+          <div class="barcode" aria-hidden="true">
+            {#each barcodeWidths as w}<i style:width={`${w}px`}></i>{/each}
+          </div>
+          <button
+            class="icon-btn sm danger"
+            aria-label={`Delete receipt ${popupReceipt.merchant}`}
+            onclick={() => confirmDeleteReceipt(popupReceipt.id)}><Trash2 size={16} /></button
+          >
+        </div>
+      </div>
     </div>
   {/if}
 </Modal>
@@ -1036,7 +1154,12 @@
     </div>
   </form>
 </Modal>
-<Modal onClose={closeExpense} open={modal === 'detail'} title={current?.title || 'Expense'}>
+<Modal
+  onClose={closeExpense}
+  open={modal === 'detail'}
+  variant="receipt"
+  title={current?.title || 'Expense'}
+>
   {#if current}
     {#if currentReceipt}<div class="expense-receipt-preview">
         <ReceiptPreview
@@ -1073,20 +1196,33 @@
               class="tag-pill">Full share</span
             >{:else if current.choices.find((c) => c.member_id === m.id)?.mode === 'extra'}<span
               class="tag-pill">Extra</span
-            >{/if}<strong class:muted={!shares.get(m.id)}>{money(shares.get(m.id) || 0)}</strong>
+            >{/if}
+          <span class="dot-leader" aria-hidden="true"></span>
+          <strong class:muted={!shares.get(m.id)}>{money(shares.get(m.id) || 0)}</strong>
         </div>{/each}
     </div>
     <form method="POST" action="?/choice" use:enhance={submit} class="stack choice-form">
       <input type="hidden" name="expense" value={current.id} />
-      <div class="form-grid">
-        <label
-          >Participation<select name="mode" bind:value={choiceMode}
+      <div class="choice-control">
+        <label class="choice-select-label"
+          >Participation<select name="mode" bind:value={choiceMode} class="sr-only-select"
             ><option value="default">Default</option><option value="share">Include me</option
             ><option value="exclude">Exclude me</option><option value="full"
               >Cover the full cost</option
             ><option value="extra">Extra contribution</option></select
           ></label
-        >{#if choiceMode === 'extra'}
+        >
+        <div class="part-pills" role="group" aria-label="Share mode">
+          {#each [['default', 'Default'], ['share', 'Include me'], ['exclude', 'Exclude me'], ['full', 'Cover full'], ['extra', '+ Extra']] as [value, label]}
+            <button
+              type="button"
+              class:active={choiceMode === value}
+              aria-pressed={choiceMode === value}
+              onclick={() => (choiceMode = value)}>{label}</button
+            >
+          {/each}
+        </div>
+        {#if choiceMode === 'extra'}
           <AmountInput
             name="extra"
             label="Extra"
@@ -1155,8 +1291,10 @@
       bind:currency={paymentCurrency}
       rate={data.exchangeRate?.rate ?? null}
     />
-    <label>Date<input type="date" name="date" value={today} required /></label>
-    <label>Note<input name="note" maxlength="200" /></label>
+    <div class="form-grid">
+      <label>Date<input type="date" name="date" value={today} required /></label>
+      <label>Note<input name="note" maxlength="200" /></label>
+    </div>
     {#if paymentFrom === paymentTo}<p class="form-error">Choose two different people.</p>{/if}
     {#if message}<p class="form-error" role="alert">{message}</p>{/if}
     {#if duplicatePayment}<p class="payment-warning" role="status">
@@ -1310,8 +1448,25 @@
       class="btn primary full"
       disabled={busy || photosUploading}>Save trip <Check size={16} /></button
     >
-  </form></Modal
->
+  </form>
+  <div class="settings-footer">
+    <button type="button" class="text-btn danger" onclick={() => open('leave')}>
+      <DoorOpen size={15} />Leave trip
+    </button>
+  </div>
+</Modal>
+<Modal onClose={() => (modal = '')} open={modal === 'leave'} title="Leave trip?">
+  <form method="POST" action="?/leave" use:enhance={submit} class="stack">
+    <p>Leave <strong>{data.trip.name}</strong>?</p>
+    {#if message}<p class="form-error" role="alert">{message}</p>{/if}
+    <div class="modal-actions">
+      <button type="button" class="btn secondary" onclick={() => (modal = '')}>Cancel</button>
+      <button class="btn primary danger-solid" disabled={busy}
+        >{busy ? 'Leaving…' : 'Leave trip'}</button
+      >
+    </div>
+  </form>
+</Modal>
 <Modal
   onClose={() => (modal = '')}
   open={modal === 'undo'}
@@ -1324,18 +1479,20 @@
         name="state"
         value={pendingPayment.confirmed_at === null ? 'pending' : 'paid'}
       />
-      <div class="payment-parties">
-        <NameBubble
-          name={person(pendingPayment.from_id).name}
-          color={person(pendingPayment.from_id).color}
-          avatar={person(pendingPayment.from_id).avatar}
-        /><ArrowRight size={18} /><NameBubble
-          name={person(pendingPayment.to_id).name}
-          color={person(pendingPayment.to_id).color}
-          avatar={person(pendingPayment.to_id).avatar}
-        />
+      <div class="undo-mini-ticket">
+        <div class="payment-parties">
+          <NameBubble
+            name={person(pendingPayment.from_id).name}
+            color={person(pendingPayment.from_id).color}
+            avatar={person(pendingPayment.from_id).avatar}
+          /><ArrowRight size={16} /><NameBubble
+            name={person(pendingPayment.to_id).name}
+            color={person(pendingPayment.to_id).color}
+            avatar={person(pendingPayment.to_id).avatar}
+          />
+        </div>
+        <strong>{money(pendingPayment.amount)}</strong>
       </div>
-      <strong>{money(pendingPayment.amount)}</strong>
       {#if message}<p class="form-error" role="alert">{message}</p>{/if}
       <div class="modal-actions">
         <button type="button" class="btn secondary" onclick={() => (modal = '')}>Cancel</button

@@ -162,20 +162,20 @@
     width: max-content;
     max-width: calc(100vw - 24px);
     max-height: min(260px, 50dvh);
-    border: 1px solid #d7dbe0;
-    border-radius: 12px;
-    background: #f1f2f4;
-    color: #38414d;
-    box-shadow: 0 8px 24px #30374018;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-dialog);
   }
   .member-options > button {
     display: flex;
     width: 100%;
-    padding: 7px;
-    border-radius: 8px;
+    padding: 7px 8px;
+    border-radius: 9px;
     text-align: left;
   }
   .member-options > button.active {
-    background: #e0e3e8;
+    background: var(--surface-sub);
   }
 </style>

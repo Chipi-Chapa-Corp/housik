@@ -67,3 +67,30 @@ export type ViewerItem = {
   width?: number;
   height?: number;
 };
+export type ShoppingChoiceMode = 'exclude' | 'full';
+export type ShoppingChoice = {
+  member_id: string;
+  mode: ShoppingChoiceMode;
+};
+export type ShoppingItem = {
+  id: string;
+  list_id: string;
+  title: string;
+  quantity: string;
+  bought: boolean;
+  choices: ShoppingChoice[];
+};
+export type ShoppingList = {
+  id: string;
+  trip_id: string;
+  name: string;
+  items: ShoppingItem[];
+};
+export type BringItem = {
+  id: string;
+  trip_id: string;
+  member_id: string | null;
+  title: string;
+  quantity: string;
+  done: boolean;
+};

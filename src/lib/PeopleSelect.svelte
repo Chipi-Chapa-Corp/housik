@@ -253,7 +253,7 @@
   .people-multiselect {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
   .member-input {
@@ -261,16 +261,20 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    min-height: 48px;
-    padding: 6px;
-    border: 1px solid #e3e3e3;
-    border-radius: 8px;
-    background: #fdfdfd;
+    min-height: 46px;
+    padding: 6px 8px;
+    border: 1.5px solid transparent;
+    border-radius: 12px;
+    background: var(--surface-sub);
+    color: var(--ink);
     min-width: 0;
+    transition:
+      border-color 0.15s ease,
+      background 0.15s ease;
   }
   .member-input:focus-within {
-    outline: 3px solid #adadad22;
-    border-color: #969696;
+    background: var(--surface);
+    border-color: var(--ink);
   }
   .member-chip {
     display: inline-flex;
@@ -322,11 +326,11 @@
     inset: auto;
     margin: 0;
     padding: 6px;
-    border: 1px solid #e3e3e3;
-    border-radius: 9px;
-    background: #fff;
-    color: #343434;
-    box-shadow: 0 8px 24px #0000001a;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-dialog);
     overflow: hidden;
   }
   .member-options button {
@@ -336,13 +340,13 @@
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    padding: 6px;
+    padding: 6px 8px;
     text-align: left;
-    border-radius: 5px;
+    border-radius: 9px;
   }
   .member-options button.active,
   .member-options button:hover {
-    background: #f3f3f3;
+    background: var(--surface-sub);
   }
   .member-options :global(.name-bubble) {
     min-width: 0;

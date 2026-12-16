@@ -271,3 +271,7 @@ export async function deleteReceipt(tripId: string, receiptId: string) {
   })();
   await originals.remove(receiptId);
 }
+
+export async function removeReceiptFiles(ids: string[]) {
+  await Promise.all(ids.map((receiptId) => originals.remove(receiptId).catch(() => {})));
+}

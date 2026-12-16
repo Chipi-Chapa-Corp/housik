@@ -39,8 +39,9 @@
     align-items: center;
     justify-content: center;
     flex-direction: column;
-    background: #f3f3f3;
-    border-radius: 9px;
+    background: var(--surface-sub);
+    color: var(--ink-2);
+    border-radius: 12px;
     overflow: hidden;
   }
   img {
@@ -52,6 +53,7 @@
   .receipt-preview.joined {
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
+    background: var(--paper);
   }
   span {
     overflow-wrap: anywhere;

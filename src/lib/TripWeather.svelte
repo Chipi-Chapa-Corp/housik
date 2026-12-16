@@ -212,13 +212,13 @@
 <style>
   section,
   .setup {
-    margin-bottom: 28px;
+    margin-bottom: 0;
   }
   section {
     container-type: inline-size;
-    color: #384b61;
-    --day: #eda039;
-    --night: #8f88d6;
+    color: var(--ink-2);
+    --day: var(--weather-day);
+    --night: var(--weather-night);
   }
   .weather {
     --unit: 1px;
@@ -236,14 +236,15 @@
   .info {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
-    margin-inline: -10px;
-    color: #596777;
+    width: 36px;
+    height: 36px;
+    margin-inline: -8px;
+    color: var(--ink-3);
     border-radius: 50%;
   }
   .info:hover {
-    background: #e9ebef;
+    background: var(--surface-sub);
+    color: var(--ink);
   }
   .period,
   .precipitation,
@@ -253,11 +254,12 @@
     gap: 5px;
   }
   .period {
-    color: #b46a0d;
-    font-weight: 600;
+    color: var(--weather-day-fg);
+    font-weight: 650;
+    font-size: var(--text-sm);
   }
   .period.night {
-    color: #655db0;
+    color: var(--weather-night-fg);
   }
   .setup {
     align-self: flex-start;
@@ -265,18 +267,19 @@
   }
   [popover] {
     max-width: min(390px, 90vw);
-    border: 0;
-    border-radius: 16px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
     padding: 20px;
+    background: var(--surface);
     color: var(--ink);
-    box-shadow: 0 8px 40px #22314526;
+    box-shadow: var(--shadow-dialog);
     line-height: 1.5;
   }
   dl {
     margin: 6px 0 12px;
     display: grid;
     gap: 6px;
-    color: #384b61;
+    color: var(--ink-2);
   }
   dl div {
     display: flex;
@@ -297,7 +300,7 @@
   }
   p :global(.lucide-history) {
     vertical-align: -2px;
-    color: #594979;
+    color: var(--night-ink);
   }
   p a {
     text-decoration: underline;
@@ -338,7 +341,7 @@
     white-space: nowrap;
   }
   .average {
-    color: #594979;
+    color: var(--weather-night-fg);
   }
   .curves {
     position: absolute;
@@ -377,16 +380,16 @@
   .reading.night,
   .departure {
     grid-row: 4;
-    color: #494573;
+    color: var(--weather-night-fg);
   }
   .departure {
     align-self: center;
-    color: #626976;
+    color: var(--ink-3);
   }
   strong {
     position: absolute;
     top: calc(var(--axis) + var(--upper) * var(--unit) - 29px);
-    font-weight: 680;
+    font-weight: 700;
     letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
   }
@@ -398,8 +401,8 @@
     top: calc(var(--axis) + var(--y) * var(--unit) - 5px);
     width: 10px;
     height: 10px;
-    background: white;
-    border: 2px solid var(--day);
+    background: var(--canvas);
+    border: 2.2px solid var(--day);
     border-radius: 50%;
   }
   .night .point {
@@ -414,15 +417,15 @@
     overflow: hidden;
   }
   .warmer-night .reading:not(.night) strong {
-    color: #a55e00;
+    color: var(--weather-day-fg);
   }
   .warmer-night .night strong {
-    color: #655db0;
+    color: var(--weather-night-fg);
   }
   .precipitation {
-    color: #315d8a;
+    color: var(--weather-precip);
     gap: 3px;
-    font-weight: 500;
+    font-weight: 550;
   }
   .precipitation :global(.lucide-droplet) {
     fill: #67b4f2;

@@ -18,9 +18,27 @@ import { telegramOAuth } from '#lib/server/telegram.ts';
 import { authErrorMessage } from '#lib/server/telegram-auth.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
 import * as env from '$app/env/private';
-import { commitReceipt, commitReceipts, deleteReceipt } from '#lib/server/receipts.ts';
+import {
+  commitReceipt,
+  commitReceipts,
+  deleteReceipt,
+  removeReceiptFiles
+} from '#lib/server/receipts.ts';
+import { removePlacePhotoFiles } from '#lib/server/place-photos.ts';
 import { googlePhotos } from '#lib/server/google-photos.ts';
 import { amountInput, convertInput, exchangeRates } from '#lib/server/exchange-rates.ts';
+import {
+  claimBringItem,
+  deleteBringItem,
+  deleteShoppingItem,
+  deleteShoppingList,
+  saveBringItem,
+  saveShoppingItem,
+  saveShoppingList,
+  setShoppingItemChoice,
+  toggleBringItem,
+  toggleShoppingItem
+} from '#lib/server/lists.ts';
 
 const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
 
@@ -87,6 +105,82 @@ export const actions: Actions = {
     if (!user) redirect(303, `/trip/${event.params.id}`);
     joinTrip(event.params.id, user);
     redirect(303, `/trip/${event.params.id}`);
+  }),
+  leave: wrap(async (event) => {
+    const s = requireSession(event);
+    const cleanup = db.transaction(() => {
+      const trip = db.prepare('SELECT owner_id FROM trips WHERE id=?').get(s.trip_id) as
+        { owner_id: string } | undefined;
+      if (!trip) error(404, 'Trip not found.');
+      const nextOwner = db
+        .prepare(
+          'SELECT user_id FROM members WHERE trip_id=? AND user_id IS NOT NULL AND user_id!=? ORDER BY rowid LIMIT 1'
+        )
+        .get(s.trip_id, s.user.id) as { user_id: string } | undefined;
+      if (!nextOwner) {
+        const receiptIds = [
+          ...(
+            db.prepare('SELECT id FROM receipts WHERE trip_id=?').all(s.trip_id) as { id: string }[]
+          ).map((r) => r.id),
+          ...(
+            db.prepare('SELECT id FROM receipt_drafts WHERE trip_id=?').all(s.trip_id) as {
+              id: string;
+            }[]
+          ).map((r) => r.id)
+        ];
+        const photoIds = (
+          db.prepare('SELECT id FROM place_photos WHERE trip_id=?').all(s.trip_id) as {
+            id: string;
+          }[]
+        ).map((p) => p.id);
+        db.prepare('DELETE FROM payments WHERE trip_id=?').run(s.trip_id);
+        db.prepare('DELETE FROM expenses WHERE trip_id=?').run(s.trip_id);
+        db.prepare('DELETE FROM receipt_drafts WHERE trip_id=?').run(s.trip_id);
+        db.prepare('DELETE FROM receipts WHERE trip_id=?').run(s.trip_id);
+        db.prepare('DELETE FROM trips WHERE id=?').run(s.trip_id);
+        return { receiptIds, photoIds };
+      }
+      if (trip.owner_id === s.user.id)
+        db.prepare('UPDATE trips SET owner_id=? WHERE id=?').run(nextOwner.user_id, s.trip_id);
+      if (s.member_id) {
+        const hasHistory = Boolean(
+          db
+            .prepare('SELECT 1 FROM expenses WHERE trip_id=? AND payer_id=? LIMIT 1')
+            .get(s.trip_id, s.member_id) ||
+          db
+            .prepare('SELECT 1 FROM payments WHERE trip_id=? AND (from_id=? OR to_id=?) LIMIT 1')
+            .get(s.trip_id, s.member_id, s.member_id) ||
+          db
+            .prepare('SELECT 1 FROM receipts WHERE trip_id=? AND uploader_id=? LIMIT 1')
+            .get(s.trip_id, s.member_id) ||
+          db
+            .prepare('SELECT 1 FROM receipt_drafts WHERE trip_id=? AND uploader_id=? LIMIT 1')
+            .get(s.trip_id, s.member_id)
+        );
+        const detach = () =>
+          db
+            .prepare('UPDATE members SET user_id=NULL, username=? WHERE id=? AND trip_id=?')
+            .run(`left-${s.member_id}`, s.member_id, s.trip_id);
+        if (hasHistory) {
+          detach();
+        } else {
+          db.exec('SAVEPOINT leave_member');
+          try {
+            db.prepare('DELETE FROM members WHERE id=? AND trip_id=?').run(s.member_id, s.trip_id);
+            assertAllocations(s.trip_id);
+            db.exec('RELEASE SAVEPOINT leave_member');
+          } catch {
+            db.exec('ROLLBACK TO SAVEPOINT leave_member');
+            db.exec('RELEASE SAVEPOINT leave_member');
+            detach();
+          }
+        }
+      }
+      return { receiptIds: [] as string[], photoIds: [] as string[] };
+    })();
+    if (cleanup.receiptIds.length) await removeReceiptFiles(cleanup.receiptIds);
+    if (cleanup.photoIds.length) await removePlacePhotoFiles(cleanup.photoIds);
+    redirect(303, '/');
   }),
   logout: (event) => {
     logout(event);
@@ -375,5 +469,69 @@ export const actions: Actions = {
   importReceipt: wrap(async (event, f) => {
     const s = requireSession(event);
     await commitReceipt(s.trip_id, f);
+  }),
+  shoppingList: wrap((event, f) => {
+    const s = requireSession(event);
+    const listId = saveShoppingList(db, s.trip_id, {
+      id: String(f.get('id') || '') || undefined,
+      name: text(f, 'name', 40)
+    });
+    return { success: true, id: listId };
+  }),
+  deleteShoppingList: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteShoppingList(db, s.trip_id, text(f, 'id'));
+  }),
+  shoppingItem: wrap((event, f) => {
+    const s = requireSession(event);
+    saveShoppingItem(db, s.trip_id, {
+      id: String(f.get('id') || '') || undefined,
+      list_id: text(f, 'list_id'),
+      title: text(f, 'title', 100),
+      quantity: String(f.get('quantity') || '')
+        .trim()
+        .slice(0, 40)
+    });
+  }),
+  toggleShoppingItem: wrap((event, f) => {
+    const s = requireSession(event);
+    toggleShoppingItem(db, s.trip_id, text(f, 'id'));
+  }),
+  shoppingChoice: wrap((event, f) => {
+    const s = requireSession(event);
+    if (!s.member_id) error(403, 'Join this trip first.');
+    const mode = text(f, 'mode');
+    if (mode !== 'share' && mode !== 'exclude' && mode !== 'full')
+      throw new Error('Choose how to split.');
+    setShoppingItemChoice(db, s.trip_id, text(f, 'item_id'), s.member_id, mode);
+  }),
+  deleteShoppingItem: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteShoppingItem(db, s.trip_id, text(f, 'id'));
+  }),
+  bringItem: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim();
+    saveBringItem(db, s.trip_id, {
+      id: String(f.get('id') || '') || undefined,
+      member_id: memberId || null,
+      title: text(f, 'title', 100),
+      quantity: String(f.get('quantity') || '')
+        .trim()
+        .slice(0, 40)
+    });
+  }),
+  toggleBringItem: wrap((event, f) => {
+    const s = requireSession(event);
+    toggleBringItem(db, s.trip_id, text(f, 'id'));
+  }),
+  claimBringItem: wrap((event, f) => {
+    const s = requireSession(event);
+    if (!s.member_id) error(403, 'Join this trip first.');
+    claimBringItem(db, s.trip_id, text(f, 'id'), s.member_id);
+  }),
+  deleteBringItem: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteBringItem(db, s.trip_id, text(f, 'id'));
   })
 };

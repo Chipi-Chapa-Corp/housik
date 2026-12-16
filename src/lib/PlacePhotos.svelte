@@ -154,10 +154,16 @@
     height: 100%;
     padding: 0;
     border: 0;
-    border-radius: 12px;
+    border-radius: 16px;
     overflow: hidden;
-    background: #edeff2;
+    background: var(--surface-sub);
     cursor: zoom-in;
+  }
+  .photo-tile :global(img) {
+    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .photo-tile:hover :global(img) {
+    transform: scale(1.03);
   }
   .video-play {
     position: absolute;

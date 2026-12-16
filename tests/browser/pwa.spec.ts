@@ -48,8 +48,12 @@ test('cold first paint is styled without JavaScript or external CSS and never sw
     expect(await page.evaluate(() => document.fonts.status)).toBe('loading');
     await expect(page.locator('html')).not.toHaveAttribute('data-hydrated');
     await expect(page.locator('body')).toHaveCSS('margin', '0px');
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(247, 247, 248)');
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toHaveCSS('font-size', '16px');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(242, 242, 240)');
+    expect(
+      await page
+        .getByRole('heading', { name: 'Sign in' })
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+    ).toBeGreaterThanOrEqual(28);
     await expect(page.locator('link[rel="preload"][as="font"]')).toHaveAttribute(
       'href',
       '/fonts/onest.woff2'

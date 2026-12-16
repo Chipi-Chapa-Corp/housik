@@ -1,6 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { db, id } from '#lib/server/db.ts';
+import { db, id, tripData } from '#lib/server/db.ts';
+import { balances } from '#lib/money.ts';
 import { tripNights } from '#lib/dates.ts';
 import {
   getSession,
@@ -17,7 +18,7 @@ import { authErrorMessage } from '#lib/server/telegram-auth.ts';
 
 export const load: PageServerLoad = (event) => {
   const user = getSession(event);
-  const trips = user
+  const rawTrips = user
     ? (db
         .prepare(
           `SELECT DISTINCT t.id,t.name,t.house,t.start,t.nights,t.currency,
@@ -37,6 +38,21 @@ export const load: PageServerLoad = (event) => {
         total: number;
         role: string;
       }[])
+    : [];
+  const trips = user
+    ? rawTrips.map((trip) => {
+        const data = tripData(trip.id);
+        const myMember = db
+          .prepare('SELECT id FROM members WHERE trip_id=? AND user_id=?')
+          .get(trip.id, user.id) as { id: string } | undefined;
+        const ledger = balances(data.members, data.expenses, data.tags, data.payments);
+        const net = myMember ? (ledger.find((r) => r.id === myMember.id)?.net ?? 0) : 0;
+        return {
+          ...trip,
+          net,
+          members: data.members.slice(0, 6)
+        };
+      })
     : [];
   return {
     user: user || null,

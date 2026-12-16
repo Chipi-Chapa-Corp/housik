@@ -6,6 +6,7 @@
     title,
     children,
     wide = false,
+    variant = 'default',
     width,
     onClose
   }: {
@@ -13,6 +14,7 @@
     title: string;
     children: Snippet;
     wide?: boolean;
+    variant?: 'default' | 'receipt' | 'surface';
     width?: string;
     onClose?: () => void;
   } = $props();
@@ -31,6 +33,7 @@
 <dialog
   bind:this={dialog}
   class:wide
+  data-variant={variant}
   style:width
   onclose={() => {
     if (open) dismiss();

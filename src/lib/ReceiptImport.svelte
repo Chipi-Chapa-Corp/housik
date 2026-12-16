@@ -278,7 +278,8 @@
       : 'Review receipts'
     : 'Receipts'}
   onClose={close}
-  width={phase === 'review' ? '620px' : '1000px'}
+  variant={phase === 'review' ? 'surface' : 'default'}
+  width={phase === 'review' ? '880px' : '820px'}
 >
   <div class="receipt-workspace">
     {#if phase !== 'review'}
@@ -560,8 +561,9 @@
   .receipt-selection-card {
     position: relative;
     min-width: 0;
-    border: 1px solid #e3e3e3;
-    border-radius: 11px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
     padding: 12px;
     display: flex;
     flex-direction: column;
@@ -575,23 +577,27 @@
     min-width: 0;
   }
   .receipt-review-card {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    display: grid;
+    grid-template-columns: minmax(220px, 270px) minmax(0, 1fr);
+    gap: 14px 22px;
+    align-items: start;
     width: 100%;
     min-width: 0;
-    padding: 0 0 24px;
-    border-bottom: 1px solid #e3e3e3;
-  }
-  .receipt-review-card:last-child {
-    border-bottom: 0;
-    padding-bottom: 0;
+    padding: 18px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 18px;
   }
   .receipt-review-header {
+    grid-column: 1;
+    grid-row: 1 / span 6;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     align-items: start;
+  }
+  .receipt-review-card > :not(.receipt-review-header) {
+    grid-column: 2;
   }
   .receipt-review-header > * {
     min-width: 0;
@@ -619,9 +625,10 @@
     top: 18px;
     right: 18px;
     z-index: 2;
-    border: 1px solid #ddd;
+    border: 1px solid var(--line-strong);
     border-radius: 50%;
-    background: #fff;
+    background: var(--surface);
+    color: var(--ink);
   }
   .receipt-status {
     position: absolute;
@@ -636,22 +643,22 @@
     z-index: 1;
   }
   .receipt-status.succeeded {
-    color: #21663b;
-    background: #e8f5ec;
+    color: var(--green);
+    background: var(--green-soft);
   }
   .receipt-status.failed {
-    color: #a32929;
-    background: #fdeeee;
+    color: var(--red);
+    background: var(--red-soft);
   }
   .receipt-thumbnail {
     position: relative;
   }
   .receipt-thumbnail .receipt-status {
-    top: 6px;
-    left: 6px;
+    top: 8px;
+    left: 8px;
   }
   .receipt-error {
-    color: #8e2929;
+    color: var(--red);
   }
   .receipt-products {
     display: flex;
@@ -665,8 +672,8 @@
     min-width: 0;
   }
   .receipt-detail-item .customized {
-    background: #e5e5e5;
-    color: #343434;
+    background: var(--surface-sub);
+    color: var(--ink);
   }
   .receipt-item-fields {
     display: grid;
@@ -683,8 +690,8 @@
   .receipt-item-settings {
     grid-column: 1 / -1;
     padding: 12px;
-    background: #f5f5f5;
-    border-radius: 8px;
+    background: var(--surface-sub);
+    border-radius: 12px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -696,16 +703,18 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line-strong);
   }
   .receipt-thumbnail :global(.receipt-preview) {
-    height: 140px;
+    height: 220px;
   }
   .receipt-scan {
     position: absolute;
     inset: 12px 12px auto;
     height: 160px;
     overflow: hidden;
-    background: #45576c08;
+    background: color-mix(in srgb, var(--link) 6%, transparent);
     border-radius: 9px;
     pointer-events: none;
   }
@@ -713,9 +722,9 @@
     position: absolute;
     inset: 0 0 auto;
     height: 35%;
-    background: linear-gradient(transparent, #769ca52e);
-    border-bottom: 2px solid #567d89;
-    box-shadow: 0 4px 12px #567d8933;
+    background: linear-gradient(transparent, color-mix(in srgb, var(--link) 24%, transparent));
+    border-bottom: 2px solid var(--link);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--link) 22%, transparent);
     animation: receipt-sweep 1.6s ease-in-out infinite alternate;
   }
   @keyframes receipt-sweep {
@@ -742,6 +751,19 @@
     }
     .receipt-actions button {
       width: 100%;
+    }
+  }
+  @media (max-width: 760px) {
+    .receipt-review-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .receipt-review-header,
+    .receipt-review-card > :not(.receipt-review-header) {
+      grid-column: 1;
+      grid-row: auto;
+    }
+    .receipt-thumbnail :global(.receipt-preview) {
+      height: 160px;
     }
   }
   @media (max-width: 640px) {
