@@ -1,21 +1,13 @@
 <script lang="ts">
-  import {
-    ArrowUpRight,
-    CloudSun,
-    Droplet,
-    History,
-    Info,
-    Moon,
-    Snowflake,
-    Sun
-  } from '@lucide/svelte';
+  import { ArrowUpRight, CloudSun, Droplet, Info, Moon, Snowflake, Sun } from '@lucide/svelte';
   import WeatherIcon from './WeatherIcon.svelte';
+  import { weatherChart } from './weatherChart';
   import type { PageData } from '../routes/trip/[id]/$types';
 
   type Weather = Extract<PageData, { access: 'member' }>['weather'];
+  type Reading = Exclude<Awaited<Weather>, null | 'location'>['days'][number];
   let { weather, onLocation }: { weather: Weather; onLocation: () => void } = $props();
   const id = $props.id();
-  let showNight = $state(false);
   const shortDate = new Intl.DateTimeFormat('en-GB', {
     weekday: 'short',
     day: 'numeric',
@@ -27,22 +19,75 @@
     month: 'short',
     timeZone: 'UTC'
   });
+  const rangeDate = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC'
+  });
+  const fields = { temperature: 'temperature', chance: 'precipitation chance', sky: 'conditions' };
 
-  function curve(days: { temperature: number | null }[]) {
-    const temperatures = days.map((day) => day.temperature).filter((t) => t !== null);
-    if (temperatures.length !== days.length) return null;
-    const high = Math.max(...temperatures),
-      low = Math.min(...temperatures);
-    const scale = 22 / Math.max(6, high - low);
-    const heights = temperatures.map((t) => 16 + ((high + low) / 2 - t) * scale);
-    let path = `M0 ${heights[0]} H50`;
-    for (let i = 1; i < heights.length; i++) {
-      const x = i * 100;
-      path += ` C${x} ${heights[i - 1]} ${x} ${heights[i]} ${x + 50} ${heights[i]}`;
+  function dateRange(start: string, end: string) {
+    const from = Date.parse(start),
+      to = Date.parse(end);
+    if (start.slice(0, 4) !== end.slice(0, 4))
+      return `${rangeDate.format(from)} – ${rangeDate.format(to)}`;
+    return rangeDate.formatRange(from, to);
+  }
+
+  function source(day: Reading) {
+    if (day.temperature === null && day.chance === null && !day.sky) return 'Unavailable';
+    if (!day.historical.length) return 'Forecast';
+    if (day.historical.length === 3) return '10-year average';
+    return 'Forecast with historical ' + day.historical.map((field) => fields[field]).join(' and ');
+  }
+
+  function sourceRanges(readings: Reading[]) {
+    const ranges: { start: string; end: string; label: string; average: boolean }[] = [];
+    for (const day of readings) {
+      const { date } = day;
+      const label = source(day);
+      const last = ranges.at(-1);
+      if (last && last.label === label) last.end = date;
+      else ranges.push({ start: date, end: date, label, average: day.historical.length > 0 });
     }
-    return { heights, path: path + ` H${days.length * 100}` };
+    return ranges;
   }
 </script>
+
+{#snippet period(night: boolean)}
+  <span
+    class="period"
+    class:night
+    title={night ? 'Night · 03:00 the following morning' : 'Day · 12:00'}
+  >
+    {#if night}<Moon size={20} />{:else}<Sun size={21} />{/if}
+    {night ? '03:00' : '12:00'}
+  </span>
+{/snippet}
+
+{#snippet reading(data: Reading & { y: number | null }, night: boolean)}
+  <div
+    class="reading"
+    class:night
+    role="group"
+    aria-label="{night ? 'Night' : 'Day'} · {source(data)}"
+    title="{night ? 'Feels like at 03:00 the following morning' : 'Feels like at 12:00'} · {source(
+      data
+    )}"
+  >
+    <WeatherIcon sky={data.sky} {night} />
+    <strong>{data.temperature === null ? '–' : data.temperature + '°C'}</strong>
+    <span class="precipitation">
+      {#if data.chance === null}–
+      {:else}
+        {#if data.snow}<Snowflake size={17} aria-label="Chance of precipitation (snow)" />
+        {:else}<Droplet size={16} aria-label="Chance of precipitation" />{/if}
+        {data.chance}%
+      {/if}
+    </span>
+    {#if data.y !== null}<span class="point" style:--y={data.y}></span>{/if}
+  </div>
+{/snippet}
 
 {#await weather then report}
   {#if report === 'location'}
@@ -50,47 +95,38 @@
       <CloudSun size={20} /> Add a map pin for weather
     </button>
   {:else if report}
-    {@const night = showNight && report.nights.length > 0}
-    {@const readings = night ? report.nights : report.days}
-    {@const historical = readings.some((day) => day.historical.length)}
-    {@const graph = curve(readings)}
-    {@const dateLabel = readings.length > 14 ? fullDate : shortDate}
-    {#if [...report.days, ...report.nights].some((day) => day.temperature !== null || day.chance !== null)}
-      <section aria-label="Trip weather" class:night>
-        {#if report.nights.length}
-          <div class="period" role="group" aria-label="Time of day">
-            <button
-              aria-label="Day"
-              title="Day · 12:00"
-              aria-pressed={!night}
-              onclick={() => (showNight = false)}><Sun size={20} /></button
-            >
-            <button
-              aria-label="Night"
-              title="Night · 03:00"
-              aria-pressed={night}
-              onclick={() => (showNight = true)}><Moon size={19} /></button
-            >
-          </div>
-        {/if}
-        <div popover="auto" id="{id}-info">
+    {@const readings = [...report.days, ...report.nights]}
+    {#if readings.some((day) => day.temperature !== null || day.chance !== null)}
+      {@const graph = weatherChart(report.days, report.nights)}
+      {@const hasNights = report.nights.length > 0}
+      {@const long = graph.columns.length > 14}
+      <section aria-label="Trip weather" class:single={!hasNights}>
+        <div popover="auto" id="{id}-info" role="region" aria-label="Weather sources">
+          {#each [report.days, report.nights] as times, i}
+            {#if times.length}
+              {@render period(i === 1)}
+              <dl aria-label={i === 1 ? 'Night' : 'Day'}>
+                {#each sourceRanges(times) as range}
+                  <div class:average={range.average}>
+                    <dt>{dateRange(range.start, range.end)}</dt>
+                    <dd>{range.label}</dd>
+                  </div>
+                {/each}
+              </dl>
+            {/if}
+          {/each}
           <p>
-            Temperature is how it feels at {night
-              ? '03:00 the following morning'
-              : '12:00 local time'}. The percentage is the chance of precipitation in the preceding
-            hour.
+            Temperatures show how it feels at 12:00 local time{hasNights
+              ? ' and at 03:00 the following morning'
+              : ''}. Rain or snow chances cover the preceding hour.
           </p>
-          {#if historical}
+          {#if readings.some((r) => r.historical.length)}
             <p>
-              <History size={16} /> <b>10-year average</b> · {report.lastYear - 9}–{report.lastYear}
-            </p>
-            <p>
-              Marked values use the same local hour within seven days of each date. Snowflakes
-              indicate that snow is the more likely form of precipitation.
+              Purple dates use {report.lastYear - 9}–{report.lastYear} averages until forecasts arrive.
             </p>
           {/if}
           <p>
-            Rounded from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer"
+            <a href="https://open-meteo.com/" target="_blank" rel="noreferrer"
               >Open-Meteo<ArrowUpRight size={14} /></a
             >
             ·
@@ -99,89 +135,59 @@
             >
           </p>
         </div>
-        <div class="scroll">
-          <ol
-            aria-label={night ? 'Nightly weather' : 'Daily weather'}
-            class:long={dateLabel === fullDate}
-            style:--days={readings.length}
-          >
-            {#if graph}
-              <li class="curve" aria-hidden="true" role="presentation">
-                <svg
-                  width="100%"
-                  height="44"
-                  viewBox="0 0 {readings.length * 100} 44"
-                  preserveAspectRatio="none"
-                >
-                  <defs>
-                    <linearGradient id="{id}-area" x2="0" y2="1">
-                      <stop stop-color="var(--curve)" stop-opacity=".28" />
-                      <stop offset="1" stop-color="var(--curve)" stop-opacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <path d="{graph.path} V44 H0Z" fill="url(#{id}-area)" />
-                  <path
-                    d={graph.path}
-                    fill="none"
-                    stroke="var(--curve)"
-                    vector-effect="non-scaling-stroke"
-                    stroke-width="2.5"
-                  />
-                </svg>
-              </li>
-            {/if}
-            {#each readings as day, i (day.date)}
-              {@const average = day.historical.length === 3}
-              <li class="day">
-                <time
-                  class:average
-                  datetime={day.date}
-                  title={fullDate.format(Date.parse(day.date))}
-                >
-                  {dateLabel.format(Date.parse(day.date))}
-                  {#if average}<History size={14} aria-label="10-year average" />{/if}
-                </time>
-                <button
-                  class="conditions"
-                  popovertarget="{id}-info"
-                  aria-label="Weather details for {day.date}"
-                >
-                  <WeatherIcon sky={day.sky} {night} />
-                  {#if !average && day.historical.includes('sky')}
-                    <History size={14} aria-label="10-year average" />
-                  {:else if i === 0}<Info size={14} />{/if}
-                </button>
-                <strong
-                  class:point={graph}
-                  style:--y="{graph ? graph.heights[i] : 16}px"
-                  title={night
-                    ? 'Feels like at 03:00 the following morning'
-                    : 'Feels like at 12:00'}
-                >
-                  {day.temperature === null ? '–' : day.temperature + '°C'}
-                  {#if !average && day.historical.includes('temperature')}<History
-                      size={14}
-                      aria-label="10-year average"
-                    />{/if}
-                </strong>
-                <span class="precipitation">
-                  {#if day.chance === null}–
-                  {:else}
-                    {#if day.snow}<Snowflake
-                        size={17}
-                        aria-label="Chance of precipitation (snow)"
-                      />
-                    {:else}<Droplet size={16} aria-label="Chance of precipitation" />{/if}
-                    {day.chance}%
-                    {#if !average && day.historical.includes('chance')}<History
-                        size={14}
-                        aria-label="10-year average"
-                      />{/if}
-                  {/if}
-                </span>
-              </li>
-            {/each}
-          </ol>
+        <div class="weather">
+          <div class="key">
+            {@render period(false)}
+            {#if hasNights}{@render period(true)}{/if}
+            <button class="info" aria-label="Weather details" popovertarget="{id}-info"
+              ><Info size={17} /></button
+            >
+          </div>
+          <div class="scroll">
+            <div class="plot" class:long style:--days={graph.columns.length}>
+              <svg
+                class="curves"
+                aria-hidden="true"
+                viewBox="0 0 {graph.columns.length * 100} 80"
+                preserveAspectRatio="none"
+              >
+                <defs>
+                  <linearGradient id="{id}-band" x2="0" y2="1">
+                    <stop stop-color="var(--day)" stop-opacity=".21" />
+                    <stop offset="1" stop-color="var(--night)" stop-opacity=".21" />
+                  </linearGradient>
+                </defs>
+                <path class="band" d={graph.band} fill="url(#{id}-band)" />
+                <path d={graph.dayPath} stroke="var(--day)" />
+                <path d={graph.nightPath} stroke="var(--night)" />
+              </svg>
+              <ol aria-label="Daily weather">
+                {#each graph.columns as { date, day, night } (date)}
+                  {@const dy = day?.y ?? 0}
+                  {@const ny = night?.y ?? 80}
+                  <li
+                    class:equal={day?.y != null && day.y === night?.y}
+                    class:warmer-night={dy > ny}
+                    style:--upper={Math.min(dy, ny)}
+                    style:--lower={Math.max(dy, ny)}
+                  >
+                    <time
+                      datetime={date}
+                      class:average={day?.historical.length || night?.historical.length}
+                      title={fullDate.format(Date.parse(date))}
+                      >{(long ? fullDate : shortDate).format(Date.parse(date))}</time
+                    >
+                    {#if day}{@render reading(day, false)}{/if}
+                    {#if night}
+                      {@render reading(night, true)}
+                    {:else if hasNights}
+                      <span class="departure">Departure</span>
+                    {/if}
+                  </li>
+                {/each}
+              </ol>
+            </div>
+          </div>
         </div>
       </section>
     {:else}
@@ -196,42 +202,49 @@
     margin-bottom: 28px;
   }
   section {
+    container-type: inline-size;
+    color: #384b61;
+    --day: #eda039;
+    --night: #8f88d6;
+  }
+  .weather {
+    --unit: 1px;
+    --conditions: 68px;
+    --axis: calc(60px + var(--conditions));
+    --range: calc(80 * var(--unit));
+  }
+  .key {
     display: flex;
     align-items: center;
-    --curve: #eda143;
-    color: #384b61;
+    justify-content: center;
+    gap: 20px;
+    margin-bottom: 6px;
   }
-  .night {
-    --curve: #8988d1;
-  }
-  .period {
-    display: grid;
-    padding: 3px;
-    border-radius: 24px;
-    background: #e9ebef;
-  }
-  .period button {
+  .info {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
+    margin-inline: -10px;
+    color: #596777;
     border-radius: 50%;
-    color: #637082;
   }
-  .period button[aria-pressed='true'] {
-    background: white;
-    box-shadow: 0 1px 5px #25394c1c;
-    color: #c97b17;
+  .info:hover {
+    background: #e9ebef;
   }
-  .night .period button[aria-pressed='true'] {
-    color: #6157ab;
-  }
-  span,
-  time,
+  .period,
+  .precipitation,
   .setup {
     display: flex;
     align-items: center;
     gap: 5px;
+  }
+  .period {
+    color: #b46a0d;
+    font-weight: 600;
+  }
+  .period.night {
+    color: #655db0;
   }
   .setup {
     align-self: flex-start;
@@ -246,82 +259,140 @@
     box-shadow: 0 8px 40px #22314526;
     line-height: 1.5;
   }
-  p + p {
+  dl {
+    margin: 6px 0 12px;
+    display: grid;
+    gap: 6px;
+    color: #384b61;
+  }
+  dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  dt {
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    text-wrap: balance;
+  }
+  p {
     margin-top: 12px;
   }
   p a {
     text-decoration: underline;
   }
-  .conditions {
-    display: flex;
-    position: relative;
-    padding: 0;
-    border-radius: 50%;
-  }
-  .conditions :global(svg + svg) {
-    position: absolute;
-    top: 0;
-    right: -6px;
-    color: #596777;
-  }
   .scroll {
-    flex: 1;
     overflow-x: auto;
     scroll-snap-type: x proximity;
     scrollbar-width: thin;
+    scrollbar-color: #d6dae3 transparent;
+  }
+  .plot {
+    position: relative;
+    min-width: calc(var(--days) * 90px);
+  }
+  .plot.long {
+    min-width: calc(var(--days) * 130px);
   }
   ol {
     display: grid;
     grid-template-columns: repeat(var(--days), minmax(0, 1fr));
-    min-width: calc(var(--days) * 73px);
     list-style: none;
     padding: 0;
     margin: 0;
+  }
+  li {
     position: relative;
-  }
-  ol.long {
-    min-width: calc(var(--days) * 130px);
-  }
-  .day {
     display: grid;
     justify-items: center;
-    align-items: center;
-    grid-template-rows: 22px 64px 67px 20px;
+    grid-template-rows: 24px var(--conditions) calc(72px + var(--range)) var(--conditions);
     scroll-snap-align: start;
   }
   time {
-    font-weight: 500;
-    gap: 3px;
+    font-weight: 540;
+    line-height: 24px;
     white-space: nowrap;
   }
   .average {
     color: #594979;
   }
-  .curve {
+  .curves {
     position: absolute;
-    inset: auto 0 20px;
-    height: 44px;
+    top: var(--axis);
+    width: 100%;
+    height: var(--range);
+    fill: none;
+    overflow: visible;
     pointer-events: none;
-    mask-image: linear-gradient(to right, transparent, black 7%, black 93%, transparent);
   }
-  strong {
-    position: relative;
-    align-self: start;
+  .band {
+    mask: linear-gradient(
+        90deg,
+        transparent,
+        black min(25%, 80px),
+        black max(75%, 100% - 80px),
+        transparent
+      )
+      fill-box;
+  }
+  .curves path[stroke] {
+    vector-effect: non-scaling-stroke;
+    stroke-width: 2.5;
+  }
+  .reading {
+    display: grid;
+    justify-items: center;
+    align-items: center;
     line-height: 20px;
-    top: calc(var(--y) - 7px);
-    font-weight: 700;
     color: var(--ink);
   }
-  .point::after {
-    content: '';
+  .reading :global(svg[role='img']) {
+    width: 50px;
+    height: 46px;
+  }
+  .reading.night,
+  .departure {
+    grid-row: 4;
+    color: #494573;
+  }
+  .departure {
+    align-self: center;
+    color: #626976;
+  }
+  strong {
     position: absolute;
-    top: 25px;
-    left: calc(50% - 5px);
-    width: 6px;
-    height: 6px;
+    top: calc(var(--axis) + var(--upper) * var(--unit) - 29px);
+    font-weight: 680;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+  }
+  .night strong {
+    top: calc(var(--axis) + var(--lower) * var(--unit) + 9px);
+  }
+  .point {
+    position: absolute;
+    top: calc(var(--axis) + var(--y) * var(--unit) - 5px);
+    width: 10px;
+    height: 10px;
     background: white;
-    border: 2px solid var(--curve);
+    border: 2px solid var(--day);
     border-radius: 50%;
+  }
+  .night .point {
+    border-color: var(--night);
+  }
+  .equal .night .point {
+    clip-path: inset(50% 0 0);
+  }
+  .warmer-night .reading:not(.night) strong {
+    color: #a55e00;
+  }
+  .warmer-night .night strong {
+    color: #655db0;
   }
   .precipitation {
     color: #315d8a;
@@ -331,5 +402,50 @@
   .precipitation :global(.lucide-droplet) {
     fill: #67b4f2;
     stroke: #438dd3;
+  }
+  .single .curves,
+  .single .point {
+    display: none;
+  }
+  .single li,
+  .single .reading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  .single strong {
+    position: static;
+  }
+  @container (max-width: 579px) {
+    .weather {
+      --unit: 0.6px;
+      --conditions: 56px;
+    }
+    .key {
+      margin-bottom: 2px;
+    }
+    .scroll {
+      margin-inline: -16px;
+      padding-inline: 16px;
+      scroll-padding-inline: 16px;
+      mask-image: linear-gradient(
+        90deg,
+        transparent,
+        black 16px,
+        black calc(100% - 16px),
+        transparent
+      );
+    }
+    .plot {
+      min-width: calc(var(--days) * 80px);
+    }
+    .plot.long {
+      min-width: calc(var(--days) * 110px);
+    }
+    .reading :global(svg[role='img']) {
+      width: 38px;
+      height: 36px;
+    }
   }
 </style>

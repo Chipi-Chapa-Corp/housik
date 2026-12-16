@@ -19,7 +19,10 @@
     </radialGradient>
     <linearGradient id="{id}-cloud" x2="0" y2="1">
       <stop stop-color="#fff" />
-      <stop offset="1" stop-color={sky === 'Thunderstorm' ? '#95a5c7' : '#c4d7ed'} />
+      <stop
+        offset="1"
+        stop-color={sky === 'Thunderstorm' ? '#95a5c7' : night ? '#c1c6e8' : '#c4d7ed'}
+      />
     </linearGradient>
   </defs>
   {#if sky === 'Clear' || sky === 'Partly cloudy'}
@@ -53,7 +56,10 @@
           : ''}
     >
       {#if sky !== 'Partly cloudy'}
-        <path fill="#9eb6d5" d="M13 32a9 9 0 0 1-1-18 12 12 0 0 1 23 3 8 8 0 0 1 0 15Z" />
+        <path
+          fill={night ? '#939ec8' : '#9eb6d5'}
+          d="M13 32a9 9 0 0 1-1-18 12 12 0 0 1 23 3 8 8 0 0 1 0 15Z"
+        />
       {/if}
       <path
         d="M18 41a10 10 0 1 1 2-20 15 15 0 0 1 29 2 9 9 0 1 1 1 18Z"
