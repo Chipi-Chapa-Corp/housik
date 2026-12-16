@@ -649,7 +649,14 @@
           </section>
 
           <div class="weather-barograph">
-            <TripWeather weather={data.weather} onLocation={() => open('settings')} />
+            <TripWeather
+              weather={data.weather}
+              expectWeather={Boolean(
+                data.trip.location_url || data.trip.location_resolved_url || data.trip.address
+              ) && departureDate(data.trip.start, data.trip.nights) >= today}
+              daysCount={data.trip.nights + 1}
+              onLocation={() => open('settings')}
+            />
           </div>
 
           {#if data.placePhotos.length}

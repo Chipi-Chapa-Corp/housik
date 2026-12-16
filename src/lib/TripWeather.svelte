@@ -1,3 +1,7 @@
+<script module lang="ts">
+  const resolvedWeather = new WeakMap<object, unknown>();
+</script>
+
 <script lang="ts">
   import {
     ArrowUpRight,
@@ -14,8 +18,48 @@
   import type { PageData } from '../routes/trip/[id]/$types';
 
   type Weather = Extract<PageData, { access: 'member' }>['weather'];
-  type Reading = Exclude<Awaited<Weather>, null | 'location'>['days'][number];
-  let { weather, onLocation }: { weather: Weather; onLocation: () => void } = $props();
+  type Report = Awaited<Weather>;
+  type Reading = Exclude<Report, null | 'location'>['days'][number];
+  let {
+    weather,
+    onLocation,
+    expectWeather = false,
+    daysCount = 5
+  }: {
+    weather: Weather;
+    onLocation: () => void;
+    expectWeather?: boolean;
+    daysCount?: number;
+  } = $props();
+
+  let status = $state<'pending' | 'ready'>('pending');
+  let report = $state<Report>(null);
+  let settledFromPending = $state(false);
+
+  $effect.pre(() => {
+    const current = weather;
+    if (current && typeof current === 'object' && resolvedWeather.has(current)) {
+      report = resolvedWeather.get(current) as Report;
+      status = 'ready';
+      settledFromPending = false;
+      return;
+    }
+    status = 'pending';
+    settledFromPending = false;
+    let active = true;
+    Promise.resolve(current).then((value) => {
+      if (current && typeof current === 'object') resolvedWeather.set(current, value);
+      if (!active) return;
+      settledFromPending = true;
+      report = value;
+      status = 'ready';
+    });
+    return () => {
+      active = false;
+    };
+  });
+
+  const skeletonCols = $derived(Array.from({ length: Math.min(Math.max(daysCount, 2), 7) }));
   const id = $props.id();
   const shortDate = new Intl.DateTimeFormat('en-GB', {
     weekday: 'short',
@@ -98,118 +142,235 @@
   </div>
 {/snippet}
 
-{#await weather then report}
-  {#if report === 'location'}
-    <button class="location-link setup" onclick={onLocation}>
-      <CloudSun size={20} /> Add a map pin for weather
-    </button>
-  {:else if report}
-    {@const readings = [...report.days, ...report.nights]}
-    {#if readings.some((day) => day.temperature !== null || day.chance !== null)}
-      {@const graph = weatherChart(report.days, report.nights)}
-      {@const hasNights = report.nights.length > 0}
-      {@const long = graph.columns.length > 14}
-      <section aria-label="Trip weather" class:single={!hasNights}>
-        <div popover="auto" id="{id}-info" role="region" aria-label="Weather sources">
-          {#each [report.days, report.nights] as times, i}
-            {#if times.length}
-              {@render period(i === 1)}
-              <dl aria-label={i === 1 ? 'Night' : 'Day'}>
-                {#each sourceRanges(times) as range}
-                  <div class:average={range.average}>
-                    <dt>{dateRange(range.start, range.end)}</dt>
-                    <dd>{range.label}</dd>
-                  </div>
-                {/each}
-              </dl>
-            {/if}
-          {/each}
-          <p>
-            Temperatures show how it feels at 12:00 local time{hasNights
-              ? ' and at 03:00 the following morning'
-              : ''}. Rain or snow chances cover the preceding hour.
-          </p>
-          {#if readings.some((r) => r.historical.length)}
-            <p>
-              Dates marked <History size={15} /> use {report.lastYear - 9}–{report.lastYear} averages
-              where forecasts are unavailable.
-            </p>
-          {/if}
-          <p>
-            <a href="https://open-meteo.com/" target="_blank" rel="noreferrer"
-              >Open-Meteo<ArrowUpRight size={14} /></a
-            >
-            ·
-            <a href="https://open-meteo.com/en/licence" target="_blank" rel="noreferrer"
-              >CC BY 4.0</a
-            >
-          </p>
-        </div>
-        <div class="weather">
-          <div class="key">
-            {@render period(false)}
-            {#if hasNights}{@render period(true)}{/if}
-            <button class="info" aria-label="Weather details" popovertarget="{id}-info"
-              ><Info size={17} /></button
-            >
-          </div>
-          <div class="scroll">
-            <div class="plot" style:--days={graph.columns.length}>
-              <svg
-                class="curves"
-                aria-hidden="true"
-                viewBox="0 0 {graph.columns.length * 100} 80"
-                preserveAspectRatio="none"
-              >
-                <defs>
-                  <linearGradient id="{id}-band" x2="0" y2="1">
-                    <stop stop-color="var(--day)" stop-opacity=".21" />
-                    <stop offset="1" stop-color="var(--night)" stop-opacity=".21" />
-                  </linearGradient>
-                </defs>
-                <path class="band" d={graph.band} fill="url(#{id}-band)" />
-                <path d={graph.dayPath} stroke="var(--day)" />
-                <path d={graph.nightPath} stroke="var(--night)" />
-              </svg>
-              <ol aria-label="Daily weather">
-                {#each graph.columns as { date, day, night } (date)}
-                  {@const dy = day?.y ?? 0}
-                  {@const ny = night?.y ?? 80}
-                  {@const average = day?.historical.length || night?.historical.length}
-                  <li
-                    class:equal={day?.y != null && day.y === night?.y}
-                    class:warmer-night={dy > ny}
-                    style:--upper={Math.min(dy, ny)}
-                    style:--lower={Math.max(dy, ny)}
-                  >
-                    <time datetime={date} class:average title={fullDate.format(Date.parse(date))}>
-                      {(long ? fullDate : shortDate).format(Date.parse(date))}
-                      {#if average}<History
-                          size={14}
-                          role="img"
-                          aria-label="Includes 10-year averages"
-                        />{/if}
-                    </time>
-                    {#if day}{@render reading(day, false)}{/if}
-                    {#if night}
-                      {@render reading(night, true)}
-                    {:else if hasNights}
-                      <span class="departure">Departure</span>
-                    {/if}
-                  </li>
-                {/each}
-              </ol>
+{#if status === 'pending'}
+  {#if expectWeather}
+    <div class="weather-skeleton" aria-busy="true" aria-label="Loading weather">
+      <div class="sk-key">
+        <span class="sk-bar sk-key-pill"></span>
+        <span class="sk-bar sk-key-pill"></span>
+      </div>
+      <div class="sk-grid" style:--days={skeletonCols.length}>
+        {#each skeletonCols as _, i (i)}
+          <div class="sk-col">
+            <span class="sk-bar sk-date"></span>
+            <div class="sk-reading">
+              <span class="sk-circle"></span>
+              <span class="sk-bar sk-precip"></span>
+            </div>
+            <div class="sk-chart">
+              <span class="sk-bar sk-temp"></span>
+              <span class="sk-bar sk-temp sk-temp-low"></span>
+            </div>
+            <div class="sk-reading">
+              <span class="sk-circle"></span>
+              <span class="sk-bar sk-precip"></span>
             </div>
           </div>
-        </div>
-      </section>
-    {:else}
-      <span class="setup"><CloudSun size={20} />Weather unavailable</span>
-    {/if}
+        {/each}
+      </div>
+    </div>
   {/if}
-{/await}
+{:else if report === 'location'}
+  <button class="location-link setup" onclick={onLocation}>
+    <CloudSun size={20} /> Add a map pin for weather
+  </button>
+{:else if report}
+  {@const readings = [...report.days, ...report.nights]}
+  {#if readings.some((day) => day.temperature !== null || day.chance !== null)}
+    {@const graph = weatherChart(report.days, report.nights)}
+    {@const hasNights = report.nights.length > 0}
+    {@const long = graph.columns.length > 14}
+    <section aria-label="Trip weather" class:single={!hasNights} class:fade-in={settledFromPending}>
+      <div popover="auto" id="{id}-info" role="region" aria-label="Weather sources">
+        {#each [report.days, report.nights] as times, i}
+          {#if times.length}
+            {@render period(i === 1)}
+            <dl aria-label={i === 1 ? 'Night' : 'Day'}>
+              {#each sourceRanges(times) as range}
+                <div class:average={range.average}>
+                  <dt>{dateRange(range.start, range.end)}</dt>
+                  <dd>{range.label}</dd>
+                </div>
+              {/each}
+            </dl>
+          {/if}
+        {/each}
+        <p>
+          Temperatures show how it feels at 12:00 local time{hasNights
+            ? ' and at 03:00 the following morning'
+            : ''}. Rain or snow chances cover the preceding hour.
+        </p>
+        {#if readings.some((r) => r.historical.length)}
+          <p>
+            Dates marked <History size={15} /> use {report.lastYear - 9}–{report.lastYear} averages where
+            forecasts are unavailable.
+          </p>
+        {/if}
+        <p>
+          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer"
+            >Open-Meteo<ArrowUpRight size={14} /></a
+          >
+          ·
+          <a href="https://open-meteo.com/en/licence" target="_blank" rel="noreferrer">CC BY 4.0</a>
+        </p>
+      </div>
+      <div class="weather">
+        <div class="key">
+          {@render period(false)}
+          {#if hasNights}{@render period(true)}{/if}
+          <button class="info" aria-label="Weather details" popovertarget="{id}-info"
+            ><Info size={17} /></button
+          >
+        </div>
+        <div class="scroll">
+          <div class="plot" style:--days={graph.columns.length}>
+            <svg
+              class="curves"
+              aria-hidden="true"
+              viewBox="0 0 {graph.columns.length * 100} 80"
+              preserveAspectRatio="none"
+            >
+              <defs>
+                <linearGradient id="{id}-band" x2="0" y2="1">
+                  <stop stop-color="var(--day)" stop-opacity=".21" />
+                  <stop offset="1" stop-color="var(--night)" stop-opacity=".21" />
+                </linearGradient>
+              </defs>
+              <path class="band" d={graph.band} fill="url(#{id}-band)" />
+              <path d={graph.dayPath} stroke="var(--day)" />
+              <path d={graph.nightPath} stroke="var(--night)" />
+            </svg>
+            <ol aria-label="Daily weather">
+              {#each graph.columns as { date, day, night } (date)}
+                {@const dy = day?.y ?? 0}
+                {@const ny = night?.y ?? 80}
+                {@const average = day?.historical.length || night?.historical.length}
+                <li
+                  class:equal={day?.y != null && day.y === night?.y}
+                  class:warmer-night={dy > ny}
+                  style:--upper={Math.min(dy, ny)}
+                  style:--lower={Math.max(dy, ny)}
+                >
+                  <time datetime={date} class:average title={fullDate.format(Date.parse(date))}>
+                    {(long ? fullDate : shortDate).format(Date.parse(date))}
+                    {#if average}<History
+                        size={14}
+                        role="img"
+                        aria-label="Includes 10-year averages"
+                      />{/if}
+                  </time>
+                  {#if day}{@render reading(day, false)}{/if}
+                  {#if night}
+                    {@render reading(night, true)}
+                  {:else if hasNights}
+                    <span class="departure">Departure</span>
+                  {/if}
+                </li>
+              {/each}
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+  {:else}
+    <span class="setup"><CloudSun size={20} />Weather unavailable</span>
+  {/if}
+{/if}
 
 <style>
+  section.fade-in {
+    animation: weather-reveal 0.2s ease-out backwards;
+  }
+  @keyframes weather-reveal {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .weather-skeleton {
+    display: flex;
+    flex-direction: column;
+    animation: sk-breathe 1.8s ease-in-out infinite;
+  }
+  .sk-key {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    height: 36px;
+    margin-bottom: 6px;
+  }
+  .sk-key-pill {
+    width: 68px;
+    height: 16px;
+  }
+  .sk-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--days), minmax(90px, 1fr));
+    overflow: hidden;
+  }
+  .sk-col {
+    display: grid;
+    justify-items: center;
+    align-items: center;
+    grid-template-rows: 24px 68px 152px 68px;
+  }
+  .sk-bar {
+    display: block;
+    border-radius: 999px;
+    background: var(--surface-sub);
+  }
+  .sk-date {
+    width: 48px;
+    height: 14px;
+  }
+  .sk-reading {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+  }
+  .sk-circle {
+    display: block;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--surface-sub);
+  }
+  .sk-precip {
+    width: 36px;
+    height: 12px;
+  }
+  .sk-chart {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 26px;
+  }
+  .sk-temp {
+    width: 34px;
+    height: 14px;
+  }
+  .sk-temp-low {
+    opacity: 0.7;
+  }
+  @keyframes sk-breathe {
+    0%,
+    100% {
+      opacity: 0.52;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .weather-skeleton {
+      animation: none;
+      opacity: 0.75;
+    }
+  }
   section,
   .setup {
     margin-bottom: 0;

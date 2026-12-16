@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let lastGalleryWidth = 0;
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Play } from '@lucide/svelte';
@@ -17,12 +21,12 @@
     onViewerChange: (open: boolean) => void;
     onRemoved: () => void;
   } = $props();
-  let width = $state(0);
+  let width = $state(lastGalleryWidth);
   let gallery: HTMLElement;
   let selected = $state<string | null>(null);
   let removing = $state(false),
     removeError = $state('');
-  const rows = $derived(photoRows(photos, width || 1000));
+  const rows = $derived(photoRows(photos, width || 1040));
   const index = $derived(photos.findIndex((photo) => photo.id === selected));
   const current = $derived(index >= 0 ? photos[index] : null);
   $effect(() => onViewerChange(!!current));
@@ -75,7 +79,10 @@
   onMount(() => {
     let frame = 0;
     const update = () => {
-      if (width !== gallery.clientWidth) width = gallery.clientWidth;
+      if (gallery.clientWidth && width !== gallery.clientWidth) {
+        width = gallery.clientWidth;
+        lastGalleryWidth = width;
+      }
     };
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
@@ -96,7 +103,7 @@
   {#each rows as row}
     <div
       class="photo-row"
-      style:height={width ? `${row.height}px` : '220px'}
+      style:height={`${row.height}px`}
       style:width={width ? `${row.width}px` : '100%'}
     >
       {#each row.photos as photo (photo.id)}

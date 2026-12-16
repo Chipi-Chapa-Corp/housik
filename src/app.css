@@ -135,6 +135,12 @@
   box-sizing: border-box;
 }
 
+@media (min-width: 821px) {
+  html {
+    scrollbar-gutter: stable;
+  }
+}
+
 html,
 body {
   margin: 0;
@@ -972,12 +978,14 @@ legend {
 .dock-nav button.active {
   background: #ffffff;
   color: #16181c;
+  transition: none;
 }
 
 .dock-nav.is-sliding button.active,
 .dock-nav.is-sliding button.active:hover {
   background: transparent;
   color: var(--plaque-ink);
+  transition: none;
 }
 
 .slide-pill {
@@ -999,9 +1007,9 @@ legend {
 
 .slide-pill.ready {
   transition:
-    transform 0.22s var(--ease),
-    width 0.22s var(--ease),
-    height 0.22s var(--ease);
+    transform 0.18s var(--ease),
+    width 0.18s var(--ease),
+    height 0.18s var(--ease);
 }
 
 .dock-nav .slide-pill {
@@ -1065,33 +1073,17 @@ legend {
   min-width: 0;
 }
 
-.tab-panel[data-dir='next'] {
-  animation: tab-enter-next 0.19s var(--ease) both;
-}
-
+.tab-panel[data-dir='next'],
 .tab-panel[data-dir='prev'] {
-  animation: tab-enter-prev 0.19s var(--ease) both;
+  animation: tab-enter 0.15s ease-out backwards;
 }
 
-@keyframes tab-enter-next {
+@keyframes tab-enter {
   from {
     opacity: 0;
-    transform: translateX(12px);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes tab-enter-prev {
-  from {
-    opacity: 0;
-    transform: translateX(-12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
   }
 }
 
@@ -1399,11 +1391,13 @@ legend {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
+  transition: none;
 }
 
 .filters.is-sliding button.active {
   background: transparent;
   box-shadow: none;
+  transition: none;
 }
 
 .filters .slide-pill {
@@ -2616,11 +2610,13 @@ dialog[data-variant='receipt'] .modal-scroll {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
+  transition: none;
 }
 
 .segmented.is-sliding button.active {
   background: transparent;
   box-shadow: none;
+  transition: none;
 }
 
 .segmented .slide-pill {
@@ -3015,11 +3011,13 @@ dialog[data-variant='receipt'] .modal-scroll {
   .mobile-tabs button.active {
     background: #ffffff;
     color: #16181c;
+    transition: none;
   }
 
   .mobile-tabs.is-sliding button.active {
     background: transparent;
     color: var(--plaque-ink);
+    transition: none;
   }
 
   .mobile-tabs .slide-pill {

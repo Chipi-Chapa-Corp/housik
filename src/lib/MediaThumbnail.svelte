@@ -1,3 +1,7 @@
+<script module lang="ts">
+  const loadedSources = new Set<string>();
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ImageOff } from '@lucide/svelte';
@@ -19,14 +23,27 @@
     ondblclick?: (event: MouseEvent) => void;
   } = $props();
   let image: HTMLImageElement;
+  let wasCached = $state(false);
   let ready = $state(false);
   let failed = $state(false);
+
+  $effect.pre(() => {
+    const cached = loadedSources.has(src);
+    wasCached = cached;
+    ready = cached;
+    failed = false;
+  });
+
   onMount(() => {
     // Cached images can finish loading before hydration attaches the load handler.
     if (image.complete) {
       ready = image.naturalWidth > 0;
       failed = !ready;
-      if (ready) onReady?.(image);
+      if (ready) {
+        loadedSources.add(src);
+        wasCached = true;
+        onReady?.(image);
+      }
     }
   });
 </script>
@@ -44,8 +61,10 @@
     {ondblclick}
     decoding="async"
     class:ready
+    class:instant={wasCached}
     onload={(event) => {
       if (event.currentTarget !== image) return;
+      loadedSources.add(src);
       ready = true;
       failed = false;
       onReady?.(image);
@@ -74,27 +93,17 @@
     opacity: 0;
     transition: opacity 180ms ease;
   }
+  img.instant {
+    transition: none;
+  }
   img.ready {
     opacity: 1;
   }
   .skeleton {
     position: absolute;
     inset: 0;
-    overflow: hidden;
-    background: linear-gradient(135deg, var(--surface-sub), var(--surface-quiet));
-  }
-  .skeleton::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      100deg,
-      transparent 20%,
-      color-mix(in srgb, var(--surface) 46%, transparent) 50%,
-      transparent 80%
-    );
-    transform: translateX(-100%);
-    animation: shimmer 1.5s ease-in-out infinite;
+    background: var(--surface-sub);
+    animation: skeleton-pulse 1.8s ease-in-out infinite;
   }
   .unavailable {
     position: absolute;
@@ -103,19 +112,22 @@
     place-items: center;
     color: var(--ink-3);
   }
-  @keyframes shimmer {
-    to {
-      transform: translateX(100%);
+  @keyframes skeleton-pulse {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
     }
   }
   @media (prefers-reduced-motion: reduce) {
     img {
       transition: none;
     }
-    .skeleton::after {
+    .skeleton {
       animation: none;
-      transform: none;
-      opacity: 0.35;
+      opacity: 0.75;
     }
   }
 </style>

@@ -10,16 +10,26 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
     pill = document.createElement('span');
     pill.className = 'slide-pill';
     pill.setAttribute('aria-hidden', 'true');
+    pill.addEventListener('transitionend', (event) => {
+      if (
+        event.target === pill &&
+        (event.propertyName === 'transform' || event.propertyName === 'width')
+      ) {
+        finish();
+      }
+    });
     node.prepend(pill);
     return pill;
   }
 
   function measure(target: HTMLElement) {
+    const parent = node.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
     return {
-      x: target.offsetLeft,
-      y: target.offsetTop,
-      w: target.offsetWidth,
-      h: target.offsetHeight
+      x: box.left - parent.left - node.clientLeft,
+      y: box.top - parent.top - node.clientTop,
+      w: box.width,
+      h: box.height
     };
   }
 
@@ -51,10 +61,10 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
       !animate ||
       reduced ||
       !lastRect ||
-      (lastRect.x === next.x &&
-        lastRect.y === next.y &&
-        lastRect.w === next.w &&
-        lastRect.h === next.h)
+      (Math.abs(lastRect.x - next.x) < 0.5 &&
+        Math.abs(lastRect.y - next.y) < 0.5 &&
+        Math.abs(lastRect.w - next.w) < 0.5 &&
+        Math.abs(lastRect.h - next.h) < 0.5)
     ) {
       finish();
       lastRect = next;
@@ -72,7 +82,7 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
       el.classList.add('ready');
       applyRect(el, next);
       lastRect = next;
-      timer = setTimeout(finish, 240);
+      timer = setTimeout(finish, 220);
     });
   }
 
