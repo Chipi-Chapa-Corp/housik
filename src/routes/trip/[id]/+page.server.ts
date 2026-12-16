@@ -32,12 +32,14 @@ import {
   deleteBringItem,
   deleteShoppingItem,
   deleteShoppingList,
+  parseItemAmount,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
   setShoppingItemChoice,
   toggleBringItem,
-  toggleShoppingItem
+  toggleShoppingItem,
+  updateShoppingItemQuantity
 } from '#lib/server/lists.ts';
 
 const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
@@ -484,18 +486,34 @@ export const actions: Actions = {
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);
-    saveShoppingItem(db, s.trip_id, {
+    const itemId = saveShoppingItem(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
       list_id: text(f, 'list_id'),
       title: text(f, 'title', 100),
-      quantity: String(f.get('quantity') || '')
+      amount: parseItemAmount(f.get('amount')),
+      unit: String(f.get('unit') || '')
         .trim()
-        .slice(0, 40)
+        .slice(0, 20)
     });
+    return { success: true, id: itemId };
+  }),
+  shoppingItemQuantity: wrap((event, f) => {
+    const s = requireSession(event);
+    updateShoppingItemQuantity(
+      db,
+      s.trip_id,
+      text(f, 'id'),
+      parseItemAmount(f.get('amount')),
+      String(f.get('unit') || '')
+        .trim()
+        .slice(0, 20)
+    );
   }),
   toggleShoppingItem: wrap((event, f) => {
     const s = requireSession(event);
-    toggleShoppingItem(db, s.trip_id, text(f, 'id'));
+    const rawBought = f.get('bought');
+    const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
+    toggleShoppingItem(db, s.trip_id, text(f, 'id'), bought);
   }),
   shoppingChoice: wrap((event, f) => {
     const s = requireSession(event);
@@ -512,7 +530,7 @@ export const actions: Actions = {
   bringItem: wrap((event, f) => {
     const s = requireSession(event);
     const memberId = String(f.get('member_id') || '').trim();
-    saveBringItem(db, s.trip_id, {
+    const itemId = saveBringItem(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
       member_id: memberId || null,
       title: text(f, 'title', 100),
@@ -520,10 +538,13 @@ export const actions: Actions = {
         .trim()
         .slice(0, 40)
     });
+    return { success: true, id: itemId };
   }),
   toggleBringItem: wrap((event, f) => {
     const s = requireSession(event);
-    toggleBringItem(db, s.trip_id, text(f, 'id'));
+    const rawDone = f.get('done');
+    const done = rawDone === 'true' ? true : rawDone === 'false' ? false : undefined;
+    toggleBringItem(db, s.trip_id, text(f, 'id'), done);
   }),
   claimBringItem: wrap((event, f) => {
     const s = requireSession(event);

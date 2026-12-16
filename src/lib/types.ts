@@ -76,7 +76,8 @@ export type ShoppingItem = {
   id: string;
   list_id: string;
   title: string;
-  quantity: string;
+  amount: number;
+  unit: string;
   bought: boolean;
   choices: ShoppingChoice[];
 };

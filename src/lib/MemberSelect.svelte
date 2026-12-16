@@ -162,11 +162,11 @@
     width: max-content;
     max-width: calc(100vw - 24px);
     max-height: min(260px, 50dvh);
-    border: 1px solid var(--line-2);
+    border: 0;
     border-radius: 14px;
     background: var(--surface);
     color: var(--ink);
-    box-shadow: var(--shadow-dialog);
+    box-shadow: var(--shadow-md);
   }
   .member-options > button {
     display: flex;

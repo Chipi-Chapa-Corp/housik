@@ -256,7 +256,7 @@
   .period {
     color: var(--weather-day-fg);
     font-weight: 650;
-    font-size: var(--text-sm);
+    font-size: 0.9375rem;
   }
   .period.night {
     color: var(--weather-night-fg);
@@ -272,7 +272,7 @@
     padding: 20px;
     background: var(--surface);
     color: var(--ink);
-    box-shadow: var(--shadow-dialog);
+    box-shadow: var(--shadow-md);
     line-height: 1.5;
   }
   dl {
@@ -401,7 +401,7 @@
     top: calc(var(--axis) + var(--y) * var(--unit) - 5px);
     width: 10px;
     height: 10px;
-    background: var(--canvas);
+    background: var(--surface);
     border: 2.2px solid var(--day);
     border-radius: 50%;
   }

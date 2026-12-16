@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createFixtureTrip, loginWithTelegram, selectTripTab } from './fixtures';
 
-test('shopping lists with exclude/full choices and per-person packing lists work across members', async ({
+test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and packing lists work across members', async ({
   page,
   browser
 }) => {
@@ -31,37 +31,64 @@ test('shopping lists with exclude/full choices and per-person packing lists work
 
     const groceriesCard = page.getByRole('region', { name: 'Groceries' });
     await groceriesCard.getByLabel('Add item to Groceries').fill('Chicken thighs');
-    await groceriesCard.getByLabel('Quantity for Groceries').fill('2 kg');
+    await groceriesCard.getByLabel('Amount for Groceries').fill('2');
+    await groceriesCard.getByLabel('Unit for Groceries').fill('kg');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(groceriesCard.getByText('Chicken thighs')).toBeVisible();
 
     await groceriesCard.getByLabel('Add item to Groceries').fill('Oat milk');
-    await groceriesCard.getByLabel('Quantity for Groceries').fill('2 L');
+    await groceriesCard.getByLabel('Amount for Groceries').fill('2');
+    await groceriesCard.getByLabel('Unit for Groceries').fill('L');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(groceriesCard.getByText('Oat milk')).toBeVisible();
 
     await groceriesCard.getByLabel('Add item to Groceries').fill('Eggs');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(groceriesCard.getByText('Eggs')).toBeVisible();
 
     const drinksCard = page.getByRole('region', { name: 'Drinks' });
     await drinksCard.getByLabel('Add item to Drinks').fill('Prosecco');
-    await drinksCard.getByLabel('Quantity for Drinks').fill('3 bottles');
+    await drinksCard.getByLabel('Amount for Drinks').fill('3');
+    await drinksCard.getByLabel('Unit for Drinks').fill('bottles');
     await drinksCard.getByRole('button', { name: 'Add', exact: true }).click();
 
     const chickenRow = groceriesCard.locator('.buy-row', { hasText: 'Chicken thighs' });
-    await chickenRow.getByRole('button', { name: 'Exclude', exact: true }).click();
+    await chickenRow.getByRole('button', { name: 'Increase Chicken thighs', exact: true }).click();
+    await expect(chickenRow.locator('.qty-value-btn')).toHaveText('3kg');
+
+    await chickenRow
+      .getByRole('button', { name: 'Edit quantity for Chicken thighs', exact: true })
+      .click();
+    await chickenRow.getByLabel('Amount for Chicken thighs').fill('500');
+    await chickenRow.getByLabel('Unit for Chicken thighs').fill('g');
+    await chickenRow.getByRole('button', { name: 'Save quantity', exact: true }).click();
+    await expect(chickenRow.locator('.qty-value-btn')).toHaveText('500g');
+
+    await chickenRow
+      .getByRole('button', { name: 'Actions for Chicken thighs', exact: true })
+      .click();
+    await page.getByRole('menuitem', { name: 'Exclude me', exact: true }).click();
     await expect(chickenRow.locator('.split-line')).toContainText('Without');
     await expect(chickenRow.locator('.split-line')).toContainText('Mika');
 
+    await chickenRow
+      .getByRole('button', { name: 'Mark Chicken thighs bought', exact: true })
+      .click();
+    await expect(groceriesCard.locator('.buy-row').last()).toContainText('Chicken thighs');
+    await chickenRow
+      .getByRole('button', { name: 'Mark Chicken thighs not bought', exact: true })
+      .click();
+
     const eggsRow = groceriesCard.locator('.buy-row', { hasText: 'Eggs' });
     await eggsRow.getByRole('button', { name: 'Mark Eggs bought', exact: true }).click();
-    await expect(eggsRow).toHaveClass(/bought/);
+    await expect(groceriesCard.locator('.buy-row').last()).toContainText('Eggs');
 
     await guest.reload();
     await selectTripTab(guest, 'Lists');
     const guestGroceries = guest.getByRole('region', { name: 'Groceries' });
     const guestOatRow = guestGroceries.locator('.buy-row', { hasText: 'Oat milk' });
-    await guestOatRow.getByRole('button', { name: 'Pay full', exact: true }).click();
+    await guestOatRow.getByRole('button', { name: 'Actions for Oat milk', exact: true }).click();
+    await guest.getByRole('menuitem', { name: 'Pay in full', exact: true }).click();
     await expect(guestOatRow.locator('.split-line')).toContainText('Paid in full by');
     await expect(guestOatRow.locator('.split-line')).toContainText('Anna');
 
@@ -72,8 +99,10 @@ test('shopping lists with exclude/full choices and per-person packing lists work
       .locator('.buy-row', { hasText: 'Oat milk' });
     await expect(oatRow.locator('.split-line')).toContainText('Paid in full by');
     await expect(oatRow.locator('.split-line')).toContainText('Anna');
-    await expect(oatRow.getByRole('button', { name: 'Exclude', exact: true })).toHaveCount(0);
-    await expect(oatRow.getByRole('button', { name: 'Split full', exact: true })).toBeVisible();
+    await oatRow.getByRole('button', { name: 'Actions for Oat milk', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Exclude me', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Split full', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Hide bought', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Eggs')).toHaveCount(0);

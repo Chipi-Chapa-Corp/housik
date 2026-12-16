@@ -273,8 +273,8 @@
       background 0.15s ease;
   }
   .member-input:focus-within {
-    background: var(--surface);
-    border-color: var(--ink);
+    background: color-mix(in srgb, var(--surface-sub) 82%, var(--ink) 6%);
+    border-color: var(--line-strong);
   }
   .member-chip {
     display: inline-flex;
@@ -326,11 +326,11 @@
     inset: auto;
     margin: 0;
     padding: 6px;
-    border: 1px solid var(--line-2);
+    border: 0;
     border-radius: 14px;
     background: var(--surface);
     color: var(--ink);
-    box-shadow: var(--shadow-dialog);
+    box-shadow: var(--shadow-md);
     overflow: hidden;
   }
   .member-options button {

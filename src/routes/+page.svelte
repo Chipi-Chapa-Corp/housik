@@ -98,22 +98,28 @@
                     {/each}
                   </div>
                 {/if}
+              </div>
+              <div class="trip-card-footer">
                 <div class="trip-card-meta">
                   <span><CalendarDays size={15} />{trip.nights} nights</span>
                   <span><Users size={15} />{trip.people}</span>
-                  <div class="trip-card-totals">
+                </div>
+                <div class="trip-card-totals">
+                  <div class="trip-card-stat">
+                    <span class="trip-card-label">Total</span>
                     <strong>{money(trip.total, trip.currency)}</strong>
-                    {#if trip.net !== 0}
-                      <span
-                        class="trip-card-net"
-                        class:positive={trip.net > 0}
-                        class:negative={trip.net < 0}
-                      >
-                        {trip.net > 0 ? 'You receive' : 'You pay'}
-                        {money(trip.net, trip.currency)}
-                      </span>
-                    {/if}
                   </div>
+                  {#if trip.net !== 0}
+                    <div
+                      class="trip-card-stat trip-card-net"
+                      class:positive={trip.net > 0}
+                      class:negative={trip.net < 0}
+                    >
+                      <span class="trip-card-label">{trip.net > 0 ? 'You receive' : 'You pay'}</span
+                      >
+                      <strong>{money(trip.net, trip.currency)}</strong>
+                    </div>
+                  {/if}
                 </div>
               </div></a
             >{/each}

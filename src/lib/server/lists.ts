@@ -8,6 +8,27 @@ import type {
   ShoppingList
 } from '#lib/types.ts';
 
+function parseLegacyQuantity(raw: string): { amount: number; unit: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { amount: 1, unit: '' };
+  const match = trimmed.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (!match) return { amount: 1, unit: trimmed.slice(0, 20) };
+  const parsed = Number(match[1].replace(',', '.'));
+  const amount = Number.isFinite(parsed) && parsed > 0 && parsed <= 100_000 ? parsed : 1;
+  return { amount, unit: match[2].trim().slice(0, 20) };
+}
+
+export function parseItemAmount(value: unknown): number {
+  const text = String(value ?? '')
+    .trim()
+    .replace(',', '.');
+  if (!text) return 1;
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000)
+    throw new Error('Enter a quantity greater than zero.');
+  return Math.round(parsed * 1000) / 1000;
+}
+
 export function migrateLists(db: Database.Database) {
   db.exec(`
 CREATE TABLE IF NOT EXISTS shopping_lists (
@@ -22,6 +43,8 @@ CREATE TABLE IF NOT EXISTS shopping_items (
  list_id TEXT NOT NULL REFERENCES shopping_lists(id) ON DELETE CASCADE,
  title TEXT NOT NULL,
  quantity TEXT NOT NULL DEFAULT '',
+ amount REAL NOT NULL DEFAULT 1 CHECK(amount > 0),
+ unit TEXT NOT NULL DEFAULT '',
  bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS shopping_item_choices (
@@ -39,6 +62,26 @@ CREATE TABLE IF NOT EXISTS bring_items (
  done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1))
 );
 `);
+
+  const columns = db.prepare('PRAGMA table_info(shopping_items)').all() as { name: string }[];
+  const hasAmount = columns.some((column) => column.name === 'amount');
+  const hasUnit = columns.some((column) => column.name === 'unit');
+  if (!hasAmount || !hasUnit) {
+    db.transaction(() => {
+      if (!hasAmount)
+        db.exec('ALTER TABLE shopping_items ADD COLUMN amount REAL NOT NULL DEFAULT 1');
+      if (!hasUnit) db.exec("ALTER TABLE shopping_items ADD COLUMN unit TEXT NOT NULL DEFAULT ''");
+      const rows = db.prepare('SELECT id,quantity FROM shopping_items').all() as {
+        id: string;
+        quantity: string;
+      }[];
+      const update = db.prepare('UPDATE shopping_items SET amount=?,unit=? WHERE id=?');
+      for (const row of rows) {
+        const { amount, unit } = parseLegacyQuantity(row.quantity);
+        update.run(amount, unit, row.id);
+      }
+    })();
+  }
 }
 
 function assertMember(db: Database.Database, tripId: string, memberId: string) {
@@ -63,13 +106,14 @@ export function tripLists(
     .all(tripId) as { id: string; trip_id: string; name: string }[];
   const rawItems = db
     .prepare(
-      'SELECT id,list_id,title,quantity,bought FROM shopping_items WHERE trip_id=? ORDER BY rowid'
+      'SELECT id,list_id,title,amount,unit,bought FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
     list_id: string;
     title: string;
-    quantity: string;
+    amount: number;
+    unit: string;
     bought: number;
   }[];
   const rawChoices = db
@@ -96,7 +140,8 @@ export function tripLists(
       id: row.id,
       list_id: row.list_id,
       title: row.title,
-      quantity: row.quantity,
+      amount: row.amount,
+      unit: row.unit,
       bought: row.bought === 1,
       choices: choicesByItem.get(row.id) ?? []
     };
@@ -113,7 +158,7 @@ export function tripLists(
   const bringItems = (
     db
       .prepare(
-        'SELECT id,trip_id,member_id,title,quantity,done FROM bring_items WHERE trip_id=? ORDER BY rowid'
+        'SELECT id,trip_id,member_id,title,quantity,done FROM bring_items WHERE trip_id=? ORDER BY done ASC, rowid ASC'
       )
       .all(tripId) as {
       id: string;
@@ -160,27 +205,56 @@ export function deleteShoppingList(db: Database.Database, tripId: string, listId
 export function saveShoppingItem(
   db: Database.Database,
   tripId: string,
-  input: { id?: string; list_id: string; title: string; quantity: string }
+  input: { id?: string; list_id: string; title: string; amount: number; unit: string }
 ): string {
   assertList(db, tripId, input.list_id);
+  const amount = parseItemAmount(input.amount);
+  const unit = input.unit.trim().slice(0, 20);
   if (input.id) {
     const result = db
-      .prepare('UPDATE shopping_items SET list_id=?,title=?,quantity=? WHERE id=? AND trip_id=?')
-      .run(input.list_id, input.title, input.quantity, input.id, tripId);
+      .prepare(
+        'UPDATE shopping_items SET list_id=?,title=?,amount=?,unit=? WHERE id=? AND trip_id=?'
+      )
+      .run(input.list_id, input.title, amount, unit, input.id, tripId);
     if (!result.changes) throw new Error('Item not found.');
     return input.id;
   }
   const itemId = randomUUID();
   db.prepare(
-    'INSERT INTO shopping_items(id,trip_id,list_id,title,quantity,bought) VALUES(?,?,?,?,?,0)'
-  ).run(itemId, tripId, input.list_id, input.title, input.quantity);
+    'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,bought) VALUES(?,?,?,?,?,?,0)'
+  ).run(itemId, tripId, input.list_id, input.title, amount, unit);
   return itemId;
 }
 
-export function toggleShoppingItem(db: Database.Database, tripId: string, itemId: string) {
+export function updateShoppingItemQuantity(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  amount: number,
+  unit: string
+) {
+  const validAmount = parseItemAmount(amount);
+  const cleanUnit = unit.trim().slice(0, 20);
   const result = db
-    .prepare('UPDATE shopping_items SET bought=1-bought WHERE id=? AND trip_id=?')
-    .run(itemId, tripId);
+    .prepare('UPDATE shopping_items SET amount=?,unit=? WHERE id=? AND trip_id=?')
+    .run(validAmount, cleanUnit, itemId, tripId);
+  if (!result.changes) throw new Error('Item not found.');
+}
+
+export function toggleShoppingItem(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  bought?: boolean
+) {
+  const result =
+    bought === undefined
+      ? db
+          .prepare('UPDATE shopping_items SET bought=1-bought WHERE id=? AND trip_id=?')
+          .run(itemId, tripId)
+      : db
+          .prepare('UPDATE shopping_items SET bought=? WHERE id=? AND trip_id=?')
+          .run(Number(bought), itemId, tripId);
   if (!result.changes) throw new Error('Item not found.');
 }
 
@@ -231,10 +305,20 @@ export function saveBringItem(
   return itemId;
 }
 
-export function toggleBringItem(db: Database.Database, tripId: string, itemId: string) {
-  const result = db
-    .prepare('UPDATE bring_items SET done=1-done WHERE id=? AND trip_id=?')
-    .run(itemId, tripId);
+export function toggleBringItem(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  done?: boolean
+) {
+  const result =
+    done === undefined
+      ? db
+          .prepare('UPDATE bring_items SET done=1-done WHERE id=? AND trip_id=?')
+          .run(itemId, tripId)
+      : db
+          .prepare('UPDATE bring_items SET done=? WHERE id=? AND trip_id=?')
+          .run(Number(done), itemId, tripId);
   if (!result.changes) throw new Error('Item not found.');
 }
 
