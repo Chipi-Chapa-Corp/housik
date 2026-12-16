@@ -941,9 +941,14 @@ test('Leave trip confirmation, membership cleanup, ownership transfer, theme tog
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('.balance-plaque')).toHaveCSS('background-color', 'rgb(28, 31, 38)');
+  await expect(page.locator('.top-dock')).toHaveCSS('background-color', 'rgb(28, 31, 38)');
   await page.screenshot({ path: 'test-results/trip-home-dark.png', fullPage: true });
   await page.getByRole('button', { name: 'Switch to light theme' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('.balance-plaque')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.top-dock')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.balance-plaque')).toHaveCSS('color', 'rgb(22, 24, 28)');
 
   const outsiderContext = await browser.newContext();
   const guestOneContext = await browser.newContext();

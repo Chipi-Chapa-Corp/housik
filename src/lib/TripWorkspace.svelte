@@ -629,24 +629,26 @@
             </div>
           </header>
 
-          <section class="stats balance-plaque" aria-label="Trip totals">
-            <div class="stat plaque-primary">
-              <div class="stat-label">
-                {mine.net === 0 ? 'Settled' : mine.net > 0 ? 'You receive' : 'You pay'}
+          <div class="ticket-wrap">
+            <section class="stats balance-plaque" aria-label="Trip totals">
+              <div class="stat plaque-primary">
+                <div class="stat-label">
+                  {mine.net === 0 ? 'Settled' : mine.net > 0 ? 'You receive' : 'You pay'}
+                </div>
+                <strong class:positive={mine.net > 0} class:negative={mine.net < 0}
+                  >{money(mine.net)}</strong
+                >
               </div>
-              <strong class:positive={mine.net > 0} class:negative={mine.net < 0}
-                >{money(mine.net)}</strong
+              <div class="plaque-sep" aria-hidden="true"></div>
+              <div class="stat plaque-total">
+                <div class="stat-label">Total</div>
+                <strong>{money(total)}</strong>
+              </div>
+              <button class="btn-tactile balance-stat" onclick={() => setTab('settle')}
+                ><span>Settle</span><ArrowRight size={17} /></button
               >
-            </div>
-            <div class="plaque-sep" aria-hidden="true"></div>
-            <div class="stat plaque-total">
-              <div class="stat-label">Total</div>
-              <strong>{money(total)}</strong>
-            </div>
-            <button class="btn-tactile balance-stat" onclick={() => setTab('settle')}
-              ><span>Settle</span><ArrowRight size={17} /></button
-            >
-          </section>
+            </section>
+          </div>
 
           <div class="weather-barograph">
             <TripWeather

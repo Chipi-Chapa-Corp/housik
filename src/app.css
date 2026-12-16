@@ -16,20 +16,26 @@
   --line: #e4e4e0;
   --line-strong: #cfcfc9;
 
-  --plaque: #17191d;
-  --plaque-ink: #f4f5f7;
-  --plaque-muted: #aeb3be;
-  --plaque-sep: #333741;
+  --plaque: var(--surface);
+  --plaque-ink: var(--ink);
+  --plaque-muted: var(--ink-3);
+  --plaque-sep: var(--line-strong);
+  --plaque-border: var(--line);
+  --plaque-hover: rgba(22, 24, 28, 0.055);
+  --plaque-active-bg: var(--surface-sub);
+  --plaque-active-fg: var(--ink);
+  --plaque-pill-bg: var(--pill-0-bg);
+  --plaque-pill-fg: var(--pill-0-fg);
 
   --cta-bg: #17191d;
   --cta-bg-hover: #262a33;
   --cta-fg: #ffffff;
 
   --green: #0d7446;
-  --green-on-plaque: #4ade95;
+  --green-on-plaque: var(--green);
   --green-soft: #e6f5ec;
   --red: #be2631;
-  --red-on-plaque: #fb7185;
+  --red-on-plaque: var(--red);
   --red-soft: #fdeced;
   --amber: #935305;
   --amber-soft: #fef4e6;
@@ -43,7 +49,7 @@
 
   --shadow-sm: 0 1px 2px rgba(16, 18, 22, 0.05), 0 4px 12px rgba(16, 18, 22, 0.04);
   --shadow-md: 0 2px 6px rgba(16, 18, 22, 0.06), 0 14px 34px rgba(16, 18, 22, 0.08);
-  --shadow-dock: 0 8px 28px rgba(16, 18, 22, 0.14), 0 1px 2px rgba(16, 18, 22, 0.08);
+  --shadow-dock: 0 6px 24px rgba(16, 18, 22, 0.08), 0 1px 2px rgba(16, 18, 22, 0.05);
   --shadow-ticket: drop-shadow(0 1px 2px rgba(16, 18, 22, 0.05))
     drop-shadow(0 5px 14px rgba(16, 18, 22, 0.05));
   --shadow-paper: drop-shadow(0 2px 4px rgba(16, 18, 22, 0.05))
@@ -87,6 +93,12 @@
   --plaque-ink: #f4f5f7;
   --plaque-muted: #a6acb8;
   --plaque-sep: rgba(255, 255, 255, 0.12);
+  --plaque-border: rgba(255, 255, 255, 0.08);
+  --plaque-hover: rgba(255, 255, 255, 0.1);
+  --plaque-active-bg: #ffffff;
+  --plaque-active-fg: #16181c;
+  --plaque-pill-bg: rgba(255, 255, 255, 0.11);
+  --plaque-pill-fg: var(--plaque-ink);
 
   --cta-bg: #f2f3f5;
   --cta-bg-hover: #ffffff;
@@ -917,7 +929,7 @@ legend {
   color: var(--plaque-ink);
   border-radius: 999px;
   box-shadow: var(--shadow-dock);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--plaque-border);
 }
 
 .dock-back {
@@ -936,7 +948,7 @@ legend {
 }
 
 .dock-back:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--plaque-hover);
   color: var(--plaque-ink);
 }
 
@@ -972,12 +984,12 @@ legend {
 
 .dock-nav button:hover {
   color: var(--plaque-ink);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--plaque-hover);
 }
 
 .dock-nav button.active {
-  background: #ffffff;
-  color: #16181c;
+  background: var(--plaque-active-bg);
+  color: var(--plaque-active-fg);
   transition: none;
 }
 
@@ -1014,7 +1026,7 @@ legend {
 
 .dock-nav .slide-pill {
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--plaque-active-bg);
 }
 
 .nav-dot {
@@ -1039,13 +1051,13 @@ legend {
 }
 
 .top-dock .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--plaque-hover);
   color: var(--plaque-ink);
 }
 
 .top-dock .name-bubble {
-  background: rgba(255, 255, 255, 0.11);
-  color: var(--plaque-ink);
+  background: var(--plaque-pill-bg);
+  color: var(--plaque-pill-fg);
   font-size: 0.875rem;
 }
 
@@ -1210,7 +1222,6 @@ legend {
   border-radius: 22px;
   background: var(--plaque);
   color: var(--plaque-ink);
-  box-shadow: var(--shadow-md);
   -webkit-mask-image:
     radial-gradient(circle var(--notch) at 0 50%, transparent 98%, #000 100%),
     radial-gradient(circle var(--notch) at 100% 50%, transparent 98%, #000 100%);
@@ -1267,21 +1278,21 @@ legend {
   justify-content: center;
   gap: 8px;
   border-radius: 999px;
-  background: #ffffff;
-  color: #16181c;
+  background: var(--cta-bg);
+  color: var(--cta-fg);
   padding: 12px 22px;
   min-height: 46px;
   font-size: 0.9375rem;
   font-weight: 700;
   white-space: nowrap;
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.24);
+  box-shadow: var(--shadow-sm);
   transition:
     transform 0.18s var(--ease),
     background-color 0.18s var(--ease);
 }
 
 .btn-tactile:hover:not(:disabled) {
-  background: #f2f3f5;
+  background: var(--cta-bg-hover);
 }
 
 .btn-tactile:active:not(:disabled) {
@@ -2908,7 +2919,7 @@ dialog.flush .modal-header {
   inset: auto 20px 24px auto;
   margin: 0;
   padding: 12px 18px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--plaque-border);
   border-radius: 999px;
   background: var(--plaque);
   color: var(--plaque-ink);
@@ -3002,7 +3013,7 @@ dialog.flush .modal-header {
     background: var(--plaque);
     color: var(--plaque-muted);
     border-radius: 22px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--plaque-border);
     box-shadow: var(--shadow-dock);
   }
 
@@ -3032,8 +3043,8 @@ dialog.flush .modal-header {
   }
 
   .mobile-tabs button.active {
-    background: #ffffff;
-    color: #16181c;
+    background: var(--plaque-active-bg);
+    color: var(--plaque-active-fg);
     transition: none;
   }
 
@@ -3045,7 +3056,7 @@ dialog.flush .modal-header {
 
   .mobile-tabs .slide-pill {
     border-radius: 16px;
-    background: #ffffff;
+    background: var(--plaque-active-bg);
   }
 
   .mobile-tabs .nav-dot {
