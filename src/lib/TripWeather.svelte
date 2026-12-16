@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { ArrowUpRight, CloudSun, Droplet, Info, Moon, Snowflake, Sun } from '@lucide/svelte';
+  import {
+    ArrowUpRight,
+    CloudSun,
+    Droplet,
+    History,
+    Info,
+    Moon,
+    Snowflake,
+    Sun
+  } from '@lucide/svelte';
   import WeatherIcon from './WeatherIcon.svelte';
   import { weatherChart } from './weatherChart';
   import type { PageData } from '../routes/trip/[id]/$types';
@@ -122,7 +131,8 @@
           </p>
           {#if readings.some((r) => r.historical.length)}
             <p>
-              Purple dates use {report.lastYear - 9}–{report.lastYear} averages until forecasts arrive.
+              Dates marked <History size={15} /> use {report.lastYear - 9}–{report.lastYear} averages
+              where forecasts are unavailable.
             </p>
           {/if}
           <p>
@@ -144,7 +154,7 @@
             >
           </div>
           <div class="scroll">
-            <div class="plot" class:long style:--days={graph.columns.length}>
+            <div class="plot" style:--days={graph.columns.length}>
               <svg
                 class="curves"
                 aria-hidden="true"
@@ -165,18 +175,21 @@
                 {#each graph.columns as { date, day, night } (date)}
                   {@const dy = day?.y ?? 0}
                   {@const ny = night?.y ?? 80}
+                  {@const average = day?.historical.length || night?.historical.length}
                   <li
                     class:equal={day?.y != null && day.y === night?.y}
                     class:warmer-night={dy > ny}
                     style:--upper={Math.min(dy, ny)}
                     style:--lower={Math.max(dy, ny)}
                   >
-                    <time
-                      datetime={date}
-                      class:average={day?.historical.length || night?.historical.length}
-                      title={fullDate.format(Date.parse(date))}
-                      >{(long ? fullDate : shortDate).format(Date.parse(date))}</time
-                    >
+                    <time datetime={date} class:average title={fullDate.format(Date.parse(date))}>
+                      {(long ? fullDate : shortDate).format(Date.parse(date))}
+                      {#if average}<History
+                          size={14}
+                          role="img"
+                          aria-label="Includes 10-year averages"
+                        />{/if}
+                    </time>
                     {#if day}{@render reading(day, false)}{/if}
                     {#if night}
                       {@render reading(night, true)}
@@ -282,6 +295,10 @@
   p {
     margin-top: 12px;
   }
+  p :global(.lucide-history) {
+    vertical-align: -2px;
+    color: #594979;
+  }
   p a {
     text-decoration: underline;
   }
@@ -293,26 +310,29 @@
   }
   .plot {
     position: relative;
-    min-width: calc(var(--days) * 90px);
-  }
-  .plot.long {
-    min-width: calc(var(--days) * 130px);
+    width: max-content;
+    min-width: 100%;
   }
   ol {
     display: grid;
-    grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+    grid-template-columns: repeat(var(--days), 1fr);
     list-style: none;
     padding: 0;
     margin: 0;
   }
   li {
     position: relative;
+    min-width: 90px;
     display: grid;
     justify-items: center;
     grid-template-rows: 24px var(--conditions) calc(72px + var(--range)) var(--conditions);
     scroll-snap-align: start;
   }
   time {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding-inline: 5px;
     font-weight: 540;
     line-height: 24px;
     white-space: nowrap;
@@ -388,6 +408,11 @@
   .equal .night .point {
     clip-path: inset(50% 0 0);
   }
+  .equal .night strong {
+    width: 0;
+    height: 0;
+    overflow: hidden;
+  }
   .warmer-night .reading:not(.night) strong {
     color: #a55e00;
   }
@@ -437,11 +462,8 @@
         transparent
       );
     }
-    .plot {
-      min-width: calc(var(--days) * 80px);
-    }
-    .plot.long {
-      min-width: calc(var(--days) * 110px);
+    li {
+      min-width: 80px;
     }
     .reading :global(svg[role='img']) {
       width: 38px;

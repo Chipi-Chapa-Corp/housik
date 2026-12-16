@@ -61,6 +61,15 @@ test('trip weather distinguishes the forecast from typical weather, including de
   await expect(page.getByText('Saved', { exact: true })).toBeHidden();
   const bounds = async (item: typeof day) => (await item.boundingBox())!;
   async function checkChart() {
+    const history = 'Includes 10-year averages';
+    await expect(days.first().getByLabel(history)).toHaveCount(0);
+    await expect(days.nth(1).getByLabel(history)).toBeInViewport();
+    await expect(days.getByLabel(history)).toHaveCount(5);
+    await expect(day.nth(2).getByText('-9°C')).toBeVisible();
+    await expect(night.nth(2).getByText('-9°C')).toBeHidden();
+    await expect(night.nth(2).getByRole('img', { name: 'Snow', exact: true })).toBeVisible();
+    await expect(night.nth(2).getByText(/\d+%/)).toBeVisible();
+    await expect(night.nth(3).getByText('-9°C')).toBeVisible();
     const noon = await bounds(day.first());
     const overnight = await bounds(night.first());
     expect(noon.x + noon.width / 2).toBeCloseTo(overnight.x + overnight.width / 2, 0);

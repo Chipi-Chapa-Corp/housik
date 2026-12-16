@@ -81,7 +81,7 @@ const provider = createServer(async (request, response) => {
           snowfall: time.map((_, i) => (archive && i % 24 === 3 ? 0.7 : 0)),
           apparent_temperature: time.map((_, i) => {
             if (archive) return i % 24 === 3 ? -9 : 18;
-            return (i % 24 === 3 ? [-3, -6, -8, -4] : [-3, 0, 5, 2])[Math.floor(i / 24)];
+            return (i % 24 === 3 ? [-3, -6, -8, -4] : [-3, 0, 5, -9])[Math.floor(i / 24)];
           }),
           ...(archive
             ? { precipitation: time.map((_, i) => (Math.floor(i / 24) % 4 === 0 ? 1 : 0)) }
