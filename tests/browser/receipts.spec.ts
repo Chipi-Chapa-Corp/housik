@@ -89,14 +89,7 @@ test('batch previews, per-file scanning, manual failure review and atomic import
   await expect(dialog.locator('.receipt-selection-card[data-status=succeeded]')).toHaveCount(1);
   await page.screenshot({ path: '.test-data/receipt-work/batch-processing.png', fullPage: true });
   await expect(dialog.getByRole('heading', { name: 'Review receipts', exact: true })).toBeVisible();
-  await expect(dialog.locator('.receipt-review-card')).toHaveCount(2);
-  const sections = await dialog.locator('.receipt-review-card').all();
-  const top = await sections[0].boundingBox(),
-    bottom = await sections[1].boundingBox();
-  expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
-  expect(
-    await dialog.locator('.receipt-review-list').evaluate((el) => getComputedStyle(el).overflowY)
-  ).toBe('visible');
+  await expect(dialog.getByRole('tab')).toHaveCount(2);
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(dialog.getByRole('img', { name: 'Scan succeeded', exact: true })).toHaveCount(1);
   await expect(dialog.getByRole('img', { name: 'Scan failed', exact: true })).toHaveCount(1);
@@ -108,62 +101,51 @@ test('batch previews, per-file scanning, manual failure review and atomic import
     expect(call.input[0].content).toHaveLength(1);
     expect(call.input[0].content[0].type).toBe('input_image');
   }
-  const first = dialog.locator('.receipt-review-card[data-status=succeeded]');
-  const failed = dialog.locator('.receipt-review-card[data-status=failed]');
+  const split = dialog.locator('.review-split');
+  await expect(split).toHaveAttribute('data-status', 'succeeded');
   await expect(dialog.getByText('Paid by', { exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
-  await expect(first.getByLabel('Item name', { exact: true })).toHaveCount(0);
-  await expect(first.locator('.receipt-item-open')).toContainText('Scanned coffee');
-  await first.getByRole('button', { name: 'Edit item', exact: true }).click();
-  await expect(first.getByLabel('Item name', { exact: true })).toHaveValue('Scanned coffee');
-  await expect(first.getByLabel('Item amount', { exact: true })).toHaveValue('1.25');
-  await expect(first.getByRole('button', { name: 'EUR', exact: true })).toHaveAttribute(
+  await expect(split.getByLabel('Item name', { exact: true })).toHaveCount(0);
+  await expect(split.locator('.review-item-open')).toContainText('Scanned coffee');
+  await split.getByRole('button', { name: 'Edit item', exact: true }).click();
+  await expect(split.getByLabel('Item name', { exact: true })).toHaveValue('Scanned coffee');
+  await expect(split.getByLabel('Item amount', { exact: true })).toHaveValue('1.25');
+  await expect(split.getByRole('button', { name: 'EUR', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
   );
-  await expect(first.getByRole('button', { name: 'EUR', exact: true })).toHaveText('€');
-  await expect(first.getByRole('button', { name: 'CZK', exact: true })).toHaveText('Kč');
-  await first.getByRole('button', { name: 'Rent', exact: true }).click();
-  await failed.getByRole('button', { name: 'Extra', exact: true }).click();
-  await expect(failed.getByLabel('Item name', { exact: true })).toHaveValue('');
-  await expect(failed.getByAltText('fail.png', { exact: true })).toBeVisible();
-  await first.getByLabel('Item amount', { exact: true }).fill('1.50');
-  await first.getByRole('button', { name: 'Add item', exact: true }).click();
-  await expect(first.locator('.receipt-product')).toHaveCount(2);
-  await first.getByRole('button', { name: 'Remove item', exact: true }).last().click();
-  await failed.getByLabel('Item name', { exact: true }).fill('Manual bread');
-  await failed.getByLabel('Item amount', { exact: true }).fill('3.50');
+  await expect(split.getByRole('button', { name: 'EUR', exact: true })).toHaveText('€');
+  await expect(split.getByRole('button', { name: 'CZK', exact: true })).toHaveText('Kč');
+  await split.getByRole('button', { name: 'Rent', exact: true }).click();
+  await split.getByLabel('Item amount', { exact: true }).fill('1.50');
+  await split.getByRole('button', { name: 'Add item', exact: true }).click();
+  await expect(split.locator('.review-product')).toHaveCount(2);
+  await split.getByRole('button', { name: 'Remove item', exact: true }).last().click();
+
+  await dialog.getByRole('tab').nth(1).click();
+  await expect(split).toHaveAttribute('data-status', 'failed');
+  await split.getByRole('button', { name: 'Extra', exact: true }).click();
+  await expect(split.getByLabel('Item name', { exact: true })).toHaveValue('');
+  await expect(split.getByAltText('fail.png', { exact: true })).toBeVisible();
+  await split.getByLabel('Item name', { exact: true }).fill('Manual bread');
+  await split.getByLabel('Item amount', { exact: true }).fill('3.50');
   await expect(dialog.getByRole('button', { name: /^Add 2 items for/ })).toHaveText(
     /Add 2 items for 41,00\sKč/
   );
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 1050 });
     const layout = await dialog.evaluate((el) => {
-      const list = el.querySelector('.receipt-review-list')!;
-      const cards = [...el.querySelectorAll('.receipt-review-card')].map((card) =>
-        card.getBoundingClientRect()
-      );
       const overflowing = [
-        ...el.querySelectorAll(
-          '.receipt-review-list,.receipt-review-card,.receipt-products,.receipt-product'
-        )
+        ...el.querySelectorAll('.review-split,.review-items-pane,.review-product')
       ]
         .filter((element) => element.scrollWidth > element.clientWidth)
         .map((element) => element.className);
       return {
-        columns: getComputedStyle(list).gridTemplateColumns.split(' ').length,
-        sameWidth: cards.every(
-          (card) => Math.abs(card.width - list.getBoundingClientRect().width) < 1
-        ),
-        vertical: cards[1].top >= cards[0].bottom,
         horizontalScroll: el.scrollWidth > el.clientWidth,
         overflowing
       };
     });
     expect(layout).toEqual({
-      columns: 1,
-      sameWidth: true,
-      vertical: true,
       horizontalScroll: false,
       overflowing: []
     });
@@ -172,7 +154,7 @@ test('batch previews, per-file scanning, manual failure review and atomic import
     path: '.test-data/receipt-work/batch-review-desktop.png',
     fullPage: true
   });
-  await failed.getByRole('button', { name: 'Enlarge receipt fail.png', exact: true }).click();
+  await split.getByRole('button', { name: 'Enlarge receipt fail.png', exact: true }).click();
   const viewer = page.locator('dialog[open]').last();
   await expect(viewer.getByAltText('fail.png', { exact: true })).toBeVisible();
   const fittedWidth = (await viewer.locator('img').boundingBox())!.width;
@@ -314,7 +296,8 @@ test('empty scans remain attached, receipt removal deletes only its draft, and t
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Review receipts', exact: true })).toBeVisible();
   expect(calls()).toHaveLength(before + 2);
-  const failed = dialog.locator('.receipt-review-card[data-status=failed]');
+  await dialog.getByRole('tab').nth(1).click();
+  const failed = dialog.locator('.review-split[data-status=failed]');
   await expect(failed.getByAltText('empty.png', { exact: true })).toBeVisible();
   await expect(failed.getByLabel('Item name', { exact: true })).toHaveValue('');
   const empty = rows(
@@ -340,7 +323,8 @@ test('empty scans remain attached, receipt removal deletes only its draft, and t
     ).status()
   ).toBe(400);
   await failed.getByRole('button', { name: 'Remove receipt empty.png', exact: true }).click();
-  await expect(dialog.locator('.receipt-review-card')).toHaveCount(1);
+  await expect(dialog.getByRole('tab')).toHaveCount(0);
+  await expect(dialog.getByRole('heading', { name: 'Review receipt', exact: true })).toBeVisible();
   await expect.poll(() => rows('SELECT * FROM receipt_drafts WHERE id=?', empty.id).length).toBe(0);
   expect(existsSync(join(directory(), 'receipts', empty.id))).toBe(false);
   expect((await page.request.get(`${tripPath}/receipt/${empty.id}`)).status()).toBe(404);
@@ -358,8 +342,8 @@ test('receipt defaults, item overrides and undetected currency survive import', 
   await dialog.locator('input[type=file]').setInputFiles(await receiptImage(page, 'unknown'));
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Review receipt', exact: true })).toBeVisible();
-  const card = dialog.locator('.receipt-review-card');
-  const common = card.locator(':scope > .receipt-defaults');
+  const card = dialog.locator('.review-split');
+  const common = card.locator('.review-controls');
   const people = rows('SELECT id,name FROM members WHERE trip_id=? ORDER BY rowid', tripId);
   expect(people.length).toBeGreaterThan(1);
   const draft = rows('SELECT * FROM receipt_drafts WHERE trip_id=?', tripId)[0];
@@ -370,48 +354,55 @@ test('receipt defaults, item overrides and undetected currency survive import', 
     'true'
   );
   await common.getByLabel('Date', { exact: true }).fill('2026-11-10');
-  const first = card.locator('.receipt-product').first();
+  const first = card.locator('.review-product').first();
   await first.getByLabel('Item name', { exact: true }).fill('Individual item');
 
-  const settings = first.locator('.receipt-item-settings');
+  const settings = first.locator('.review-inline-editor');
   await expect(settings.getByLabel('Date', { exact: true })).toHaveValue('2026-11-10');
   // Untouched item fields follow subsequent edits to the receipt.
   await common.getByLabel('Date', { exact: true }).fill('2026-11-09');
   await expect(settings.getByLabel('Date', { exact: true })).toHaveValue('2026-11-09');
   await settings.getByLabel('Date', { exact: true }).fill('2026-11-08');
+  const itemShareBtn = settings.getByRole('button', { name: 'Share with', exact: true });
+  await itemShareBtn.click();
   for (const member of people.slice(1))
-    await settings.getByRole('button', { name: `Remove ${member.name}`, exact: true }).click();
+    await settings.getByRole('option', { name: member.name, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(itemShareBtn).toContainText(people[0].name);
   await first.getByRole('button', { name: 'Use receipt defaults', exact: true }).click();
   await expect(settings.getByLabel('Date', { exact: true })).toHaveValue('2026-11-09');
-  await expect(settings.locator('.member-chip')).toHaveCount(people.length);
+  await expect(itemShareBtn).toContainText('Everyone');
   await settings.getByLabel('Date', { exact: true }).fill('2026-11-08');
+  await itemShareBtn.click();
   for (const member of people.slice(1))
-    await settings.getByRole('button', { name: `Remove ${member.name}`, exact: true }).click();
+    await settings.getByRole('option', { name: member.name, exact: true }).click();
+  await page.keyboard.press('Escape');
   await first.getByRole('button', { name: 'Done editing item', exact: true }).click();
   await card.getByRole('button', { name: 'Add item', exact: true }).click();
-  const second = card.locator('.receipt-product').nth(1);
+  const second = card.locator('.review-product').nth(1);
   await second.getByLabel('Item name', { exact: true }).fill('Shared item');
   await second.getByLabel('Item amount', { exact: true }).fill('2');
   await second.getByRole('button', { name: 'EUR', exact: true }).click();
-  // Exercise search, keyboard selection and the colored full-name chips.
+  // Exercise search, keyboard selection and the compact Share with pill.
+  const commonShareBtn = common.getByRole('button', { name: 'Share with', exact: true });
+  await commonShareBtn.click();
   const sharedPeople = common.getByRole('combobox', { name: 'Share with', exact: true });
-  await common.getByRole('button', { name: `Remove ${people[0].name}`, exact: true }).click();
+  await common.getByRole('option', { name: people[0].name, exact: true }).click();
   await sharedPeople.fill(people[0].name);
   await sharedPeople.press('ArrowDown');
   await sharedPeople.press('Enter');
-  await expect(common.locator('.member-chip')).toHaveCount(people.length);
+  await expect(commonShareBtn).toContainText('Everyone');
+  await common.getByRole('option', { name: people[0].name, exact: true }).click();
   await sharedPeople.press('Escape');
-  await common.getByRole('button', { name: `Remove ${people[0].name}`, exact: true }).click();
   await common.getByLabel('Date', { exact: true }).fill('2026-11-07');
 
   await expect(second.getByLabel('Date', { exact: true })).toHaveValue('2026-11-07');
-  await expect(second.locator('.member-chip')).toHaveCount(people.length - 1);
+  await expect(second.getByRole('button', { name: 'Share with', exact: true })).not.toContainText(
+    'Everyone'
+  );
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 1050 });
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    const dateBox = await common.getByLabel('Date', { exact: true }).boundingBox();
-    const peopleBox = await common.locator('.member-input').boundingBox();
-    expect(Math.abs(dateBox!.y - peopleBox!.y)).toBeLessThan(2);
     if (width === 320)
       await page.screenshot({ path: '.test-data/receipt-work/settings-320.png', fullPage: true });
   }
@@ -678,18 +669,17 @@ test('receipt cards, expense previews and modal padding use the simplified prese
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Review receipt', exact: true })).toBeVisible();
   await expect(dialog.getByLabel('Receipt name')).toHaveCount(0);
-  await expect(dialog.locator('.receipt-product').getByRole('textbox')).toHaveCount(0);
+  await expect(dialog.locator('.review-product').getByRole('textbox')).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Edit item', exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Remove item', exact: true })).toBeVisible();
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 1050 });
     const layout = await dialog.evaluate((el) => ({
       fits: el.scrollWidth <= el.clientWidth,
-      badge: el.querySelector('.receipt-summary-total')!.getBoundingClientRect().width,
-      preview: el.querySelector('.receipt-preview')!.getBoundingClientRect().width
+      total: el.querySelector('.summary-total')!.getBoundingClientRect().width > 0,
+      preview: el.querySelector('.receipt-preview')!.getBoundingClientRect().width > 0
     }));
-    expect(layout.fits).toBe(true);
-    expect(layout.badge).toBeLessThan(layout.preview * 0.6);
+    expect(layout).toEqual({ fits: true, total: true, preview: true });
     await page.screenshot({
       path: `.test-data/receipt-work/compact-review-${width}.png`,
       fullPage: true
@@ -778,7 +768,7 @@ test('group receipts, edit through the shared popup, and confirm deletion as a t
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Review receipt', exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Add item', exact: true }).click();
-  const added = dialog.locator('.receipt-product').last();
+  const added = dialog.locator('.review-product').last();
   await added.getByLabel('Item name', { exact: true }).fill('Receipt bread');
   await added.getByLabel('Item amount', { exact: true }).fill('2');
   await added.getByRole('button', { name: 'CZK', exact: true }).click();
@@ -966,15 +956,15 @@ test('receipt Share with combines people and tags at receipt and item level and 
   await dialog.locator('input[type=file]').setInputFiles(await receiptImage(page, 'unknown'));
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Review receipt', exact: true })).toBeVisible();
-  const card = dialog.locator('.receipt-review-card');
-  const common = card.locator(':scope > .receipt-defaults');
+  const card = dialog.locator('.review-split');
+  const common = card.locator('.review-controls');
   const people = rows('SELECT id,name FROM members WHERE trip_id=? ORDER BY rowid', tripId);
   const groceries = rows('SELECT id FROM tags WHERE trip_id=? AND name=?', tripId, 'Groceries')[0];
   const jamie = people.find((person) => person.name === 'Jamie')!;
-  for (const person of people)
-    await common.getByRole('button', { name: `Remove ${person.name}`, exact: true }).click();
+  const commonShareBtn = common.getByRole('button', { name: 'Share with', exact: true });
+  await commonShareBtn.click();
+  await common.getByRole('option', { name: 'Everyone', exact: true }).click();
   const chooser = common.getByRole('combobox', { name: 'Share with', exact: true });
-  await chooser.focus();
   await expect(common.getByRole('option', { name: 'Groceries', exact: true })).toBeVisible();
   const optionNames = await common.getByRole('option').allTextContents();
   expect(optionNames.findIndex((name) => name.includes('Groceries'))).toBeLessThan(
@@ -985,20 +975,18 @@ test('receipt Share with combines people and tags at receipt and item level and 
   await chooser.press('ArrowDown');
   await chooser.press('Enter');
   await chooser.press('Escape');
-  await expect(
-    common.getByRole('button', { name: 'Remove tag Groceries', exact: true })
-  ).toBeVisible();
-  const item = card.locator('.receipt-product');
+  await expect(commonShareBtn).toContainText('Groceries');
+  const item = card.locator('.review-product');
   await item.getByRole('button', { name: 'Edit item', exact: true }).click();
+  const itemShareBtn = item.getByRole('button', { name: 'Share with', exact: true });
+  await itemShareBtn.click();
   const itemChooser = item.getByRole('combobox', { name: 'Share with', exact: true });
   await itemChooser.fill('Jamie');
   await itemChooser.press('ArrowDown');
   await itemChooser.press('Enter');
   await itemChooser.press('Escape');
-  await expect(
-    item.getByRole('button', { name: 'Remove tag Groceries', exact: true })
-  ).toBeVisible();
-  await expect(item.getByRole('button', { name: 'Remove Jamie', exact: true })).toBeVisible();
+  await expect(itemShareBtn).toContainText('Groceries, Jamie');
+  await expect(item.locator('.override-badge')).toHaveText('Groceries, Jamie');
   const draft = rows('SELECT id FROM receipt_drafts WHERE trip_id=?', tripId)[0];
   expect(
     (

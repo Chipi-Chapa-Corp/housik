@@ -5,7 +5,9 @@
     open = $bindable(false),
     title,
     children,
+    headerExtra,
     wide = false,
+    flush = false,
     variant = 'default',
     width,
     onClose
@@ -13,7 +15,9 @@
     open?: boolean;
     title: string;
     children: Snippet;
+    headerExtra?: Snippet;
     wide?: boolean;
+    flush?: boolean;
     variant?: 'default' | 'receipt' | 'surface';
     width?: string;
     onClose?: () => void;
@@ -33,6 +37,7 @@
 <dialog
   bind:this={dialog}
   class:wide
+  class:flush
   data-variant={variant}
   style:width
   onclose={() => {
@@ -58,7 +63,10 @@
 >
   <div class="modal-scroll native-scroll">
     <div class="modal-header">
-      <h2>{title}</h2>
+      <div class="modal-header-main">
+        <h2>{title}</h2>
+        {#if headerExtra}{@render headerExtra()}{/if}
+      </div>
       <button class="icon-btn" type="button" aria-label="Close" onclick={dismiss}
         ><X size={20} /></button
       >

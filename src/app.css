@@ -2250,6 +2250,29 @@ dialog[data-variant='receipt'] .modal-scroll {
   margin-bottom: 20px;
 }
 
+.modal-header-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+dialog.flush .modal-scroll {
+  padding: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.flush .modal-header {
+  margin-bottom: 0;
+  padding: 15px 18px 15px 22px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
 .modal-header h2 {
   font-size: 1.375rem;
   line-height: 1.15;
