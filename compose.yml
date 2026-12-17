@@ -8,8 +8,11 @@ services:
     restart: unless-stopped
     ports:
       - '${HOUSIK_BIND:-127.0.0.1}:${HOUSIK_PORT:-4827}:3000'
+      - '${HOUSIK_BIND:-127.0.0.1}:${HOUSIK_MCP_PORT:-4828}:3001'
     environment:
       ORIGIN: '${ORIGIN:-http://localhost:4827}'
+      MCP_HOST: '0.0.0.0'
+      MCP_PORT: '3001'
       GOOGLE_PHOTOS_CLIENT_ID: '${GOOGLE_PHOTOS_CLIENT_ID:-}'
       GOOGLE_PHOTOS_CLIENT_SECRET: '${GOOGLE_PHOTOS_CLIENT_SECRET:-}'
       TELEGRAM_CLIENT_ID: '${TELEGRAM_CLIENT_ID:-}'

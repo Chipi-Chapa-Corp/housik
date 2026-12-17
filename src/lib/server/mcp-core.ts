@@ -1,0 +1,2257 @@
+import { randomUUID } from 'node:crypto';
+import {
+  createServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse
+} from 'node:http';
+import type Database from 'better-sqlite3';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  type CallToolResult,
+  type Tool
+} from '@modelcontextprotocol/sdk/types.js';
+import { departureDate, tripNights, validDate } from '#lib/dates.ts';
+import { allocate, balances, settlementProgress } from '#lib/money.ts';
+import type { Expense, Member, Payment, Tag } from '#lib/types.ts';
+import {
+  addBringItems,
+  claimBringItem,
+  deleteBringItem,
+  deleteShoppingItem,
+  deleteShoppingList,
+  parseBringCount,
+  parseItemAmount,
+  parseShoppingSubItems,
+  saveBringItem,
+  saveShoppingItem,
+  saveShoppingList,
+  saveShoppingSubItems,
+  setShoppingItemChoice,
+  toggleBringItem,
+  toggleShoppingItem,
+  toggleShoppingSubItem,
+  tripLists,
+  updateShoppingItemQuantity,
+  updateShoppingSubItemQuantity
+} from './lists.ts';
+
+export type AmountInputFn = (
+  value: unknown,
+  currency?: unknown,
+  nights?: number
+) => Promise<{
+  amount: number;
+  input_amount: number;
+  input_currency: 'CZK' | 'EUR';
+}>;
+
+export type ConvertInputFn = (
+  value: unknown,
+  currency?: unknown,
+  nights?: number
+) => Promise<number>;
+
+export type HousikMcpDeps = {
+  db: Database.Database;
+  amountInput: AmountInputFn;
+  convertInput: ConvertInputFn;
+  readReceiptFile: (tripId: string, receiptId: string) => Promise<Buffer>;
+  deleteReceipt: (tripId: string, receiptId: string) => Promise<void>;
+  resolveMapLocationUrl: (raw: string) => Promise<string>;
+  now?: () => Date;
+};
+
+type UserRow = {
+  id: string;
+  username: string;
+  name: string;
+  telegram_id: string;
+};
+
+type TripRow = {
+  id: string;
+  name: string;
+  owner_id: string;
+  house: string;
+  start: string;
+  nights: number;
+  currency: string;
+  posting_url: string;
+  location_url: string;
+  location_resolved_url: string;
+  address: string;
+};
+
+type ReceiptRow = {
+  id: string;
+  trip_id: string;
+  uploader_id: string;
+  filename: string;
+  mime: string;
+  merchant: string;
+  created: string;
+};
+
+type TripContext = {
+  user: UserRow;
+  trip: TripRow;
+  memberId: string | null;
+  role: 'owner' | 'guest';
+};
+
+type JsonObject = Record<string, unknown>;
+
+const AUTH_PROPERTIES = {
+  telegramUserId: {
+    type: 'integer',
+    description: 'Authenticated Telegram user ID (injected by the client).'
+  },
+  allowedTripIds: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Trip IDs opted-in for this chat (injected by the client).'
+  }
+} as const;
+
+const TRIP_ID_PROPERTY = {
+  tripId: {
+    type: 'string',
+    description: 'Trip ID. Optional when only one enabled trip is accessible.'
+  }
+} as const;
+
+function schema(
+  properties: Record<string, unknown>,
+  required: string[] = [],
+  includeTripId = true
+): Tool['inputSchema'] {
+  return {
+    type: 'object',
+    properties: {
+      ...AUTH_PROPERTIES,
+      ...(includeTripId ? TRIP_ID_PROPERTY : {}),
+      ...properties
+    },
+    required: ['telegramUserId', ...required]
+  };
+}
+
+export const HOUSIK_MCP_TOOLS: Tool[] = [
+  {
+    name: 'list_trips',
+    description: 'List Housik trips accessible to the authenticated Telegram user.',
+    inputSchema: schema({}, [], false)
+  },
+  {
+    name: 'get_trip',
+    description:
+      'Get full trip overview: details, members, tags, current user identity, balances, unpaid transfers, and counts.',
+    inputSchema: schema({})
+  },
+  {
+    name: 'update_trip_settings',
+    description: 'Update trip metadata (omitted fields stay unchanged).',
+    inputSchema: schema({
+      name: { type: 'string', description: 'Trip name (max 60 chars).' },
+      house: { type: 'string', description: 'House or accommodation name (max 100 chars).' },
+      start: { type: 'string', description: 'Arrival date in YYYY-MM-DD format.' },
+      departure: { type: 'string', description: 'Departure date in YYYY-MM-DD format.' },
+      address: { type: 'string', description: 'Address (max 300 chars).' },
+      postingUrl: { type: 'string', description: 'Listing URL (http/https or empty string).' },
+      locationUrl: { type: 'string', description: 'Map link (http/https or empty string).' }
+    })
+  },
+  {
+    name: 'add_member',
+    description: 'Add an invited placeholder member to the trip by display name.',
+    inputSchema: schema(
+      {
+        name: { type: 'string', description: 'Member name (1-20 chars).' }
+      },
+      ['name']
+    )
+  },
+  {
+    name: 'save_tag',
+    description: 'Create a new member tag or update an existing tag.',
+    inputSchema: schema(
+      {
+        tagId: { type: 'string', description: 'Existing tag ID to edit; omit to create.' },
+        name: { type: 'string', description: 'Tag name (1-40 chars).' },
+        memberIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Member IDs included in this tag.'
+        }
+      },
+      ['name', 'memberIds']
+    )
+  },
+  {
+    name: 'delete_tag',
+    description: 'Delete a tag from the trip.',
+    inputSchema: schema(
+      {
+        tagId: { type: 'string', description: 'Tag ID to delete.' }
+      },
+      ['tagId']
+    )
+  },
+  {
+    name: 'get_lists',
+    description:
+      'Get all shopping lists (with items, quantities, compound sub-item ingredients, bought state, and member choices) and bring items.',
+    inputSchema: schema({})
+  },
+  {
+    name: 'save_shopping_list',
+    description: 'Create a new shopping list or rename an existing shopping list.',
+    inputSchema: schema(
+      {
+        listId: { type: 'string', description: 'Existing list ID to rename; omit to create.' },
+        name: { type: 'string', description: 'Shopping list name (1-40 chars).' }
+      },
+      ['name']
+    )
+  },
+  {
+    name: 'delete_shopping_list',
+    description: 'Delete a shopping list and all of its items.',
+    inputSchema: schema(
+      {
+        listId: { type: 'string', description: 'Shopping list ID to delete.' }
+      },
+      ['listId']
+    )
+  },
+  {
+    name: 'save_shopping_item',
+    description:
+      'Add a shopping item or update an existing item (including optional compound sub-item ingredients).',
+    inputSchema: schema({
+      itemId: { type: 'string', description: 'Existing item ID to edit; omit to add a new item.' },
+      listId: {
+        type: 'string',
+        description:
+          'Target shopping list ID (required when creating; optional when moving/editing).'
+      },
+      title: { type: 'string', description: 'Item name (1-100 chars; required when creating).' },
+      amount: { type: 'number', description: 'Positive quantity (default 1 when creating).' },
+      unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
+      subItems: {
+        type: 'array',
+        description:
+          'Optional full list of compound ingredients (replaces existing sub-items when provided). Pass [] to clear.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            title: { type: 'string' },
+            amount: { type: 'number' },
+            unit: { type: 'string' },
+            bought: { type: 'boolean' }
+          },
+          required: ['title', 'amount']
+        }
+      }
+    })
+  },
+  {
+    name: 'update_shopping_item_quantity',
+    description: 'Update the quantity (and optionally unit) of a shopping item or sub-item.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Shopping item ID (provide itemId or subItemId).' },
+        subItemId: {
+          type: 'string',
+          description: 'Compound sub-item ID (provide itemId or subItemId).'
+        },
+        amount: { type: 'number', description: 'New positive quantity.' },
+        unit: { type: 'string', description: 'Optional new unit (preserves existing if omitted).' }
+      },
+      ['amount']
+    )
+  },
+  {
+    name: 'toggle_shopping_item',
+    description: 'Mark a shopping item or sub-item as bought or unbought.',
+    inputSchema: schema({
+      itemId: { type: 'string', description: 'Shopping item ID (provide itemId or subItemId).' },
+      subItemId: {
+        type: 'string',
+        description: 'Compound sub-item ID (provide itemId or subItemId).'
+      },
+      bought: { type: 'boolean', description: 'Target bought state; toggles if omitted.' }
+    })
+  },
+  {
+    name: 'set_shopping_item_choice',
+    description: 'Set the current authenticated user’s split choice on a shopping item.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Shopping item ID.' },
+        mode: {
+          type: 'string',
+          enum: ['share', 'exclude', 'full'],
+          description: 'share (default), exclude (opt out), or full (cover whole item).'
+        }
+      },
+      ['itemId', 'mode']
+    )
+  },
+  {
+    name: 'delete_shopping_item',
+    description: 'Delete a shopping item.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Shopping item ID to delete.' }
+      },
+      ['itemId']
+    )
+  },
+  {
+    name: 'save_bring_item',
+    description:
+      'Add one or more bring-list items (optionally for everyone or count copies) or edit an existing bring item.',
+    inputSchema: schema({
+      itemId: { type: 'string', description: 'Existing bring item ID to edit; omit to create.' },
+      title: { type: 'string', description: 'Item name (1-100 chars; required when creating).' },
+      quantity: { type: 'string', description: 'Quantity text (max 40 chars).' },
+      memberId: {
+        type: ['string', 'null'],
+        description: 'Assigned member ID, or null for unassigned.'
+      },
+      count: {
+        type: 'integer',
+        description: 'Number of copies to add when creating (1-50, ignored if everybody=true).'
+      },
+      everybody: {
+        type: 'boolean',
+        description: 'When creating, add one copy assigned to every trip member.'
+      }
+    })
+  },
+  {
+    name: 'toggle_bring_item',
+    description: 'Mark a bring item as done or not done.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Bring item ID.' },
+        done: { type: 'boolean', description: 'Target done state; toggles if omitted.' }
+      },
+      ['itemId']
+    )
+  },
+  {
+    name: 'claim_bring_item',
+    description: 'Claim a bring item for the current authenticated user.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Bring item ID to claim.' }
+      },
+      ['itemId']
+    )
+  },
+  {
+    name: 'delete_bring_item',
+    description: 'Delete a bring item.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Bring item ID to delete.' }
+      },
+      ['itemId']
+    )
+  },
+  {
+    name: 'list_receipts',
+    description:
+      'List receipts and all of their items/allocations, or inspect a single receipt by receiptId (optionally returning the receipt image).',
+    inputSchema: schema({
+      receiptId: {
+        type: 'string',
+        description: 'Optional receipt ID to inspect a single receipt.'
+      },
+      includeImage: {
+        type: 'boolean',
+        description:
+          'When receiptId is set, include the stored receipt image for visual inspection.'
+      }
+    })
+  },
+  {
+    name: 'update_receipt',
+    description:
+      'Edit receipt data: rename merchant, change uploader/payer, add items, update items, or remove items.',
+    inputSchema: schema(
+      {
+        receiptId: { type: 'string', description: 'Receipt ID to update.' },
+        merchant: { type: 'string', description: 'New merchant/receipt name (1-80 chars).' },
+        uploaderId: { type: 'string', description: 'New uploader member ID.' },
+        updateItemsPayer: {
+          type: 'boolean',
+          description: 'When uploaderId changes, also update payer_id on its items (default true).'
+        },
+        addItems: {
+          type: 'array',
+          description: 'New expense items to add to this receipt.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              amount: {
+                type: 'number',
+                description: 'Amount in major currency units (e.g. 125.50), NOT cents.'
+              },
+              currency: { type: 'string', enum: ['CZK', 'EUR'] },
+              payerId: { type: 'string' },
+              kind: { type: 'string', enum: ['product', 'other', 'rent'] },
+              date: { type: 'string', description: 'YYYY-MM-DD' },
+              note: { type: 'string' },
+              tagIds: { type: 'array', items: { type: 'string' } },
+              memberIds: { type: 'array', items: { type: 'string' } }
+            },
+            required: ['title', 'amount']
+          }
+        },
+        updateItems: {
+          type: 'array',
+          description: 'Existing items on this receipt to update (omitted fields stay unchanged).',
+          items: {
+            type: 'object',
+            properties: {
+              expenseId: { type: 'string' },
+              title: { type: 'string' },
+              amount: {
+                type: 'number',
+                description: 'Amount in major currency units (e.g. 125.50), NOT cents.'
+              },
+              currency: { type: 'string', enum: ['CZK', 'EUR'] },
+              payerId: { type: 'string' },
+              kind: { type: 'string', enum: ['product', 'other', 'rent'] },
+              date: { type: 'string', description: 'YYYY-MM-DD' },
+              note: { type: 'string' },
+              tagIds: { type: 'array', items: { type: 'string' } },
+              memberIds: { type: 'array', items: { type: 'string' } },
+              shareExplicit: { type: 'boolean' }
+            },
+            required: ['expenseId']
+          }
+        },
+        removeItemIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Expense IDs belonging to this receipt to remove.'
+        }
+      },
+      ['receiptId']
+    )
+  },
+  {
+    name: 'delete_receipt',
+    description: 'Delete a receipt, its file, and all expenses linked to it.',
+    inputSchema: schema(
+      {
+        receiptId: { type: 'string', description: 'Receipt ID to delete.' }
+      },
+      ['receiptId']
+    )
+  },
+  {
+    name: 'list_expenses',
+    description: 'List trip expenses with per-member shares, tags, and choices.',
+    inputSchema: schema({
+      receiptId: { type: 'string', description: 'Optional filter by receipt ID.' },
+      payerId: { type: 'string', description: 'Optional filter by payer member ID.' },
+      kind: { type: 'string', enum: ['rent', 'product', 'other'] }
+    })
+  },
+  {
+    name: 'save_expense',
+    description:
+      'Create a new expense or update an existing expense (amount is in major currency units, e.g. 450 or 19.90, NOT cents).',
+    inputSchema: schema({
+      expenseId: { type: 'string', description: 'Existing expense ID to edit; omit to create.' },
+      title: {
+        type: 'string',
+        description: 'Expense title (1-100 chars; required when creating).'
+      },
+      amount: {
+        type: 'number',
+        description: 'Amount in major currency units (e.g. 450 or 19.90), NOT cents.'
+      },
+      currency: { type: 'string', enum: ['CZK', 'EUR'], description: 'Defaults to CZK.' },
+      payerId: { type: 'string', description: 'Payer member ID (required when creating).' },
+      kind: { type: 'string', enum: ['rent', 'product', 'other'] },
+      date: { type: 'string', description: 'YYYY-MM-DD (defaults to today when creating).' },
+      note: { type: 'string', description: 'Optional note (max 300 chars).' },
+      nightly: {
+        type: 'boolean',
+        description: 'For rent expenses, multiply amount by trip nights.'
+      },
+      tagIds: { type: 'array', items: { type: 'string' } },
+      memberIds: { type: 'array', items: { type: 'string' } },
+      shareExplicit: { type: 'boolean' },
+      receiptId: { type: ['string', 'null'], description: 'Optional receipt ID to attach to.' }
+    })
+  },
+  {
+    name: 'delete_expense',
+    description: 'Delete an expense from the trip.',
+    inputSchema: schema(
+      {
+        expenseId: { type: 'string', description: 'Expense ID to delete.' }
+      },
+      ['expenseId']
+    )
+  },
+  {
+    name: 'set_expense_choice',
+    description:
+      'Set the current authenticated user’s personal split choice on an expense (default, share, exclude, full, or extra).',
+    inputSchema: schema(
+      {
+        expenseId: { type: 'string', description: 'Expense ID.' },
+        mode: {
+          type: 'string',
+          enum: ['default', 'share', 'exclude', 'full', 'extra']
+        },
+        extra: {
+          type: 'number',
+          description: 'Required for mode="extra": extra contribution in major currency units.'
+        },
+        currency: { type: 'string', enum: ['CZK', 'EUR'] }
+      },
+      ['expenseId', 'mode']
+    )
+  },
+  {
+    name: 'list_payments',
+    description:
+      'List trip payments (showing pending/paid status, incoming/outgoing direction, can_confirm/can_undo flags for current user), balances, and unpaid settlement transfers.',
+    inputSchema: schema({
+      status: {
+        type: 'string',
+        enum: ['all', 'pending', 'paid'],
+        description: 'Filter payments by status (default all).'
+      },
+      direction: {
+        type: 'string',
+        enum: ['all', 'incoming', 'outgoing', 'mine'],
+        description: 'Filter payments relative to current user (default all).'
+      }
+    })
+  },
+  {
+    name: 'record_payment',
+    description:
+      'Declare a payment involving the current authenticated user (as sender or receiver). Receiver-recorded payments are Paid immediately; sender-recorded payments stay Pending until confirmed by the receiver.',
+    inputSchema: schema(
+      {
+        fromMemberId: { type: 'string', description: 'Sender member ID.' },
+        toMemberId: { type: 'string', description: 'Receiver member ID.' },
+        amount: {
+          type: 'number',
+          description: 'Payment amount in major currency units (e.g. 500 or 125.50), NOT cents.'
+        },
+        currency: { type: 'string', enum: ['CZK', 'EUR'], description: 'Defaults to CZK.' },
+        date: { type: 'string', description: 'YYYY-MM-DD (defaults to today).' },
+        note: { type: 'string', description: 'Optional note (max 200 chars).' },
+        confirmDuplicate: {
+          type: 'boolean',
+          description: 'Set true only after confirming a duplicate-amount warning.'
+        }
+      },
+      ['fromMemberId', 'toMemberId', 'amount']
+    )
+  },
+  {
+    name: 'confirm_payment',
+    description:
+      'Approve/confirm a Pending payment sent to the current authenticated user. Strictly restricted to the payment receiver.',
+    inputSchema: schema(
+      {
+        paymentId: { type: 'string', description: 'Pending payment ID to confirm.' }
+      },
+      ['paymentId']
+    )
+  },
+  {
+    name: 'undo_payment',
+    description:
+      'Move a Paid payment back to Pending, or delete a Pending payment. Strictly restricted to the payment sender or receiver.',
+    inputSchema: schema(
+      {
+        paymentId: { type: 'string', description: 'Payment ID.' },
+        expectedState: {
+          type: 'string',
+          enum: ['pending', 'paid'],
+          description: 'Observed current state of the payment before modifying.'
+        }
+      },
+      ['paymentId', 'expectedState']
+    )
+  }
+];
+
+function centsToMajor(value: number): number {
+  return Math.round(value) / 100;
+}
+
+function parseTelegramUserId(raw: unknown): string {
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) return String(raw);
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim()) && Number(raw.trim()) > 0)
+    return raw.trim();
+  throw new Error('A valid authenticated Telegram user ID is required.');
+}
+
+function parseAllowedTripIds(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== 'string'))
+    throw new Error('Invalid allowedTripIds.');
+  return [...new Set(raw.map((entry) => entry.trim()).filter(Boolean))];
+}
+
+function requireString(value: unknown, field: string, max = 100): string {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed || trimmed.length > max) throw new Error(`Check ${field}.`);
+  return trimmed;
+}
+
+function optionalHttpUrl(value: unknown, label: string): string {
+  const trimmed = String(value ?? '').trim();
+  if (trimmed.length > 2048) throw new Error(`${label} is too long.`);
+  if (trimmed) {
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      throw new Error(`Enter an http or https ${label.toLowerCase()}.`);
+    }
+    if (!['http:', 'https:'].includes(url.protocol))
+      throw new Error(`Enter an http or https ${label.toLowerCase()}.`);
+  }
+  return trimmed;
+}
+
+function isoToday(now: () => Date): string {
+  return now().toISOString().slice(0, 10);
+}
+
+function findUserByTelegramId(db: Database.Database, telegramId: string): UserRow | undefined {
+  return db
+    .prepare('SELECT id,username,name,telegram_id FROM users WHERE telegram_id=?')
+    .get(telegramId) as UserRow | undefined;
+}
+
+function loadTripSnapshot(db: Database.Database, tripId: string) {
+  const trip = db
+    .prepare(
+      'SELECT id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
+    )
+    .get(tripId) as TripRow | undefined;
+  if (!trip) throw new Error('Trip not found.');
+  const members = db
+    .prepare(
+      'SELECT id,trip_id,name,username,color,user_id FROM members WHERE trip_id=? ORDER BY rowid'
+    )
+    .all(tripId) as (Member & { user_id: string | null })[];
+  const tags = (
+    db.prepare('SELECT * FROM tags WHERE trip_id=? ORDER BY rowid').all(tripId) as Omit<
+      Tag,
+      'members'
+    >[]
+  ).map((tag) => ({
+    ...tag,
+    members: (
+      db.prepare('SELECT member_id FROM tag_members WHERE tag_id=?').all(tag.id) as {
+        member_id: string;
+      }[]
+    ).map((row) => row.member_id)
+  }));
+  const expenses = (
+    db
+      .prepare('SELECT * FROM expenses WHERE trip_id=? ORDER BY date DESC, rowid DESC')
+      .all(tripId) as Expense[]
+  ).map((expense) => ({
+    ...expense,
+    tag_ids: (() => {
+      const rows = db
+        .prepare('SELECT tag_id FROM expense_tags WHERE expense_id=? ORDER BY rowid')
+        .all(expense.id) as { tag_id: string }[];
+      return rows.length
+        ? rows.map((row) => row.tag_id)
+        : !expense.share_explicit && expense.tag_id
+          ? [expense.tag_id]
+          : [];
+    })(),
+    member_ids: (() => {
+      const rows = db
+        .prepare('SELECT member_id FROM expense_members WHERE expense_id=? ORDER BY rowid')
+        .all(expense.id) as { member_id: string }[];
+      return rows.length ? rows.map((row) => row.member_id) : undefined;
+    })(),
+    choices: db
+      .prepare(
+        'SELECT member_id,mode,extra,input_extra,input_currency FROM choices WHERE expense_id=?'
+      )
+      .all(expense.id) as Expense['choices']
+  }));
+  const payments = db
+    .prepare('SELECT * FROM payments WHERE trip_id=? ORDER BY date DESC, rowid DESC')
+    .all(tripId) as Payment[];
+  const receipts = db
+    .prepare('SELECT * FROM receipts WHERE trip_id=? ORDER BY rowid DESC')
+    .all(tripId) as ReceiptRow[];
+  const { shoppingLists, bringItems } = tripLists(db, tripId);
+  return { trip, members, tags, expenses, payments, receipts, shoppingLists, bringItems };
+}
+
+function assertAllocations(db: Database.Database, tripId: string) {
+  const snapshot = loadTripSnapshot(db, tripId);
+  for (const expense of snapshot.expenses) allocate(expense, snapshot.members, snapshot.tags);
+}
+
+function assertMemberExists(db: Database.Database, tripId: string, memberId: string) {
+  if (!db.prepare('SELECT 1 FROM members WHERE trip_id=? AND id=?').get(tripId, memberId))
+    throw new Error('Choose someone on this trip.');
+}
+
+function listAccessibleTrips(db: Database.Database, user: UserRow, allowedTripIds?: string[]) {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT t.id,t.name,t.house,t.start,t.nights,t.currency,
+        (SELECT COUNT(*) FROM members WHERE trip_id=t.id) AS people,
+        (SELECT COALESCE(SUM(amount),0) FROM expenses WHERE trip_id=t.id) AS total,
+        CASE WHEN t.owner_id=? THEN 'owner' ELSE 'guest' END AS role
+       FROM trips t
+       LEFT JOIN members m ON m.trip_id=t.id
+       WHERE t.owner_id=? OR m.user_id=?
+       ORDER BY t.created DESC, t.rowid DESC`
+    )
+    .all(user.id, user.id, user.id) as {
+    id: string;
+    name: string;
+    house: string;
+    start: string;
+    nights: number;
+    currency: string;
+    people: number;
+    total: number;
+    role: 'owner' | 'guest';
+  }[];
+
+  const filtered = allowedTripIds ? rows.filter((row) => allowedTripIds.includes(row.id)) : rows;
+
+  return filtered.map((row) => {
+    const snapshot = loadTripSnapshot(db, row.id);
+    const myMember = snapshot.members.find((member) => member.user_id === user.id);
+    const ledger = balances(snapshot.members, snapshot.expenses, snapshot.tags, snapshot.payments);
+    const myNet = myMember ? (ledger.find((entry) => entry.id === myMember.id)?.net ?? 0) : 0;
+    return {
+      id: row.id,
+      name: row.name,
+      house: row.house,
+      start: row.start,
+      departure: departureDate(row.start, row.nights),
+      nights: row.nights,
+      currency: row.currency,
+      people_count: row.people,
+      total_czk: centsToMajor(row.total),
+      my_net_czk: centsToMajor(myNet),
+      role: row.role,
+      my_member_id: myMember?.id ?? null,
+      members: snapshot.members.map((member) => ({ id: member.id, name: member.name }))
+    };
+  });
+}
+
+function requireTripContext(db: Database.Database, args: JsonObject): TripContext {
+  const telegramId = parseTelegramUserId(args.telegramUserId);
+  const allowedTripIds = parseAllowedTripIds(args.allowedTripIds);
+  const user = findUserByTelegramId(db, telegramId);
+  if (!user)
+    throw new Error(
+      'No Housik account is linked to this Telegram user. Sign in to Housik with Telegram first.'
+    );
+
+  let tripId = typeof args.tripId === 'string' ? args.tripId.trim() : '';
+  if (allowedTripIds) {
+    if (tripId) {
+      if (!allowedTripIds.includes(tripId))
+        throw new Error('This trip is not enabled in this chat. Enable it with /trips.');
+    } else {
+      const accessible = listAccessibleTrips(db, user, allowedTripIds);
+      if (accessible.length === 1) tripId = accessible[0].id;
+      else if (accessible.length === 0)
+        throw new Error(
+          'No enabled Housik trips are accessible to your Telegram account in this chat.'
+        );
+      else
+        throw new Error(
+          `Multiple trips are enabled in this chat (${accessible.map((t) => `${t.name}: ${t.id}`).join(', ')}). Specify tripId.`
+        );
+    }
+  } else if (!tripId) {
+    throw new Error('tripId is required.');
+  }
+
+  const trip = db
+    .prepare(
+      'SELECT id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
+    )
+    .get(tripId) as TripRow | undefined;
+  if (!trip) throw new Error('Trip not found.');
+
+  const member = db
+    .prepare('SELECT id FROM members WHERE trip_id=? AND user_id=?')
+    .get(tripId, user.id) as { id: string } | undefined;
+  const role: 'owner' | 'guest' = trip.owner_id === user.id ? 'owner' : 'guest';
+  if (role === 'guest' && !member) throw new Error('You do not have access to this trip.');
+
+  return { user, trip, memberId: member?.id ?? null, role };
+}
+
+function formatExpense(
+  expense: Expense,
+  members: Member[],
+  tags: Tag[],
+  memberNames: Map<string, string>,
+  tagNames: Map<string, string>
+) {
+  const shares = allocate(expense, members, tags);
+  return {
+    id: expense.id,
+    title: expense.title,
+    amount_czk: centsToMajor(expense.amount),
+    input_amount:
+      expense.input_amount !== undefined && expense.input_amount !== null
+        ? centsToMajor(expense.input_amount)
+        : centsToMajor(expense.amount),
+    input_currency: expense.input_currency ?? 'CZK',
+    nightly: Boolean(expense.input_nightly),
+    payer_id: expense.payer_id,
+    payer_name: memberNames.get(expense.payer_id) ?? expense.payer_id,
+    kind: expense.kind,
+    date: expense.date,
+    note: expense.note,
+    receipt_id: expense.receipt_id,
+    tag_ids: expense.tag_ids ?? [],
+    tag_names: (expense.tag_ids ?? []).map((tid) => tagNames.get(tid) ?? tid),
+    member_ids: expense.member_ids ?? null,
+    share_explicit: Boolean(expense.share_explicit),
+    choices: expense.choices.map((choice) => ({
+      member_id: choice.member_id,
+      member_name: memberNames.get(choice.member_id) ?? choice.member_id,
+      mode: choice.mode,
+      extra_czk: centsToMajor(choice.extra)
+    })),
+    shares: [...shares.entries()]
+      .filter(([, value]) => value > 0)
+      .map(([memberId, value]) => ({
+        member_id: memberId,
+        member_name: memberNames.get(memberId) ?? memberId,
+        share_czk: centsToMajor(value)
+      }))
+  };
+}
+
+function formatPayment(
+  payment: Payment,
+  memberNames: Map<string, string>,
+  currentMemberId: string | null
+) {
+  const status = payment.confirmed_at === null ? 'pending' : 'paid';
+  const direction =
+    currentMemberId && payment.to_id === currentMemberId
+      ? 'incoming'
+      : currentMemberId && payment.from_id === currentMemberId
+        ? 'outgoing'
+        : 'third_party';
+  return {
+    id: payment.id,
+    from_id: payment.from_id,
+    from_name: memberNames.get(payment.from_id) ?? payment.from_id,
+    to_id: payment.to_id,
+    to_name: memberNames.get(payment.to_id) ?? payment.to_id,
+    amount_czk: centsToMajor(payment.amount),
+    date: payment.date,
+    note: payment.note,
+    status,
+    confirmed_at: payment.confirmed_at,
+    direction_for_current_user: direction,
+    can_confirm: Boolean(
+      currentMemberId && status === 'pending' && payment.to_id === currentMemberId
+    ),
+    can_undo: Boolean(
+      currentMemberId && (payment.from_id === currentMemberId || payment.to_id === currentMemberId)
+    )
+  };
+}
+
+function jsonResult(
+  data: Record<string, unknown>,
+  extraContent: CallToolResult['content'] = []
+): CallToolResult {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(data) }, ...extraContent],
+    structuredContent: data
+  };
+}
+
+function formatBalancesAndTransfers(
+  snapshot: ReturnType<typeof loadTripSnapshot>,
+  currentMemberId: string | null
+) {
+  const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+  const ledger = balances(snapshot.members, snapshot.expenses, snapshot.tags, snapshot.payments);
+  const plan = settlementProgress(
+    snapshot.members,
+    snapshot.expenses,
+    snapshot.tags,
+    snapshot.payments
+  );
+  return {
+    memberNames,
+    balances: ledger.map((row) => ({
+      member_id: row.id,
+      member_name: memberNames.get(row.id) ?? row.id,
+      is_current_user: row.id === currentMemberId,
+      spent_czk: centsToMajor(row.spent),
+      share_czk: centsToMajor(row.share),
+      sent_czk: centsToMajor(row.sent),
+      received_czk: centsToMajor(row.received),
+      net_czk: centsToMajor(row.net)
+    })),
+    unpaid_transfers: plan.transfers.map((transfer) => ({
+      from_id: transfer.from,
+      from_name: memberNames.get(transfer.from) ?? transfer.from,
+      to_id: transfer.to,
+      to_name: memberNames.get(transfer.to) ?? transfer.to,
+      remaining_czk: centsToMajor(transfer.amount),
+      original_total_czk: centsToMajor(transfer.total),
+      involves_current_user: Boolean(
+        currentMemberId && (transfer.from === currentMemberId || transfer.to === currentMemberId)
+      )
+    }))
+  };
+}
+
+function validateTagsAndMembers(
+  db: Database.Database,
+  tripId: string,
+  tagIdsRaw: unknown,
+  memberIdsRaw: unknown,
+  explicit: boolean
+): { tagIds?: string[]; memberIds?: string[] } {
+  let tagIds: string[] | undefined;
+  if (tagIdsRaw !== undefined) {
+    if (!Array.isArray(tagIdsRaw) || tagIdsRaw.some((entry) => typeof entry !== 'string'))
+      throw new Error('Choose tags from this trip.');
+    tagIds = [...new Set(tagIdsRaw as string[])];
+    for (const tagId of tagIds) {
+      if (!db.prepare('SELECT 1 FROM tags WHERE id=? AND trip_id=?').get(tagId, tripId))
+        throw new Error('Choose tags from this trip.');
+    }
+  }
+  let memberIds: string[] | undefined;
+  if (memberIdsRaw !== undefined) {
+    if (
+      !Array.isArray(memberIdsRaw) ||
+      (!memberIdsRaw.length && !explicit) ||
+      memberIdsRaw.some((entry) => typeof entry !== 'string')
+    )
+      throw new Error('Choose who shares this expense.');
+    memberIds = [...new Set(memberIdsRaw as string[])];
+    for (const memberId of memberIds) assertMemberExists(db, tripId, memberId);
+  }
+  return { tagIds, memberIds };
+}
+
+export async function executeHousikMcpTool(
+  deps: HousikMcpDeps,
+  toolName: string,
+  rawArgs: JsonObject
+): Promise<CallToolResult> {
+  const { db } = deps;
+  const now = deps.now ?? (() => new Date());
+
+  if (toolName === 'list_trips') {
+    const telegramId = parseTelegramUserId(rawArgs.telegramUserId);
+    const allowedTripIds = parseAllowedTripIds(rawArgs.allowedTripIds);
+    const user = findUserByTelegramId(db, telegramId);
+    if (!user) return jsonResult({ linked: false, user: null, trips: [] });
+    return jsonResult({
+      linked: true,
+      user: { id: user.id, name: user.name, telegram_id: user.telegram_id },
+      trips: listAccessibleTrips(db, user, allowedTripIds)
+    });
+  }
+
+  const ctx = requireTripContext(db, rawArgs);
+  const tripId = ctx.trip.id;
+
+  switch (toolName) {
+    case 'get_trip': {
+      const snapshot = loadTripSnapshot(db, tripId);
+      const {
+        memberNames,
+        balances: ledger,
+        unpaid_transfers
+      } = formatBalancesAndTransfers(snapshot, ctx.memberId);
+      const pendingPayments = snapshot.payments.filter((payment) => payment.confirmed_at === null);
+      const pendingIncoming = ctx.memberId
+        ? pendingPayments.filter((payment) => payment.to_id === ctx.memberId).length
+        : 0;
+      return jsonResult({
+        trip: {
+          id: snapshot.trip.id,
+          name: snapshot.trip.name,
+          house: snapshot.trip.house,
+          start: snapshot.trip.start,
+          departure: departureDate(snapshot.trip.start, snapshot.trip.nights),
+          nights: snapshot.trip.nights,
+          currency: snapshot.trip.currency,
+          address: snapshot.trip.address,
+          posting_url: snapshot.trip.posting_url,
+          location_url: snapshot.trip.location_url
+        },
+        current_member: ctx.memberId
+          ? { id: ctx.memberId, name: memberNames.get(ctx.memberId) ?? ctx.user.name }
+          : null,
+        members: snapshot.members.map((member) => ({
+          id: member.id,
+          name: member.name,
+          is_current_user: member.id === ctx.memberId
+        })),
+        tags: snapshot.tags.map((tag) => ({
+          id: tag.id,
+          name: tag.name,
+          member_ids: tag.members,
+          member_names: tag.members.map((mid) => memberNames.get(mid) ?? mid)
+        })),
+        balances: ledger,
+        unpaid_transfers,
+        summary: {
+          expenses_count: snapshot.expenses.length,
+          receipts_count: snapshot.receipts.length,
+          pending_payments_count: pendingPayments.length,
+          pending_incoming_for_me_count: pendingIncoming,
+          shopping_lists_count: snapshot.shoppingLists.length,
+          bring_items_count: snapshot.bringItems.length
+        }
+      });
+    }
+
+    case 'update_trip_settings': {
+      const name =
+        rawArgs.name !== undefined ? requireString(rawArgs.name, 'name', 60) : ctx.trip.name;
+      const start = rawArgs.start !== undefined ? validDate(String(rawArgs.start)) : ctx.trip.start;
+      const currentDeparture = departureDate(ctx.trip.start, ctx.trip.nights);
+      const departure =
+        rawArgs.departure !== undefined ? validDate(String(rawArgs.departure)) : currentDeparture;
+      const nights = tripNights(start, departure);
+      if (db.prepare('SELECT 1 FROM trips WHERE name=? COLLATE NOCASE AND id!=?').get(name, tripId))
+        throw new Error('That trip name is taken.');
+      const house =
+        rawArgs.house !== undefined ? String(rawArgs.house).trim().slice(0, 100) : ctx.trip.house;
+      const address =
+        rawArgs.address !== undefined
+          ? String(rawArgs.address).trim().slice(0, 300)
+          : ctx.trip.address;
+      const postingUrl =
+        rawArgs.postingUrl !== undefined
+          ? optionalHttpUrl(rawArgs.postingUrl, 'Posting link')
+          : ctx.trip.posting_url;
+      const locationUrl =
+        rawArgs.locationUrl !== undefined
+          ? optionalHttpUrl(rawArgs.locationUrl, 'Location link')
+          : ctx.trip.location_url;
+      const resolvedLocation =
+        locationUrl === ctx.trip.location_url
+          ? ctx.trip.location_resolved_url
+          : locationUrl
+            ? await deps.resolveMapLocationUrl(locationUrl)
+            : '';
+      db.prepare(
+        'UPDATE trips SET name=?,house=?,start=?,nights=?,posting_url=?,location_url=?,location_resolved_url=?,address=? WHERE id=?'
+      ).run(name, house, start, nights, postingUrl, locationUrl, resolvedLocation, address, tripId);
+      return jsonResult({
+        updated: true,
+        trip: {
+          id: tripId,
+          name,
+          house,
+          start,
+          departure: departureDate(start, nights),
+          nights,
+          address,
+          posting_url: postingUrl,
+          location_url: locationUrl
+        }
+      });
+    }
+
+    case 'add_member': {
+      const name = requireString(rawArgs.name, 'name', 20);
+      const username = name.toLowerCase();
+      if (
+        db
+          .prepare('SELECT 1 FROM members WHERE trip_id=? AND username=? COLLATE NOCASE')
+          .get(tripId, username)
+      )
+        throw new Error('Name is already invited.');
+      const count = (
+        db.prepare('SELECT COUNT(*) AS n FROM members WHERE trip_id=?').get(tripId) as { n: number }
+      ).n;
+      const memberId = randomUUID();
+      db.prepare(
+        'INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES(?,?,?,?,?,NULL)'
+      ).run(memberId, tripId, name, username, count % 6);
+      return jsonResult({ id: memberId, name });
+    }
+
+    case 'save_tag': {
+      const name = requireString(rawArgs.name, 'name', 40);
+      const existingTagId =
+        typeof rawArgs.tagId === 'string' && rawArgs.tagId.trim() ? rawArgs.tagId.trim() : '';
+      const tagId = existingTagId || randomUUID();
+      if (!Array.isArray(rawArgs.memberIds) || rawArgs.memberIds.some((m) => typeof m !== 'string'))
+        throw new Error('Select at least one person.');
+      const people = [...new Set(rawArgs.memberIds as string[])];
+      if (!people.length) throw new Error('Select at least one person.');
+      people.forEach((memberId) => assertMemberExists(db, tripId, memberId));
+      if (
+        existingTagId &&
+        !db.prepare('SELECT 1 FROM tags WHERE id=? AND trip_id=?').get(existingTagId, tripId)
+      )
+        throw new Error('Tag not found.');
+      if (
+        db
+          .prepare('SELECT id FROM tags WHERE name=? AND trip_id=? AND id!=?')
+          .get(name, tripId, tagId)
+      )
+        throw new Error('Tag name is already used.');
+      db.transaction(() => {
+        db.prepare(
+          'INSERT INTO tags VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name'
+        ).run(tagId, tripId, name);
+        db.prepare('DELETE FROM tag_members WHERE tag_id=?').run(tagId);
+        for (const memberId of people)
+          db.prepare('INSERT INTO tag_members VALUES(?,?)').run(tagId, memberId);
+        assertAllocations(db, tripId);
+      })();
+      return jsonResult({ id: tagId, name, member_ids: people });
+    }
+
+    case 'delete_tag': {
+      const tagId = requireString(rawArgs.tagId, 'tagId', 100);
+      db.transaction(() => {
+        const result = db.prepare('DELETE FROM tags WHERE id=? AND trip_id=?').run(tagId, tripId);
+        if (!result.changes) throw new Error('Tag not found.');
+        assertAllocations(db, tripId);
+      })();
+      return jsonResult({ deleted: true, id: tagId });
+    }
+
+    case 'get_lists': {
+      const snapshot = loadTripSnapshot(db, tripId);
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+      return jsonResult({
+        trip_id: tripId,
+        shopping_lists: snapshot.shoppingLists.map((list) => ({
+          id: list.id,
+          name: list.name,
+          items: list.items.map((item) => ({
+            id: item.id,
+            title: item.title,
+            amount: item.amount,
+            unit: item.unit,
+            bought: item.bought,
+            choices: item.choices.map((choice) => ({
+              member_id: choice.member_id,
+              member_name: memberNames.get(choice.member_id) ?? choice.member_id,
+              mode: choice.mode
+            })),
+            sub_items: item.sub_items.map((sub) => ({
+              id: sub.id,
+              title: sub.title,
+              amount_per_parent: sub.amount,
+              total_amount: Math.round(sub.amount * item.amount * 1000) / 1000,
+              unit: sub.unit,
+              bought: sub.bought
+            }))
+          }))
+        })),
+        bring_items: snapshot.bringItems.map((item) => ({
+          id: item.id,
+          title: item.title,
+          quantity: item.quantity,
+          done: item.done,
+          member_id: item.member_id,
+          member_name: item.member_id ? (memberNames.get(item.member_id) ?? item.member_id) : null
+        }))
+      });
+    }
+
+    case 'save_shopping_list': {
+      const listId =
+        typeof rawArgs.listId === 'string' && rawArgs.listId.trim()
+          ? rawArgs.listId.trim()
+          : undefined;
+      const name = requireString(rawArgs.name, 'name', 40);
+      const savedId = saveShoppingList(db, tripId, { id: listId, name });
+      return jsonResult({ id: savedId, name });
+    }
+
+    case 'delete_shopping_list': {
+      const listId = requireString(rawArgs.listId, 'listId', 100);
+      if (!db.prepare('SELECT 1 FROM shopping_lists WHERE id=? AND trip_id=?').get(listId, tripId))
+        throw new Error('List not found.');
+      deleteShoppingList(db, tripId, listId);
+      return jsonResult({ deleted: true, id: listId });
+    }
+
+    case 'save_shopping_item': {
+      const existingId =
+        typeof rawArgs.itemId === 'string' && rawArgs.itemId.trim()
+          ? rawArgs.itemId.trim()
+          : undefined;
+      const existing = existingId
+        ? (db
+            .prepare(
+              'SELECT id,list_id,title,amount,unit FROM shopping_items WHERE id=? AND trip_id=?'
+            )
+            .get(existingId, tripId) as
+            | { id: string; list_id: string; title: string; amount: number; unit: string }
+            | undefined)
+        : undefined;
+      if (existingId && !existing) throw new Error('Item not found.');
+
+      const listId =
+        rawArgs.listId !== undefined
+          ? requireString(rawArgs.listId, 'listId', 100)
+          : existing?.list_id;
+      if (!listId) throw new Error('listId is required.');
+
+      const title =
+        rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
+      if (!title) throw new Error('title is required.');
+
+      const amount =
+        rawArgs.amount !== undefined ? parseItemAmount(rawArgs.amount) : (existing?.amount ?? 1);
+      const unit =
+        rawArgs.unit !== undefined
+          ? String(rawArgs.unit).trim().slice(0, 20)
+          : (existing?.unit ?? '');
+      const subItemsInput =
+        rawArgs.subItems !== undefined ? parseShoppingSubItems(rawArgs.subItems) : undefined;
+
+      const saved = db.transaction(() => {
+        const itemId = saveShoppingItem(db, tripId, {
+          id: existingId,
+          list_id: listId,
+          title,
+          amount,
+          unit
+        });
+        const subItems =
+          subItemsInput !== undefined
+            ? saveShoppingSubItems(db, tripId, itemId, subItemsInput)
+            : undefined;
+        return { itemId, subItems };
+      })();
+
+      return jsonResult({
+        id: saved.itemId,
+        list_id: listId,
+        title,
+        amount,
+        unit,
+        ...(saved.subItems !== undefined ? { sub_items: saved.subItems } : {})
+      });
+    }
+
+    case 'update_shopping_item_quantity': {
+      const itemId = typeof rawArgs.itemId === 'string' ? rawArgs.itemId.trim() : '';
+      const subItemId = typeof rawArgs.subItemId === 'string' ? rawArgs.subItemId.trim() : '';
+      if ((itemId && subItemId) || (!itemId && !subItemId))
+        throw new Error('Provide either itemId or subItemId.');
+      const amount = parseItemAmount(rawArgs.amount);
+      if (itemId) {
+        const current = db
+          .prepare('SELECT unit FROM shopping_items WHERE id=? AND trip_id=?')
+          .get(itemId, tripId) as { unit: string } | undefined;
+        if (!current) throw new Error('Item not found.');
+        const unit =
+          rawArgs.unit !== undefined ? String(rawArgs.unit).trim().slice(0, 20) : current.unit;
+        updateShoppingItemQuantity(db, tripId, itemId, amount, unit);
+        return jsonResult({ id: itemId, amount, unit });
+      }
+      const currentSub = db
+        .prepare('SELECT unit FROM shopping_sub_items WHERE id=? AND trip_id=?')
+        .get(subItemId, tripId) as { unit: string } | undefined;
+      if (!currentSub) throw new Error('Item not found.');
+      const unit =
+        rawArgs.unit !== undefined ? String(rawArgs.unit).trim().slice(0, 20) : currentSub.unit;
+      updateShoppingSubItemQuantity(db, tripId, subItemId, amount, unit);
+      return jsonResult({ sub_item_id: subItemId, amount, unit });
+    }
+
+    case 'toggle_shopping_item': {
+      const itemId = typeof rawArgs.itemId === 'string' ? rawArgs.itemId.trim() : '';
+      const subItemId = typeof rawArgs.subItemId === 'string' ? rawArgs.subItemId.trim() : '';
+      if ((itemId && subItemId) || (!itemId && !subItemId))
+        throw new Error('Provide either itemId or subItemId.');
+      const bought = typeof rawArgs.bought === 'boolean' ? rawArgs.bought : undefined;
+      if (itemId) {
+        toggleShoppingItem(db, tripId, itemId, bought);
+        const row = db
+          .prepare('SELECT bought FROM shopping_items WHERE id=? AND trip_id=?')
+          .get(itemId, tripId) as { bought: number };
+        return jsonResult({ id: itemId, bought: row.bought === 1 });
+      }
+      toggleShoppingSubItem(db, tripId, subItemId, bought);
+      const row = db
+        .prepare('SELECT item_id,bought FROM shopping_sub_items WHERE id=? AND trip_id=?')
+        .get(subItemId, tripId) as { item_id: string; bought: number };
+      return jsonResult({ sub_item_id: subItemId, item_id: row.item_id, bought: row.bought === 1 });
+    }
+
+    case 'set_shopping_item_choice': {
+      if (!ctx.memberId) throw new Error('Join this trip first.');
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      const mode = String(rawArgs.mode ?? '');
+      if (mode !== 'share' && mode !== 'exclude' && mode !== 'full')
+        throw new Error('Choose how to split.');
+      setShoppingItemChoice(db, tripId, itemId, ctx.memberId, mode);
+      return jsonResult({ item_id: itemId, member_id: ctx.memberId, mode });
+    }
+
+    case 'delete_shopping_item': {
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
+        throw new Error('Item not found.');
+      deleteShoppingItem(db, tripId, itemId);
+      return jsonResult({ deleted: true, id: itemId });
+    }
+
+    case 'save_bring_item': {
+      const existingId =
+        typeof rawArgs.itemId === 'string' && rawArgs.itemId.trim()
+          ? rawArgs.itemId.trim()
+          : undefined;
+      if (existingId) {
+        const existing = db
+          .prepare('SELECT member_id,title,quantity FROM bring_items WHERE id=? AND trip_id=?')
+          .get(existingId, tripId) as
+          { member_id: string | null; title: string; quantity: string } | undefined;
+        if (!existing) throw new Error('Item not found.');
+        const title =
+          rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing.title;
+        const quantity =
+          rawArgs.quantity !== undefined
+            ? String(rawArgs.quantity).trim().slice(0, 40)
+            : existing.quantity;
+        const memberId =
+          rawArgs.memberId === undefined
+            ? existing.member_id
+            : rawArgs.memberId === null || rawArgs.memberId === ''
+              ? null
+              : requireString(rawArgs.memberId, 'memberId', 100);
+        const savedId = saveBringItem(db, tripId, {
+          id: existingId,
+          member_id: memberId,
+          title,
+          quantity
+        });
+        return jsonResult({ id: savedId, title, quantity, member_id: memberId });
+      }
+      const title = requireString(rawArgs.title, 'title', 100);
+      const quantity = String(rawArgs.quantity ?? '')
+        .trim()
+        .slice(0, 40);
+      const everybody = rawArgs.everybody === true;
+      const count = everybody ? 1 : parseBringCount(rawArgs.count ?? 1);
+      const memberId =
+        rawArgs.memberId === undefined || rawArgs.memberId === null || rawArgs.memberId === ''
+          ? null
+          : requireString(rawArgs.memberId, 'memberId', 100);
+      const items = addBringItems(db, tripId, {
+        member_id: memberId,
+        title,
+        quantity,
+        count,
+        everybody
+      });
+      return jsonResult({ count: items.length, items });
+    }
+
+    case 'toggle_bring_item': {
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      const done = typeof rawArgs.done === 'boolean' ? rawArgs.done : undefined;
+      toggleBringItem(db, tripId, itemId, done);
+      const row = db
+        .prepare('SELECT done FROM bring_items WHERE id=? AND trip_id=?')
+        .get(itemId, tripId) as { done: number };
+      return jsonResult({ id: itemId, done: row.done === 1 });
+    }
+
+    case 'claim_bring_item': {
+      if (!ctx.memberId) throw new Error('Join this trip first.');
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      claimBringItem(db, tripId, itemId, ctx.memberId);
+      return jsonResult({ id: itemId, member_id: ctx.memberId });
+    }
+
+    case 'delete_bring_item': {
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      if (!db.prepare('SELECT 1 FROM bring_items WHERE id=? AND trip_id=?').get(itemId, tripId))
+        throw new Error('Item not found.');
+      deleteBringItem(db, tripId, itemId);
+      return jsonResult({ deleted: true, id: itemId });
+    }
+
+    case 'list_receipts': {
+      const snapshot = loadTripSnapshot(db, tripId);
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+      const tagNames = new Map(snapshot.tags.map((tag) => [tag.id, tag.name]));
+      const receiptId =
+        typeof rawArgs.receiptId === 'string' && rawArgs.receiptId.trim()
+          ? rawArgs.receiptId.trim()
+          : undefined;
+      const includeImage = rawArgs.includeImage === true;
+
+      const receipts = receiptId
+        ? snapshot.receipts.filter((receipt) => receipt.id === receiptId)
+        : snapshot.receipts;
+      if (receiptId && !receipts.length) throw new Error('Receipt not found.');
+
+      const formatted = receipts.map((receipt) => {
+        const items = snapshot.expenses
+          .filter((expense) => expense.receipt_id === receipt.id)
+          .map((expense) =>
+            formatExpense(expense, snapshot.members, snapshot.tags, memberNames, tagNames)
+          );
+        const totalCents = snapshot.expenses
+          .filter((expense) => expense.receipt_id === receipt.id)
+          .reduce((sum, expense) => sum + expense.amount, 0);
+        return {
+          id: receipt.id,
+          merchant: receipt.merchant,
+          uploader_id: receipt.uploader_id,
+          uploader_name: memberNames.get(receipt.uploader_id) ?? receipt.uploader_id,
+          filename: receipt.filename,
+          mime: receipt.mime,
+          created: receipt.created,
+          total_czk: centsToMajor(totalCents),
+          item_count: items.length,
+          items
+        };
+      });
+
+      const extraContent: CallToolResult['content'] = [];
+      let imageIncluded = false;
+      if (receiptId && includeImage) {
+        const target = receipts[0];
+        if (target.mime.startsWith('image/')) {
+          const buffer = await deps.readReceiptFile(tripId, target.id);
+          extraContent.push({
+            type: 'image',
+            data: buffer.toString('base64'),
+            mimeType: target.mime
+          });
+          imageIncluded = true;
+        }
+      }
+
+      return jsonResult(
+        receiptId
+          ? { receipt: formatted[0], image_included: imageIncluded }
+          : { receipts: formatted },
+        extraContent
+      );
+    }
+
+    case 'update_receipt': {
+      const receiptId = requireString(rawArgs.receiptId, 'receiptId', 100);
+      const receipt = db
+        .prepare('SELECT id,uploader_id,merchant FROM receipts WHERE id=? AND trip_id=?')
+        .get(receiptId, tripId) as
+        { id: string; uploader_id: string; merchant: string } | undefined;
+      if (!receipt) throw new Error('Receipt not found.');
+
+      const newMerchant =
+        rawArgs.merchant !== undefined
+          ? requireString(rawArgs.merchant, 'merchant', 80)
+          : undefined;
+      const newUploaderId =
+        rawArgs.uploaderId !== undefined
+          ? requireString(rawArgs.uploaderId, 'uploaderId', 100)
+          : undefined;
+      if (newUploaderId) assertMemberExists(db, tripId, newUploaderId);
+      const updateItemsPayer = rawArgs.updateItemsPayer !== false;
+      const effectiveUploaderId = newUploaderId ?? receipt.uploader_id;
+
+      const removeItemIds: string[] = [];
+      if (rawArgs.removeItemIds !== undefined) {
+        if (
+          !Array.isArray(rawArgs.removeItemIds) ||
+          rawArgs.removeItemIds.some((entry) => typeof entry !== 'string')
+        )
+          throw new Error('Invalid removeItemIds.');
+        removeItemIds.push(...new Set(rawArgs.removeItemIds as string[]));
+      }
+
+      const rawUpdates = rawArgs.updateItems !== undefined ? rawArgs.updateItems : [];
+      if (!Array.isArray(rawUpdates)) throw new Error('Invalid updateItems.');
+      const preparedUpdates = await Promise.all(
+        rawUpdates.map(async (entry) => {
+          if (!entry || typeof entry !== 'object') throw new Error('Invalid update item.');
+          const record = entry as JsonObject;
+          const expenseId = requireString(record.expenseId, 'expenseId', 100);
+          const existing = db
+            .prepare('SELECT * FROM expenses WHERE id=? AND receipt_id=? AND trip_id=?')
+            .get(expenseId, receiptId, tripId) as Expense | undefined;
+          if (!existing) throw new Error(`Receipt item ${expenseId} not found.`);
+
+          const title =
+            record.title !== undefined ? requireString(record.title, 'title', 100) : existing.title;
+          const payerId =
+            record.payerId !== undefined
+              ? requireString(record.payerId, 'payerId', 100)
+              : existing.payer_id;
+          assertMemberExists(db, tripId, payerId);
+          const kind = record.kind !== undefined ? String(record.kind) : existing.kind;
+          if (!['rent', 'product', 'other'].includes(kind))
+            throw new Error('Choose an expense type.');
+          const date = record.date !== undefined ? validDate(String(record.date)) : existing.date;
+          const note =
+            record.note !== undefined ? String(record.note).slice(0, 300) : existing.note;
+
+          let amount = existing.amount;
+          let inputAmount = existing.input_amount ?? existing.amount;
+          let inputCurrency: 'CZK' | 'EUR' = existing.input_currency ?? 'CZK';
+          if (record.amount !== undefined || record.currency !== undefined) {
+            const rawAmount =
+              record.amount !== undefined
+                ? record.amount
+                : centsToMajor(existing.input_amount ?? existing.amount);
+            const converted = await deps.amountInput(
+              rawAmount,
+              record.currency ?? inputCurrency,
+              1
+            );
+            if (converted.amount <= 0) throw new Error('Amount must be greater than zero.');
+            amount = converted.amount;
+            inputAmount = converted.input_amount;
+            inputCurrency = converted.input_currency;
+          }
+
+          const explicit =
+            record.shareExplicit !== undefined
+              ? Boolean(record.shareExplicit)
+              : record.memberIds !== undefined || record.tagIds !== undefined
+                ? true
+                : Boolean(existing.share_explicit);
+          const { tagIds, memberIds } = validateTagsAndMembers(
+            db,
+            tripId,
+            record.tagIds,
+            record.memberIds,
+            explicit
+          );
+
+          return {
+            expenseId,
+            title,
+            amount,
+            inputAmount,
+            inputCurrency,
+            payerId,
+            kind,
+            date,
+            note,
+            explicit,
+            tagIds,
+            memberIds
+          };
+        })
+      );
+
+      const rawAdds = rawArgs.addItems !== undefined ? rawArgs.addItems : [];
+      if (!Array.isArray(rawAdds)) throw new Error('Invalid addItems.');
+      const defaultTagRow = db
+        .prepare('SELECT id FROM tags WHERE trip_id=? AND name=?')
+        .get(tripId, receipt.merchant) as { id: string } | undefined;
+
+      const preparedAdds = await Promise.all(
+        rawAdds.map(async (entry) => {
+          if (!entry || typeof entry !== 'object') throw new Error('Invalid item.');
+          const record = entry as JsonObject;
+          const title = requireString(record.title, 'title', 100);
+          const converted = await deps.amountInput(record.amount, record.currency ?? 'CZK', 1);
+          if (converted.amount <= 0) throw new Error('Amount must be greater than zero.');
+          const payerId =
+            record.payerId !== undefined
+              ? requireString(record.payerId, 'payerId', 100)
+              : effectiveUploaderId;
+          assertMemberExists(db, tripId, payerId);
+          const kind = record.kind !== undefined ? String(record.kind) : 'product';
+          if (!['rent', 'product', 'other'].includes(kind))
+            throw new Error('Choose an expense type.');
+          const date = record.date !== undefined ? validDate(String(record.date)) : isoToday(now);
+          const note = String(record.note ?? '').slice(0, 300);
+          const { tagIds, memberIds } = validateTagsAndMembers(
+            db,
+            tripId,
+            record.tagIds,
+            record.memberIds,
+            true
+          );
+          const resolvedTagIds = tagIds ?? (!memberIds && defaultTagRow ? [defaultTagRow.id] : []);
+          return {
+            expenseId: randomUUID(),
+            title,
+            amount: converted.amount,
+            inputAmount: converted.input_amount,
+            inputCurrency: converted.input_currency,
+            payerId,
+            kind,
+            date,
+            note,
+            tagIds: resolvedTagIds,
+            memberIds: memberIds ?? []
+          };
+        })
+      );
+
+      db.transaction(() => {
+        if (newMerchant && newMerchant !== receipt.merchant) {
+          db.prepare('UPDATE receipts SET merchant=? WHERE id=? AND trip_id=?').run(
+            newMerchant,
+            receiptId,
+            tripId
+          );
+          const hasTagCollision = db
+            .prepare('SELECT 1 FROM tags WHERE trip_id=? AND name=?')
+            .get(tripId, newMerchant);
+          if (!hasTagCollision) {
+            db.prepare('UPDATE tags SET name=? WHERE trip_id=? AND name=?').run(
+              newMerchant,
+              tripId,
+              receipt.merchant
+            );
+          }
+        }
+        if (newUploaderId) {
+          db.prepare('UPDATE receipts SET uploader_id=? WHERE id=? AND trip_id=?').run(
+            newUploaderId,
+            receiptId,
+            tripId
+          );
+          if (updateItemsPayer) {
+            db.prepare('UPDATE expenses SET payer_id=? WHERE receipt_id=? AND trip_id=?').run(
+              newUploaderId,
+              receiptId,
+              tripId
+            );
+          }
+        }
+        for (const expenseId of removeItemIds) {
+          const result = db
+            .prepare('DELETE FROM expenses WHERE id=? AND receipt_id=? AND trip_id=?')
+            .run(expenseId, receiptId, tripId);
+          if (!result.changes) throw new Error(`Receipt item ${expenseId} not found.`);
+        }
+        for (const item of preparedUpdates) {
+          db.prepare(
+            'UPDATE expenses SET title=?,amount=?,payer_id=?,kind=?,note=?,date=?,input_amount=?,input_currency=?,share_explicit=? WHERE id=? AND receipt_id=? AND trip_id=?'
+          ).run(
+            item.title,
+            item.amount,
+            item.payerId,
+            item.kind,
+            item.note,
+            item.date,
+            item.inputAmount,
+            item.inputCurrency,
+            Number(item.explicit),
+            item.expenseId,
+            receiptId,
+            tripId
+          );
+          if (item.tagIds !== undefined) {
+            db.prepare('UPDATE expenses SET tag_id=? WHERE id=?').run(
+              item.tagIds[0] ?? null,
+              item.expenseId
+            );
+            db.prepare('DELETE FROM expense_tags WHERE expense_id=?').run(item.expenseId);
+            for (const tagId of item.tagIds)
+              db.prepare('INSERT INTO expense_tags VALUES(?,?)').run(item.expenseId, tagId);
+          }
+          if (item.memberIds !== undefined) {
+            db.prepare('DELETE FROM expense_members WHERE expense_id=?').run(item.expenseId);
+            for (const memberId of item.memberIds)
+              db.prepare('INSERT INTO expense_members VALUES(?,?)').run(item.expenseId, memberId);
+          }
+        }
+        for (const item of preparedAdds) {
+          db.prepare(
+            'INSERT INTO expenses(id,trip_id,title,amount,payer_id,kind,tag_id,receipt_id,note,date,input_amount,input_currency,share_explicit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)'
+          ).run(
+            item.expenseId,
+            tripId,
+            item.title,
+            item.amount,
+            item.payerId,
+            item.kind,
+            item.tagIds[0] ?? null,
+            receiptId,
+            item.note,
+            item.date,
+            item.inputAmount,
+            item.inputCurrency
+          );
+          for (const tagId of item.tagIds)
+            db.prepare('INSERT INTO expense_tags VALUES(?,?)').run(item.expenseId, tagId);
+          for (const memberId of item.memberIds)
+            db.prepare('INSERT INTO expense_members VALUES(?,?)').run(item.expenseId, memberId);
+        }
+        assertAllocations(db, tripId);
+      })();
+
+      return executeHousikMcpTool(deps, 'list_receipts', {
+        telegramUserId: rawArgs.telegramUserId,
+        allowedTripIds: rawArgs.allowedTripIds,
+        tripId,
+        receiptId
+      });
+    }
+
+    case 'delete_receipt': {
+      const receiptId = requireString(rawArgs.receiptId, 'receiptId', 100);
+      await deps.deleteReceipt(tripId, receiptId);
+      return jsonResult({ deleted: true, id: receiptId });
+    }
+
+    case 'list_expenses': {
+      const snapshot = loadTripSnapshot(db, tripId);
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+      const tagNames = new Map(snapshot.tags.map((tag) => [tag.id, tag.name]));
+      const filterReceiptId = typeof rawArgs.receiptId === 'string' ? rawArgs.receiptId.trim() : '';
+      const filterPayerId = typeof rawArgs.payerId === 'string' ? rawArgs.payerId.trim() : '';
+      const filterKind = typeof rawArgs.kind === 'string' ? rawArgs.kind.trim() : '';
+
+      const filtered = snapshot.expenses.filter((expense) => {
+        if (filterReceiptId && expense.receipt_id !== filterReceiptId) return false;
+        if (filterPayerId && expense.payer_id !== filterPayerId) return false;
+        if (filterKind && expense.kind !== filterKind) return false;
+        return true;
+      });
+
+      return jsonResult({
+        expenses: filtered.map((expense) =>
+          formatExpense(expense, snapshot.members, snapshot.tags, memberNames, tagNames)
+        )
+      });
+    }
+
+    case 'save_expense': {
+      const existingId =
+        typeof rawArgs.expenseId === 'string' && rawArgs.expenseId.trim()
+          ? rawArgs.expenseId.trim()
+          : undefined;
+      const existing = existingId
+        ? (db.prepare('SELECT * FROM expenses WHERE id=? AND trip_id=?').get(existingId, tripId) as
+            Expense | undefined)
+        : undefined;
+      if (existingId && !existing) throw new Error('Expense not found.');
+
+      const title =
+        rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
+      if (!title) throw new Error('title is required.');
+
+      const payerId =
+        rawArgs.payerId !== undefined
+          ? requireString(rawArgs.payerId, 'payerId', 100)
+          : existing?.payer_id;
+      if (!payerId) throw new Error('payerId is required.');
+      assertMemberExists(db, tripId, payerId);
+
+      const kind = rawArgs.kind !== undefined ? String(rawArgs.kind) : (existing?.kind ?? 'other');
+      if (!['rent', 'product', 'other'].includes(kind)) throw new Error('Choose an expense type.');
+
+      const date =
+        rawArgs.date !== undefined
+          ? validDate(String(rawArgs.date))
+          : (existing?.date ?? isoToday(now));
+      const note =
+        rawArgs.note !== undefined ? String(rawArgs.note).slice(0, 300) : (existing?.note ?? '');
+      const nightly =
+        kind === 'rent' &&
+        (rawArgs.nightly !== undefined
+          ? Boolean(rawArgs.nightly)
+          : Boolean(existing?.input_nightly));
+      const nights = nightly ? ctx.trip.nights : 1;
+
+      let amount: number;
+      let inputAmount: number;
+      let inputCurrency: 'CZK' | 'EUR';
+      if (
+        !existing ||
+        rawArgs.amount !== undefined ||
+        rawArgs.currency !== undefined ||
+        rawArgs.nightly !== undefined
+      ) {
+        const rawAmount =
+          rawArgs.amount !== undefined
+            ? rawArgs.amount
+            : existing
+              ? centsToMajor(existing.input_amount ?? existing.amount)
+              : undefined;
+        if (rawAmount === undefined) throw new Error('amount is required.');
+        const converted = await deps.amountInput(
+          rawAmount,
+          rawArgs.currency ?? existing?.input_currency ?? 'CZK',
+          nights
+        );
+        if (converted.amount <= 0) throw new Error('Amount must be greater than zero.');
+        amount = converted.amount;
+        inputAmount = converted.input_amount;
+        inputCurrency = converted.input_currency;
+      } else {
+        amount = existing.amount;
+        inputAmount = existing.input_amount ?? existing.amount;
+        inputCurrency = existing.input_currency ?? 'CZK';
+      }
+
+      let receiptId: string | null = existing?.receipt_id ?? null;
+      if (rawArgs.receiptId !== undefined) {
+        if (rawArgs.receiptId === null || rawArgs.receiptId === '') {
+          receiptId = null;
+        } else {
+          const candidate = requireString(rawArgs.receiptId, 'receiptId', 100);
+          if (!db.prepare('SELECT 1 FROM receipts WHERE id=? AND trip_id=?').get(candidate, tripId))
+            throw new Error('Receipt not found.');
+          receiptId = candidate;
+        }
+      }
+
+      const explicit =
+        rawArgs.shareExplicit !== undefined
+          ? Boolean(rawArgs.shareExplicit)
+          : rawArgs.memberIds !== undefined
+            ? true
+            : Boolean(existing?.share_explicit ?? false);
+      const { tagIds, memberIds } = validateTagsAndMembers(
+        db,
+        tripId,
+        rawArgs.tagIds,
+        rawArgs.memberIds,
+        explicit
+      );
+
+      const expenseId = existingId ?? randomUUID();
+      db.transaction(() => {
+        if (existing) {
+          const nextTag = tagIds !== undefined ? (tagIds[0] ?? null) : existing.tag_id;
+          db.prepare(
+            'UPDATE expenses SET title=?,amount=?,payer_id=?,kind=?,tag_id=?,receipt_id=?,note=?,date=?,input_amount=?,input_currency=?,input_nightly=?,share_explicit=? WHERE id=? AND trip_id=?'
+          ).run(
+            title,
+            amount,
+            payerId,
+            kind,
+            nextTag,
+            receiptId,
+            note,
+            date,
+            inputAmount,
+            inputCurrency,
+            Number(nightly),
+            Number(explicit),
+            expenseId,
+            tripId
+          );
+        } else {
+          db.prepare(
+            'INSERT INTO expenses(id,trip_id,title,amount,payer_id,kind,tag_id,receipt_id,note,date,input_amount,input_currency,input_nightly,share_explicit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+          ).run(
+            expenseId,
+            tripId,
+            title,
+            amount,
+            payerId,
+            kind,
+            tagIds?.[0] ?? null,
+            receiptId,
+            note,
+            date,
+            inputAmount,
+            inputCurrency,
+            Number(nightly),
+            Number(explicit)
+          );
+        }
+        if (tagIds !== undefined) {
+          db.prepare('DELETE FROM expense_tags WHERE expense_id=?').run(expenseId);
+          for (const tagId of tagIds)
+            db.prepare('INSERT INTO expense_tags VALUES(?,?)').run(expenseId, tagId);
+        }
+        if (memberIds !== undefined) {
+          db.prepare('DELETE FROM expense_members WHERE expense_id=?').run(expenseId);
+          for (const memberId of memberIds)
+            db.prepare('INSERT INTO expense_members VALUES(?,?)').run(expenseId, memberId);
+        }
+        assertAllocations(db, tripId);
+      })();
+
+      const snapshot = loadTripSnapshot(db, tripId);
+      const saved = snapshot.expenses.find((entry) => entry.id === expenseId)!;
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+      const tagNames = new Map(snapshot.tags.map((tag) => [tag.id, tag.name]));
+      return jsonResult({
+        expense: formatExpense(saved, snapshot.members, snapshot.tags, memberNames, tagNames)
+      });
+    }
+
+    case 'delete_expense': {
+      const expenseId = requireString(rawArgs.expenseId, 'expenseId', 100);
+      const result = db
+        .prepare('DELETE FROM expenses WHERE id=? AND trip_id=?')
+        .run(expenseId, tripId);
+      if (!result.changes) throw new Error('Expense not found.');
+      return jsonResult({ deleted: true, id: expenseId });
+    }
+
+    case 'set_expense_choice': {
+      if (!ctx.memberId) throw new Error('Join this trip first.');
+      const expenseId = requireString(rawArgs.expenseId, 'expenseId', 100);
+      const mode = String(rawArgs.mode ?? '');
+      if (!['default', 'share', 'exclude', 'full', 'extra'].includes(mode))
+        throw new Error('Choose how to split.');
+      if (!db.prepare('SELECT 1 FROM expenses WHERE id=? AND trip_id=?').get(expenseId, tripId))
+        throw new Error('Expense not found.');
+      const input =
+        mode === 'extra'
+          ? await deps.amountInput(rawArgs.extra, rawArgs.currency ?? 'CZK')
+          : { amount: 0, input_amount: 0, input_currency: 'CZK' as const };
+      if (mode === 'extra' && input.amount <= 0)
+        throw new Error('Enter a positive extra contribution.');
+      db.transaction(() => {
+        db.prepare('DELETE FROM choices WHERE expense_id=? AND member_id=?').run(
+          expenseId,
+          ctx.memberId
+        );
+        if (mode !== 'default') {
+          db.prepare(
+            'INSERT INTO choices(expense_id,member_id,mode,extra,input_extra,input_currency) VALUES(?,?,?,?,?,?)'
+          ).run(
+            expenseId,
+            ctx.memberId,
+            mode,
+            input.amount,
+            input.input_amount,
+            input.input_currency
+          );
+        }
+        assertAllocations(db, tripId);
+      })();
+      return jsonResult({
+        expense_id: expenseId,
+        member_id: ctx.memberId,
+        mode,
+        extra_czk: centsToMajor(input.amount)
+      });
+    }
+
+    case 'list_payments': {
+      const snapshot = loadTripSnapshot(db, tripId);
+      const {
+        memberNames,
+        balances: ledger,
+        unpaid_transfers
+      } = formatBalancesAndTransfers(snapshot, ctx.memberId);
+      const statusFilter = String(rawArgs.status ?? 'all');
+      const directionFilter = String(rawArgs.direction ?? 'all');
+      const formatted = snapshot.payments
+        .map((payment) => formatPayment(payment, memberNames, ctx.memberId))
+        .filter((payment) => {
+          if (statusFilter !== 'all' && payment.status !== statusFilter) return false;
+          if (directionFilter === 'incoming')
+            return payment.direction_for_current_user === 'incoming';
+          if (directionFilter === 'outgoing')
+            return payment.direction_for_current_user === 'outgoing';
+          if (directionFilter === 'mine')
+            return (
+              payment.direction_for_current_user === 'incoming' ||
+              payment.direction_for_current_user === 'outgoing'
+            );
+          return true;
+        });
+
+      return jsonResult({
+        current_member: ctx.memberId
+          ? { id: ctx.memberId, name: memberNames.get(ctx.memberId) ?? ctx.user.name }
+          : null,
+        payments: formatted,
+        balances: ledger,
+        unpaid_transfers
+      });
+    }
+
+    case 'record_payment': {
+      const fromId = requireString(rawArgs.fromMemberId, 'fromMemberId', 100);
+      const toId = requireString(rawArgs.toMemberId, 'toMemberId', 100);
+      assertMemberExists(db, tripId, fromId);
+      assertMemberExists(db, tripId, toId);
+      if (fromId === toId) throw new Error('Choose two different people.');
+      if (!ctx.memberId || (fromId !== ctx.memberId && toId !== ctx.memberId))
+        throw new Error('You can only record payments you send or receive.');
+
+      const amountCents = await deps.convertInput(rawArgs.amount, rawArgs.currency ?? 'CZK');
+      if (amountCents <= 0) throw new Error('Enter a positive amount.');
+      const date = rawArgs.date !== undefined ? validDate(String(rawArgs.date)) : isoToday(now);
+      const note = String(rawArgs.note ?? '').slice(0, 200);
+
+      const snapshot = loadTripSnapshot(db, tripId);
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+
+      if (rawArgs.confirmDuplicate !== true) {
+        const duplicates = snapshot.payments.filter(
+          (payment) =>
+            payment.from_id === fromId &&
+            payment.to_id === toId &&
+            payment.amount === amountCents &&
+            payment.date === date
+        );
+        if (duplicates.length > 0) {
+          return jsonResult({
+            saved: false,
+            duplicate_warning: true,
+            message:
+              'A payment with the same sender, receiver, amount, and date already exists. Ask the user to confirm before calling again with confirmDuplicate: true.',
+            existing_payments: duplicates.map((payment) =>
+              formatPayment(payment, memberNames, ctx.memberId)
+            )
+          });
+        }
+      }
+
+      const paymentId = randomUUID();
+      const confirmedAt = toId === ctx.memberId ? now().toISOString() : null;
+      db.prepare(
+        'INSERT INTO payments(id,trip_id,from_id,to_id,amount,date,note,confirmed_at) VALUES(?,?,?,?,?,?,?,?)'
+      ).run(paymentId, tripId, fromId, toId, amountCents, date, note, confirmedAt);
+
+      const payment: Payment = {
+        id: paymentId,
+        from_id: fromId,
+        to_id: toId,
+        amount: amountCents,
+        date,
+        note,
+        confirmed_at: confirmedAt
+      };
+      return jsonResult({
+        saved: true,
+        payment: formatPayment(payment, memberNames, ctx.memberId)
+      });
+    }
+
+    case 'confirm_payment': {
+      const paymentId = requireString(rawArgs.paymentId, 'paymentId', 100);
+      const payment = db
+        .prepare(
+          'SELECT id,from_id,to_id,amount,date,note,confirmed_at FROM payments WHERE id=? AND trip_id=?'
+        )
+        .get(paymentId, tripId) as Payment | undefined;
+      if (!payment) throw new Error('Payment not found.');
+      if (!ctx.memberId || payment.to_id !== ctx.memberId)
+        throw new Error('Only the receiver can confirm a payment.');
+      if (payment.confirmed_at !== null) throw new Error('Payment is already confirmed.');
+      const confirmedAt = now().toISOString();
+      const result = db
+        .prepare(
+          'UPDATE payments SET confirmed_at=? WHERE id=? AND trip_id=? AND confirmed_at IS NULL'
+        )
+        .run(confirmedAt, paymentId, tripId);
+      if (!result.changes) throw new Error('Payment is already confirmed.');
+      const snapshot = loadTripSnapshot(db, tripId);
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+      return jsonResult({
+        confirmed: true,
+        payment: formatPayment({ ...payment, confirmed_at: confirmedAt }, memberNames, ctx.memberId)
+      });
+    }
+
+    case 'undo_payment': {
+      const paymentId = requireString(rawArgs.paymentId, 'paymentId', 100);
+      const expectedState = String(rawArgs.expectedState ?? '');
+      if (expectedState !== 'pending' && expectedState !== 'paid')
+        throw new Error('expectedState must be "pending" or "paid".');
+      const payment = db
+        .prepare('SELECT from_id,to_id,confirmed_at FROM payments WHERE id=? AND trip_id=?')
+        .get(paymentId, tripId) as
+        { from_id: string; to_id: string; confirmed_at: string | null } | undefined;
+      if (!payment) throw new Error('Payment not found.');
+      if (!ctx.memberId || (payment.from_id !== ctx.memberId && payment.to_id !== ctx.memberId))
+        throw new Error('Only the sender or receiver can modify or remove a payment.');
+      const actualState = payment.confirmed_at === null ? 'pending' : 'paid';
+      if (expectedState !== actualState) throw new Error('Payment changed. Refresh and try again.');
+      if (payment.confirmed_at === null) {
+        db.prepare('DELETE FROM payments WHERE id=? AND trip_id=? AND confirmed_at IS NULL').run(
+          paymentId,
+          tripId
+        );
+        return jsonResult({ id: paymentId, action: 'deleted' });
+      }
+      db.prepare(
+        'UPDATE payments SET confirmed_at=NULL WHERE id=? AND trip_id=? AND confirmed_at=?'
+      ).run(paymentId, tripId, payment.confirmed_at);
+      return jsonResult({ id: paymentId, action: 'moved_to_pending' });
+    }
+
+    default:
+      throw new Error(`Unknown tool: ${toolName}`);
+  }
+}
+
+export const HOUSIK_MCP_INSTRUCTIONS =
+  'Housik manages shared group trips: shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one.';
+
+export function createHousikMcpServer(deps: HousikMcpDeps): Server {
+  const server = new Server(
+    { name: 'housik-mcp', version: '1.0.0' },
+    { capabilities: { tools: {} }, instructions: HOUSIK_MCP_INSTRUCTIONS }
+  );
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: HOUSIK_MCP_TOOLS
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const args = (request.params.arguments ?? {}) as JsonObject;
+    try {
+      return await executeHousikMcpTool(deps, request.params.name, args);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Request failed.';
+      return {
+        isError: true,
+        content: [{ type: 'text', text: message }]
+      };
+    }
+  });
+
+  return server;
+}
+
+const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > MAX_MCP_BODY_BYTES) throw new Error('Request body too large.');
+    chunks.push(buffer);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  return raw ? JSON.parse(raw) : undefined;
+}
+
+export async function handleHousikMcpHttpRequest(
+  deps: HousikMcpDeps,
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+
+  if (pathname === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
+    return;
+  }
+
+  if (pathname !== '/mcp') {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('Not found');
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST', 'content-type': 'text/plain' });
+    res.end('Method not allowed');
+    return;
+  }
+
+  let parsedBody: unknown;
+  try {
+    parsedBody = await readJsonBody(req);
+  } catch (cause) {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        error: {
+          code: -32700,
+          message: cause instanceof Error ? cause.message : 'Invalid JSON body.'
+        },
+        id: null
+      })
+    );
+    return;
+  }
+
+  const server = createHousikMcpServer(deps);
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true
+  });
+
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, parsedBody);
+  } finally {
+    await server.close();
+  }
+}
+
+export async function startHousikMcpHttpServer(
+  deps: HousikMcpDeps,
+  options: { host: string; port: number }
+): Promise<{ server: HttpServer; port: number; close: () => Promise<void> }> {
+  const server = createServer((req, res) => {
+    void handleHousikMcpHttpRequest(deps, req, res).catch((cause) => {
+      console.error('housik_mcp_error', cause);
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end('{"error":"Internal server error"}');
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port, options.host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : options.port;
+  return {
+    server,
+    port,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      })
+  };
+}

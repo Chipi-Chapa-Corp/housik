@@ -11,12 +11,15 @@ services:
     restart: unless-stopped
     ports:
       - '127.0.0.1:4827:3000'
+      - '127.0.0.1:4828:3001'
     environment:
       # Tailscale Funnel supplies the external HTTPS origin and visitor IP.
       PROTOCOL_HEADER: x-forwarded-proto
       HOST_HEADER: x-forwarded-host
       ADDRESS_HEADER: x-forwarded-for
       XFF_DEPTH: '1'
+      MCP_HOST: '0.0.0.0'
+      MCP_PORT: '3001'
       GOOGLE_PHOTOS_CLIENT_ID: '${GOOGLE_PHOTOS_CLIENT_ID:-}'
       GOOGLE_PHOTOS_CLIENT_SECRET: '${GOOGLE_PHOTOS_CLIENT_SECRET:-}'
       TELEGRAM_CLIENT_ID: '${TELEGRAM_CLIENT_ID:-}'
@@ -45,11 +48,20 @@ services:
       # Existing external volumes do not inherit the image's node ownership.
       # This volume is dedicated to Housik; map it to the non-root container user.
       - housik_data:/app/data:U
+    networks:
+      - default
+      - housik-mcp
 
 volumes:
   housik_data:
     external: true
     name: housik-data
+
+networks:
+  default:
+  housik-mcp:
+    name: ${HOUSIK_MCP_NETWORK:-housik-mcp}
+    external: true
 
 x-pm3:
   housik:
