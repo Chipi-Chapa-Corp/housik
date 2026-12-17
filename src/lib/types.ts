@@ -85,7 +85,7 @@ export type ShoppingItem = {
   title: string;
   amount: number;
   unit: string;
-  portion_size: number | null;
+  portion_size: number;
   bought: boolean;
   portions: ShoppingPortion[];
   sub_items: ShoppingSubItem[];

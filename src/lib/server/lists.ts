@@ -245,9 +245,10 @@ export function tripLists(
   for (const row of rawItems) {
     const subItems = subItemsByItem.get(row.id) ?? [];
     const portions = portionsByItem.get(row.id) ?? [];
+    const portionSize = row.portion_size && row.portion_size > 0 ? row.portion_size : 1;
     const amount =
       portions.length > 0
-        ? roundAmount(portions.reduce((sum, entry) => sum + entry.amount, 0))
+        ? roundAmount(portions.reduce((sum, entry) => sum + entry.amount, 0) * portionSize)
         : row.amount;
     const item: ShoppingItem = {
       id: row.id,
@@ -255,7 +256,7 @@ export function tripLists(
       title: row.title,
       amount,
       unit: row.unit,
-      portion_size: row.portion_size ?? null,
+      portion_size: portionSize,
       bought: subItems.length > 0 ? subItems.every((sub) => sub.bought) : row.bought === 1,
       portions,
       sub_items: subItems
@@ -326,56 +327,99 @@ export function saveShoppingItem(
     title: string;
     amount: number;
     unit: string;
+    portion_size?: number;
     member_id?: string | null;
   }
 ): string {
   assertList(db, tripId, input.list_id);
   const unit = input.unit.trim().slice(0, 20);
   if (input.id) {
+    const itemId = input.id;
     const hasPortions = Boolean(
-      db.prepare('SELECT 1 FROM shopping_item_portions WHERE item_id=?').get(input.id)
+      db.prepare('SELECT 1 FROM shopping_item_portions WHERE item_id=?').get(itemId)
     );
-    const result = hasPortions
-      ? db
-          .prepare('UPDATE shopping_items SET list_id=?,title=?,unit=? WHERE id=? AND trip_id=?')
-          .run(input.list_id, input.title, unit, input.id, tripId)
-      : db
-          .prepare(
-            'UPDATE shopping_items SET list_id=?,title=?,amount=?,unit=? WHERE id=? AND trip_id=?'
-          )
-          .run(input.list_id, input.title, parseItemAmount(input.amount), unit, input.id, tripId);
-    if (!result.changes) throw new Error('Item not found.');
-    return input.id;
+    const nextPortionSize =
+      input.portion_size !== undefined ? parseItemAmount(input.portion_size) : undefined;
+    db.transaction(() => {
+      const result = hasPortions
+        ? nextPortionSize !== undefined
+          ? db
+              .prepare(
+                'UPDATE shopping_items SET list_id=?,title=?,unit=?,portion_size=? WHERE id=? AND trip_id=?'
+              )
+              .run(input.list_id, input.title, unit, nextPortionSize, itemId, tripId)
+          : db
+              .prepare(
+                'UPDATE shopping_items SET list_id=?,title=?,unit=? WHERE id=? AND trip_id=?'
+              )
+              .run(input.list_id, input.title, unit, itemId, tripId)
+        : nextPortionSize !== undefined
+          ? db
+              .prepare(
+                'UPDATE shopping_items SET list_id=?,title=?,amount=?,unit=?,portion_size=? WHERE id=? AND trip_id=?'
+              )
+              .run(
+                input.list_id,
+                input.title,
+                parseItemAmount(input.amount),
+                unit,
+                nextPortionSize,
+                itemId,
+                tripId
+              )
+          : db
+              .prepare(
+                'UPDATE shopping_items SET list_id=?,title=?,amount=?,unit=? WHERE id=? AND trip_id=?'
+              )
+              .run(input.list_id, input.title, parseItemAmount(input.amount), unit, itemId, tripId);
+      if (!result.changes) throw new Error('Item not found.');
+      if (hasPortions && nextPortionSize !== undefined) syncItemPortionTotal(db, tripId, itemId);
+    })();
+    return itemId;
   }
   const amount = parseItemAmount(input.amount);
+  const portionSize =
+    input.portion_size !== undefined
+      ? parseItemAmount(input.portion_size)
+      : input.member_id
+        ? amount
+        : 1;
   if (input.member_id) assertMember(db, tripId, input.member_id);
   const itemId = randomUUID();
   db.transaction(() => {
     db.prepare(
-      'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,bought) VALUES(?,?,?,?,?,?,0)'
-    ).run(itemId, tripId, input.list_id, input.title, amount, unit);
+      'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,portion_size,bought) VALUES(?,?,?,?,?,?,?,0)'
+    ).run(itemId, tripId, input.list_id, input.title, amount, unit, portionSize);
     if (input.member_id) {
-      db.prepare('INSERT INTO shopping_item_portions(item_id,member_id,amount) VALUES(?,?,?)').run(
+      db.prepare('INSERT INTO shopping_item_portions(item_id,member_id,amount) VALUES(?,?,1)').run(
         itemId,
-        input.member_id,
-        amount
+        input.member_id
       );
     }
   })();
   return itemId;
 }
 
+function getItemPortionSize(db: Database.Database, tripId: string, itemId: string): number {
+  const row = db
+    .prepare('SELECT portion_size FROM shopping_items WHERE id=? AND trip_id=?')
+    .get(itemId, tripId) as { portion_size: number | null } | undefined;
+  return row?.portion_size && row.portion_size > 0 ? row.portion_size : 1;
+}
+
 function syncItemPortionTotal(db: Database.Database, tripId: string, itemId: string) {
+  const portionSize = getItemPortionSize(db, tripId, itemId);
   const portions = db
     .prepare('SELECT member_id,amount FROM shopping_item_portions WHERE item_id=? ORDER BY rowid')
     .all(itemId) as ShoppingPortion[];
-  const total = roundAmount(portions.reduce((sum, entry) => sum + entry.amount, 0));
+  const totalPortions = roundAmount(portions.reduce((sum, entry) => sum + entry.amount, 0));
+  const total = roundAmount(totalPortions * portionSize);
   db.prepare('UPDATE shopping_items SET amount=? WHERE id=? AND trip_id=?').run(
     total,
     itemId,
     tripId
   );
-  return { amount: total, portions };
+  return { amount: total, portion_size: portionSize, portions };
 }
 
 export function setShoppingItemPortion(
@@ -384,7 +428,7 @@ export function setShoppingItemPortion(
   itemId: string,
   memberId: string,
   amount: number
-): { amount: number; portions: ShoppingPortion[] } {
+): { amount: number; portion_size: number; portions: ShoppingPortion[] } {
   assertMember(db, tripId, memberId);
   if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
     throw new Error('Item not found.');
@@ -411,14 +455,31 @@ export function updateShoppingItemPortionConfig(
   itemId: string,
   portionSize: number,
   unit: string
-): { portion_size: number; unit: string } {
+): { portion_size: number; unit: string; amount: number; portions: ShoppingPortion[] } {
   const validSize = parseItemAmount(portionSize);
   const cleanUnit = unit.trim().slice(0, 20);
-  const result = db
-    .prepare('UPDATE shopping_items SET portion_size=?,unit=? WHERE id=? AND trip_id=?')
-    .run(validSize, cleanUnit, itemId, tripId);
-  if (!result.changes) throw new Error('Item not found.');
-  return { portion_size: validSize, unit: cleanUnit };
+  return db.transaction(() => {
+    const result = db
+      .prepare('UPDATE shopping_items SET portion_size=?,unit=? WHERE id=? AND trip_id=?')
+      .run(validSize, cleanUnit, itemId, tripId);
+    if (!result.changes) throw new Error('Item not found.');
+    const hasPortions = Boolean(
+      db.prepare('SELECT 1 FROM shopping_item_portions WHERE item_id=?').get(itemId)
+    );
+    if (hasPortions) {
+      const synced = syncItemPortionTotal(db, tripId, itemId);
+      return {
+        portion_size: validSize,
+        unit: cleanUnit,
+        amount: synced.amount,
+        portions: synced.portions
+      };
+    }
+    const row = db
+      .prepare('SELECT amount FROM shopping_items WHERE id=? AND trip_id=?')
+      .get(itemId, tripId) as { amount: number };
+    return { portion_size: validSize, unit: cleanUnit, amount: row.amount, portions: [] };
+  })();
 }
 
 export function updateShoppingItemQuantity(

@@ -246,7 +246,8 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
       portionSize: {
         type: 'number',
-        description: 'Base per-portion step size for +/- controls (positive number).'
+        description:
+          'Base amount per 1 portion (total quantity = sum of member portions * portionSize).'
       },
       subItems: {
         type: 'array',
@@ -297,13 +298,13 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'set_shopping_item_portion',
     description:
-      'Set a trip member’s portion/quantity on a shopping item (0 removes their portion); updates the item total automatically.',
+      'Set how many portions a trip member wants on a shopping item (0 removes them). Total quantity = sum(portions) * portion_size.',
     inputSchema: schema(
       {
         itemId: { type: 'string', description: 'Shopping item ID.' },
         amount: {
           type: 'number',
-          description: 'Portion/quantity for this member (0 removes their portion).'
+          description: 'Number of portions for this member (e.g. 1, 2, 3; 0 removes).'
         },
         memberId: {
           type: 'string',
@@ -1185,7 +1186,8 @@ export async function executeHousikMcpTool(
             portions: item.portions.map((portion) => ({
               member_id: portion.member_id,
               member_name: memberNames.get(portion.member_id) ?? portion.member_id,
-              amount: portion.amount
+              portions: portion.amount,
+              total_amount: Math.round(portion.amount * item.portion_size * 1000) / 1000
             })),
             sub_items: item.sub_items.map((sub) => ({
               id: sub.id,
@@ -1350,7 +1352,8 @@ export async function executeHousikMcpTool(
       return jsonResult({
         item_id: itemId,
         member_id: memberId,
-        amount,
+        portions_for_member: amount,
+        portion_size: updated.portion_size,
         total: updated.amount,
         portions: updated.portions
       });

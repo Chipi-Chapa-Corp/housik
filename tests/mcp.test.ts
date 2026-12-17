@@ -313,7 +313,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
         amount: number;
         unit: string;
         sub_items: Array<{ title: string; total_amount: number; bought: boolean }>;
-        portions: Array<{ member_name: string; amount: number }>;
+        portions: Array<{ member_name: string; portions: number; total_amount: number }>;
       }>;
     }>;
     assert.equal(shoppingLists[0].name, 'Supermarket');
@@ -323,7 +323,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     assert.equal(spaghetti.total_amount, 1200);
     assert.equal(spaghetti.bought, true);
     assert.equal(shoppingLists[0].items[0].portions[0].member_name, 'Zhenya');
-    assert.equal(shoppingLists[0].items[0].portions[0].amount, 3);
+    assert.equal(shoppingLists[0].items[0].portions[0].portions, 3);
+    assert.equal(shoppingLists[0].items[0].portions[0].total_amount, 3);
 
     await callJson(client, 'delete_shopping_item', {
       telegramUserId: 200,

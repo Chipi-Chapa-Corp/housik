@@ -119,6 +119,7 @@
   let bumpTimer: ReturnType<typeof setTimeout> | undefined;
 
   let draftEditAmount = $state('1');
+  let draftEditPortionSize = $state('1');
   let draftSubs = $state<DraftSubItem[]>([]);
   let draftNewSubTitle = $state('');
   let draftNewSubAmount = $state('');
@@ -258,38 +259,13 @@
     return Number.isInteger(rounded) ? String(rounded) : String(rounded);
   }
 
-  function isSmallUnit(unit: string, isCompound: boolean): boolean {
-    return !isCompound && ['g', 'г', 'ml', 'мл'].includes(unit.trim().toLowerCase());
+  function nextPortionCount(count: number, delta: -1 | 1): number {
+    if (count <= 0) return delta > 0 ? 1 : 0;
+    return Math.max(0, roundAmount(count + delta));
   }
 
-  function initialPortionStep(unit: string, isCompound: boolean): number {
-    return isSmallUnit(unit, isCompound) ? 100 : 1;
-  }
-
-  function portionStep(item: ShoppingItem): number {
-    if (item.portion_size !== null && item.portion_size > 0) return item.portion_size;
-    return initialPortionStep(item.unit, item.sub_items.length > 0);
-  }
-
-  function nextPortionQuantity(amount: number, item: ShoppingItem, delta: -1 | 1): number {
-    const isCompound = item.sub_items.length > 0;
-    if (item.portion_size !== null && item.portion_size > 0) {
-      if (amount <= 0) return delta > 0 ? item.portion_size : 0;
-      return Math.max(0, roundAmount(amount + delta * item.portion_size));
-    }
-    if (amount <= 0) return delta > 0 ? initialPortionStep(item.unit, isCompound) : 0;
-    if (isSmallUnit(item.unit, isCompound)) {
-      if (delta > 0) {
-        const step = amount >= 100 ? 100 : amount >= 50 ? 50 : 10;
-        return roundAmount(amount + step);
-      }
-      if (amount > 100) return Math.max(50, roundAmount(amount - 100));
-      if (amount > 50) return Math.max(0, roundAmount(amount - 50));
-      if (amount > 10) return Math.max(0, roundAmount(amount - 10));
-      return 0;
-    }
-    const step = Number.isInteger(amount) ? 1 : 0.5;
-    return Math.max(0, roundAmount(amount + delta * step));
+  function sumPortions(portions: ShoppingPortion[]): number {
+    return roundAmount(portions.reduce((sum, entry) => sum + entry.amount, 0));
   }
 
   function memberPortion(item: ShoppingItem, memberId: string): number {
@@ -406,7 +382,7 @@
     }
     openPortionsItemId = item.id;
     portionsAnchor = trigger;
-    draftPortionStep = formatAmount(portionStep(item));
+    draftPortionStep = formatAmount(item.portion_size);
     draftPortionUnit = item.unit;
     await tick();
     if (!portionsEl || !portionsAnchor) return;
@@ -422,25 +398,30 @@
       error = 'Enter a quantity greater than zero.';
       return;
     }
-    const nextStep = roundAmount(parsed);
+    const nextSize = roundAmount(parsed);
     const nextUnit = draftPortionUnit.trim().slice(0, 20);
-    draftPortionStep = formatAmount(nextStep);
+    draftPortionStep = formatAmount(nextSize);
     draftPortionUnit = nextUnit;
-    if (item.portion_size === nextStep && item.unit === nextUnit) return;
+    if (item.portion_size === nextSize && item.unit === nextUnit) return;
+    const nextAmount =
+      item.portions.length > 0 ? roundAmount(sumPortions(item.portions) * nextSize) : item.amount;
+    if (item.sub_items.length > 0 && nextAmount !== item.amount) triggerBump(item.id);
     error = '';
     localLists = localLists.map((list) =>
       list.id === item.list_id
         ? {
             ...list,
             items: list.items.map((entry) =>
-              entry.id === item.id ? { ...entry, portion_size: nextStep, unit: nextUnit } : entry
+              entry.id === item.id
+                ? { ...entry, portion_size: nextSize, unit: nextUnit, amount: nextAmount }
+                : entry
             )
           }
         : list
     );
     const result = await postAction('shoppingItemPortionConfig', {
       id: item.id,
-      portion_size: String(nextStep),
+      portion_size: String(nextSize),
       unit: nextUnit
     });
     if (!result.ok) {
@@ -529,9 +510,9 @@
       title,
       amount,
       unit,
-      portion_size: null,
+      portion_size: currentMemberId ? amount : 1,
       bought: false,
-      portions: currentMemberId ? [{ member_id: currentMemberId, amount }] : [],
+      portions: currentMemberId ? [{ member_id: currentMemberId, amount: 1 }] : [],
       sub_items: []
     };
     localLists = localLists.map((list) =>
@@ -634,7 +615,7 @@
               entry.member_id === memberId ? { ...entry, amount: rounded } : entry
             )
           : [...item.portions, { member_id: memberId, amount: rounded }];
-    const nextTotal = roundAmount(nextPortions.reduce((sum, entry) => sum + entry.amount, 0));
+    const nextTotal = roundAmount(sumPortions(nextPortions) * item.portion_size);
     if (item.sub_items.length > 0 && nextTotal !== item.amount) triggerBump(item.id);
     localLists = localLists.map((list) =>
       list.id === item.list_id
@@ -744,6 +725,7 @@
     error = '';
     editingShoppingItem = item;
     draftEditAmount = formatAmount(item.amount);
+    draftEditPortionSize = formatAmount(item.portion_size);
     draftSubs = item.sub_items.map((sub) => ({
       key: sub.id,
       id: sub.id,
@@ -805,12 +787,26 @@
     const rawAmount = String(fd.get('amount') || '')
       .trim()
       .replace(',', '.');
-    const parsed = hasPortions ? current.amount : Number(rawAmount || '1');
-    if (!title || (!hasPortions && (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000))) {
+    const rawPortionSize = String(fd.get('portion_size') || '')
+      .trim()
+      .replace(',', '.');
+    const parsedSize = hasPortions ? Number(rawPortionSize || '1') : current.portion_size;
+    const parsedAmount = hasPortions
+      ? roundAmount(sumPortions(current.portions) * parsedSize)
+      : Number(rawAmount || '1');
+    if (
+      !title ||
+      (hasPortions && (!Number.isFinite(parsedSize) || parsedSize <= 0 || parsedSize > 100_000)) ||
+      (!hasPortions &&
+        (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 100_000))
+    ) {
       error = 'Enter a valid item and quantity.';
       return;
     }
-    const amount = hasPortions ? current.amount : Math.round(parsed * 1000) / 1000;
+    const portionSize = roundAmount(parsedSize);
+    const amount = hasPortions
+      ? roundAmount(sumPortions(current.portions) * portionSize)
+      : roundAmount(parsedAmount);
     const unit = String(fd.get('unit') || '')
       .trim()
       .slice(0, 20);
@@ -843,6 +839,7 @@
       title,
       amount,
       unit,
+      portion_size: portionSize,
       sub_items: parsedSubs,
       bought: parsedSubs.length > 0 ? parsedSubs.every((sub) => sub.bought) : current.bought
     };
@@ -870,6 +867,7 @@
       title,
       amount: String(amount > 0 ? amount : 1),
       unit,
+      ...(hasPortions ? { portion_size: String(portionSize) } : {}),
       sub_items: JSON.stringify(
         parsedSubs.map((sub) => ({
           id: sub.id.startsWith('temp-sub-') ? undefined : sub.id,
@@ -1284,7 +1282,6 @@
                     {@const expanded = isCompound && isExpanded(item)}
                     {@const visibleSubs = expanded ? sortedSubItems(item) : []}
                     {@const myQty = currentMember ? memberPortion(item, currentMember.id) : 0}
-                    {@const step = portionStep(item)}
                     {@const voters = portionCount(item)}
                     {@const rowEditKey = currentMember ? `row:${item.id}:${currentMember.id}` : ''}
                     <div
@@ -1364,11 +1361,7 @@
                                   class="portion-step-btn"
                                   aria-label={`Decrease my amount for ${item.title}`}
                                   onclick={() =>
-                                    setPortion(
-                                      item,
-                                      currentMember.id,
-                                      nextPortionQuantity(myQty, item, -1)
-                                    )}
+                                    setPortion(item, currentMember.id, nextPortionCount(myQty, -1))}
                                 >
                                   <Minus size={13} />
                                 </button>
@@ -1385,11 +1378,7 @@
                                   class="portion-step-btn"
                                   aria-label={`Increase my amount for ${item.title}`}
                                   onclick={() =>
-                                    setPortion(
-                                      item,
-                                      currentMember.id,
-                                      nextPortionQuantity(myQty, item, 1)
-                                    )}
+                                    setPortion(item, currentMember.id, nextPortionCount(myQty, 1))}
                                 >
                                   <Plus size={13} />
                                 </button>
@@ -1399,9 +1388,9 @@
                                 type="button"
                                 class="my-portion-join color-{currentMember.color % 6}"
                                 aria-label={`Add my amount for ${item.title}`}
-                                onclick={() => setPortion(item, currentMember.id, step)}
+                                onclick={() => setPortion(item, currentMember.id, 1)}
                               >
-                                +{formatAmount(step)}
+                                +1
                               </button>
                             {/if}
                           {/if}
@@ -1416,15 +1405,9 @@
                             onclick={(event) => togglePortions(item, event.currentTarget)}
                           >
                             <span class="portion-total-val">
-                              {#if isCompound && !item.unit}
-                                <span class="qty-unit">×</span><span
-                                  >{formatAmount(item.amount)}</span
-                                >
-                              {:else}
-                                <span>{formatAmount(item.amount)}</span>{#if item.unit}<span
-                                    class="qty-unit">{item.unit}</span
-                                  >{/if}
-                              {/if}
+                              <span>{formatAmount(item.amount)}</span>{#if item.unit}<span
+                                  class="qty-unit">{item.unit}</span
+                                >{/if}
                             </span>
                             {#if members.length > 0}
                               <span class="portion-headcount">
@@ -1764,18 +1747,13 @@
 >
   {#if openPortionsItem}
     {@const activeItem = openPortionsItem}
-    {@const isCompound = activeItem.sub_items.length > 0}
     {@const groups = splitPortionMembers(activeItem)}
     <div class="portions-head">
       <div class="portions-head-title">
         <strong>{activeItem.title}</strong>
         <span class="portions-head-meta">
-          {#if isCompound && !activeItem.unit}
-            ×{formatAmount(activeItem.amount)}
-          {:else}
-            {formatAmount(activeItem.amount)}{activeItem.unit ? ` ${activeItem.unit}` : ''}
-          {/if}
-          · {groups.active.length}/{members.length}
+          {formatAmount(activeItem.amount)}{activeItem.unit ? ` ${activeItem.unit}` : ''} · {groups
+            .active.length}/{members.length}
         </span>
       </div>
       <button type="button" class="icon-btn sm" aria-label="Close portions" onclick={closePortions}>
@@ -1836,8 +1814,7 @@
                 type="button"
                 class="qty-step-btn"
                 aria-label={`Decrease ${member.name}`}
-                onclick={() =>
-                  setPortion(activeItem, member.id, nextPortionQuantity(qty, activeItem, -1))}
+                onclick={() => setPortion(activeItem, member.id, nextPortionCount(qty, -1))}
               >
                 <Minus size={13} />
               </button>
@@ -1853,8 +1830,7 @@
                 type="button"
                 class="qty-step-btn"
                 aria-label={`Increase ${member.name}`}
-                onclick={() =>
-                  setPortion(activeItem, member.id, nextPortionQuantity(qty, activeItem, 1))}
+                onclick={() => setPortion(activeItem, member.id, nextPortionCount(qty, 1))}
               >
                 <Plus size={13} />
               </button>
@@ -1911,7 +1887,7 @@
                 type="button"
                 class="qty-step-btn"
                 aria-label={`Increase ${member.name}`}
-                onclick={() => setPortion(activeItem, member.id, portionStep(activeItem))}
+                onclick={() => setPortion(activeItem, member.id, 1)}
               >
                 <Plus size={13} />
               </button>
@@ -2017,8 +1993,11 @@
   {#if editingShoppingItem}
     {@const modalHasSubs = draftSubs.length > 0 || draftNewSubTitle.trim().length > 0}
     {@const modalHasPortions = editingShoppingItem.portions.length > 0}
+    {@const parsedModalSize = Number(draftEditPortionSize.trim().replace(',', '.'))}
     {@const parsedModalAmt = modalHasPortions
-      ? editingShoppingItem.amount
+      ? Number.isFinite(parsedModalSize) && parsedModalSize > 0
+        ? roundAmount(sumPortions(editingShoppingItem.portions) * parsedModalSize)
+        : editingShoppingItem.amount
       : Number(draftEditAmount.trim().replace(',', '.'))}
     <form onsubmit={saveEditedShoppingItem} class="stack">
       <label
@@ -2030,14 +2009,24 @@
         /></label
       >
       {#if modalHasPortions}
-        <label
-          >Unit<input
-            name="unit"
-            placeholder={modalHasSubs ? '×' : 'g, kg, L…'}
-            value={editingShoppingItem.unit}
-            maxlength="20"
-          /></label
-        >
+        <div class="form-grid">
+          <label
+            >Per portion<input
+              name="portion_size"
+              inputmode="decimal"
+              bind:value={draftEditPortionSize}
+              required
+            /></label
+          >
+          <label
+            >Unit<input
+              name="unit"
+              placeholder="g, kg, L…"
+              value={editingShoppingItem.unit}
+              maxlength="20"
+            /></label
+          >
+        </div>
       {:else}
         <div class="form-grid">
           <label

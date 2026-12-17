@@ -69,7 +69,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
 
     await expect(saladItem.locator('.sub-row')).toHaveCount(3);
     await expect(saladItem.locator('.sub-leader')).toHaveCount(3);
-    await expect(saladItem.locator('.portion-total-val')).toHaveText('×1');
+    await expect(saladItem.locator('.portion-total-val')).toHaveText('1');
     await expect(saladItem.locator('.portion-headcount')).toHaveText('1/2');
     await expect(
       saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
@@ -78,7 +78,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await saladItem
       .getByRole('button', { name: 'Increase my amount for Caesar salad', exact: true })
       .click();
-    await expect(saladItem.locator('.portion-total-val')).toHaveText('×2');
+    await expect(saladItem.locator('.portion-total-val')).toHaveText('2');
     await expect(
       saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
     ).toHaveText('600g');
@@ -118,14 +118,14 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await chickenRow
       .getByRole('button', { name: 'Increase my amount for Chicken thighs', exact: true })
       .click();
-    await expect(chickenRow.locator('.portion-total-val')).toHaveText('3kg');
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('4kg');
 
     await chickenRow
       .getByRole('button', { name: 'Edit my amount for Chicken thighs', exact: true })
       .click();
-    await chickenRow.getByLabel('My amount for Chicken thighs').fill('0.5');
+    await chickenRow.getByLabel('My amount for Chicken thighs').fill('3');
     await chickenRow.getByRole('button', { name: 'Save my amount', exact: true }).click();
-    await expect(chickenRow.locator('.portion-total-val')).toHaveText('0.5kg');
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('6kg');
 
     await chickenRow
       .getByRole('button', { name: 'Actions for Chicken thighs', exact: true })
@@ -139,11 +139,12 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
       .click();
     const chickenDialog = page.getByRole('dialog', { name: 'Portions for Chicken thighs' });
     await expect(chickenDialog).toBeVisible();
-    await chickenDialog.getByLabel('Per portion amount for Chicken thighs').fill('0.25');
-    await chickenDialog.getByLabel('Unit for Chicken thighs').fill('kg');
+    await chickenDialog.getByLabel('Per portion amount for Chicken thighs').fill('250');
+    await chickenDialog.getByLabel('Unit for Chicken thighs').fill('g');
     await chickenDialog.getByRole('button', { name: 'Save portion settings', exact: true }).click();
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('750g');
     await chickenDialog.getByRole('button', { name: 'Increase Mika', exact: true }).click();
-    await expect(chickenRow.locator('.portion-total-val')).toHaveText('0.75kg');
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('1000g');
     await page.keyboard.press('Escape');
 
     await chickenRow
@@ -162,12 +163,12 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await selectTripTab(guest, 'Lists');
     const guestGroceries = guest.getByRole('region', { name: 'Groceries' });
     const guestSalad = guestGroceries.locator('.buy-item', { hasText: 'Caesar salad' });
-    await expect(guestSalad.locator('.portion-total-val')).toHaveText('×2');
+    await expect(guestSalad.locator('.portion-total-val')).toHaveText('2');
     await expect(guestSalad.locator('.portion-headcount')).toHaveText('1/2');
     await guestSalad
       .getByRole('button', { name: 'Add my amount for Caesar salad', exact: true })
       .click();
-    await expect(guestSalad.locator('.portion-total-val')).toHaveText('×3');
+    await expect(guestSalad.locator('.portion-total-val')).toHaveText('3');
     await expect(guestSalad.locator('.portion-headcount')).toHaveText('2/2');
     await expect(
       guestSalad.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
@@ -178,12 +179,14 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await guestOatRow.getByRole('button', { name: 'Portions for Oat milk', exact: true }).click();
     const guestOatDialog = guest.getByRole('dialog', { name: 'Portions for Oat milk' });
     await guestOatDialog.getByLabel('Per portion amount for Oat milk').fill('0.5');
-    await guestOatDialog.getByLabel('Unit for Oat milk').fill('bottles');
+    await guestOatDialog.getByLabel('Unit for Oat milk').fill('L');
     await guestOatDialog
       .getByRole('button', { name: 'Save portion settings', exact: true })
       .click();
-    await expect(guestOatRow.locator('.my-portion-join')).toHaveText('+0.5');
-    await expect(guestOatRow.locator('.portion-total-val')).toHaveText('2bottles');
+    await expect(guestOatRow.locator('.my-portion-join')).toHaveText('+1');
+    await expect(guestOatRow.locator('.portion-total-val')).toHaveText('0.5L');
+    await guestOatDialog.getByRole('button', { name: 'Increase Anna', exact: true }).click();
+    await expect(guestOatRow.locator('.portion-total-val')).toHaveText('1L');
     await guest.keyboard.press('Escape');
 
     await page.reload();
@@ -191,7 +194,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     const refreshedSalad = page
       .getByRole('region', { name: 'Groceries' })
       .locator('.buy-item', { hasText: 'Caesar salad' });
-    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('×3');
+    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('3');
     await expect(refreshedSalad.locator('.portion-headcount')).toHaveText('2/2');
     await refreshedSalad
       .getByRole('button', { name: 'Portions for Caesar salad', exact: true })
@@ -201,19 +204,19 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await expect(portionsDialog).toContainText('Mika');
     await expect(portionsDialog).toContainText('Anna');
     await portionsDialog.getByRole('button', { name: 'Increase Anna', exact: true }).click();
-    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('×4');
+    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('4');
     await expect(
       refreshedSalad.locator('.sub-row', { hasText: 'Parmesan' }).locator('.sub-qty-btn')
     ).toHaveText('400g');
     await portionsDialog.getByRole('button', { name: 'Decrease Anna', exact: true }).click();
-    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('×3');
+    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('3');
     await page.keyboard.press('Escape');
     await expect(portionsDialog).not.toBeVisible();
 
     const oatRow = page
       .getByRole('region', { name: 'Groceries' })
       .locator('.buy-row', { hasText: 'Oat milk' });
-    await expect(oatRow.locator('.portion-total-val')).toHaveText('2bottles');
+    await expect(oatRow.locator('.portion-total-val')).toHaveText('1L');
     await expect(oatRow.locator('.split-line')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Hide bought', exact: true }).click();

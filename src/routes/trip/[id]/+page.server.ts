@@ -497,6 +497,11 @@ export const actions: Actions = {
     const existingId = String(f.get('id') || '') || undefined;
     const hasSubItems = f.has('sub_items');
     const subItemsInput = hasSubItems ? parseShoppingSubItems(f.get('sub_items')) : undefined;
+    const rawPortionSize = f.get('portion_size');
+    const portionSize =
+      rawPortionSize !== null && String(rawPortionSize).trim() !== ''
+        ? parseItemAmount(rawPortionSize)
+        : undefined;
     const result = db.transaction(() => {
       const itemId = saveShoppingItem(db, s.trip_id, {
         id: existingId,
@@ -506,6 +511,7 @@ export const actions: Actions = {
         unit: String(f.get('unit') || '')
           .trim()
           .slice(0, 20),
+        portion_size: portionSize,
         member_id: existingId ? undefined : s.member_id
       });
       const subItems =

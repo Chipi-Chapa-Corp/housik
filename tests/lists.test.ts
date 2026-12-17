@@ -279,7 +279,7 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
   assert.equal(subCount.n, 0);
 });
 
-test('per-person shopping portions sum automatically and cascade on member deletion', () => {
+test('per-person shopping portions multiply by portion_size and cascade on member deletion', () => {
   const db = createDb();
   const food = saveShoppingList(db, 't1', { name: 'Food' });
   const lasagna = saveShoppingItem(db, 't1', {
@@ -291,14 +291,15 @@ test('per-person shopping portions sum automatically and cascade on member delet
   });
 
   let item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.portion_size, 2);
   assert.equal(item.amount, 2);
-  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 2 }]);
+  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 1 }]);
 
-  const afterAnna = setShoppingItemPortion(db, 't1', lasagna, 'm2', 1.5);
-  assert.equal(afterAnna.amount, 3.5);
+  const afterAnna = setShoppingItemPortion(db, 't1', lasagna, 'm2', 2);
+  assert.equal(afterAnna.amount, 6);
   assert.deepEqual(afterAnna.portions, [
-    { member_id: 'm1', amount: 2 },
-    { member_id: 'm2', amount: 1.5 }
+    { member_id: 'm1', amount: 1 },
+    { member_id: 'm2', amount: 2 }
   ]);
 
   saveShoppingItem(db, 't1', {
@@ -311,12 +312,14 @@ test('per-person shopping portions sum automatically and cascade on member delet
   item = tripLists(db, 't1').shoppingLists[0].items[0];
   assert.equal(item.title, 'Lasagna bolognese');
   assert.equal(item.unit, 'servings');
-  assert.equal(item.amount, 3.5);
+  assert.equal(item.amount, 6);
 
-  updateShoppingItemPortionConfig(db, 't1', lasagna, 0.5, 'trays');
+  const afterConfig = updateShoppingItemPortionConfig(db, 't1', lasagna, 0.5, 'trays');
+  assert.equal(afterConfig.amount, 1.5);
   item = tripLists(db, 't1').shoppingLists[0].items[0];
   assert.equal(item.portion_size, 0.5);
   assert.equal(item.unit, 'trays');
+  assert.equal(item.amount, 1.5);
 
   assert.throws(() => setShoppingItemPortion(db, 't1', lasagna, 'm3', 1), /Choose someone/);
   assert.throws(() => setShoppingItemPortion(db, 't2', lasagna, 'm3', 1), /Item not found/);
@@ -324,8 +327,8 @@ test('per-person shopping portions sum automatically and cascade on member delet
 
   db.prepare('DELETE FROM members WHERE id=?').run('m2');
   item = tripLists(db, 't1').shoppingLists[0].items[0];
-  assert.equal(item.amount, 2);
-  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 2 }]);
+  assert.equal(item.amount, 0.5);
+  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 1 }]);
 
   const afterZero = setShoppingItemPortion(db, 't1', lasagna, 'm1', 0);
   assert.equal(afterZero.amount, 0);
