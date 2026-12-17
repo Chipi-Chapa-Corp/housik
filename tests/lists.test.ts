@@ -15,12 +15,12 @@ import {
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingItemChoice,
   setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
   tripLists,
+  updateShoppingItemPortionConfig,
   updateShoppingItemQuantity,
   updateShoppingSubItemQuantity
 } from '../src/lib/server/lists.ts';
@@ -40,7 +40,7 @@ INSERT INTO members VALUES ('m1','t1','Mika','mika',0),('m2','t1','Anna','anna',
   return db;
 }
 
-test('shopping lists, numeric quantities, units, choices, and bought sorting work end to end', () => {
+test('shopping lists, numeric quantities, units, and bought sorting work end to end', () => {
   const db = createDb();
   const groceries = saveShoppingList(db, 't1', { name: 'Groceries' });
   const drinks = saveShoppingList(db, 't1', { name: 'Drinks' });
@@ -62,14 +62,13 @@ test('shopping lists, numeric quantities, units, choices, and bought sorting wor
     unit: ''
   });
 
-  setShoppingItemChoice(db, 't1', milk, 'm1', 'exclude');
-  setShoppingItemChoice(db, 't1', milk, 'm2', 'full');
   toggleShoppingItem(db, 't1', milk, true);
   updateShoppingItemQuantity(db, 't1', milk, 3.5, 'L');
+  updateShoppingItemPortionConfig(db, 't1', milk, 0.5, 'L');
 
-  assert.throws(() => setShoppingItemChoice(db, 't1', milk, 'm3', 'exclude'), /Choose someone/);
   assert.throws(() => toggleShoppingItem(db, 't2', milk), /Item not found/);
   assert.throws(() => updateShoppingItemQuantity(db, 't1', milk, 0, 'L'), /greater than zero/);
+  assert.throws(() => updateShoppingItemPortionConfig(db, 't1', milk, 0, 'L'), /greater than zero/);
 
   let loaded = tripLists(db, 't1');
   assert.equal(loaded.shoppingLists.length, 2);
@@ -81,12 +80,8 @@ test('shopping lists, numeric quantities, units, choices, and bought sorting wor
   assert.equal(loaded.shoppingLists[0].items[1].bought, true);
   assert.equal(loaded.shoppingLists[0].items[1].amount, 3.5);
   assert.equal(loaded.shoppingLists[0].items[1].unit, 'L');
-  assert.deepEqual(loaded.shoppingLists[0].items[1].choices, [
-    { member_id: 'm1', mode: 'exclude' },
-    { member_id: 'm2', mode: 'full' }
-  ]);
+  assert.equal(loaded.shoppingLists[0].items[1].portion_size, 0.5);
 
-  setShoppingItemChoice(db, 't1', milk, 'm1', 'share');
   saveShoppingItem(db, 't1', {
     id: milk,
     list_id: drinks,
@@ -98,7 +93,6 @@ test('shopping lists, numeric quantities, units, choices, and bought sorting wor
   assert.equal(loaded.shoppingLists[0].items.length, 1);
   assert.equal(loaded.shoppingLists[1].items[0].amount, 4);
   assert.equal(loaded.shoppingLists[1].items[0].unit, 'bottles');
-  assert.deepEqual(loaded.shoppingLists[1].items[0].choices, [{ member_id: 'm2', mode: 'full' }]);
 
   deleteShoppingItem(db, 't1', milk);
   deleteShoppingList(db, 't1', groceries);
@@ -162,18 +156,16 @@ test('bring items support claiming, toggling, sorting done last, and member dele
   assert.equal(loaded.bringItems.find((i) => i.id === bags)?.member_id, 'm2');
 
   const food = saveShoppingList(db, 't1', { name: 'Food' });
-  const tofu = saveShoppingItem(db, 't1', {
+  saveShoppingItem(db, 't1', {
     list_id: food,
     title: 'Tofu',
     amount: 400,
     unit: 'g'
   });
-  setShoppingItemChoice(db, 't1', tofu, 'm2', 'exclude');
 
   db.prepare('DELETE FROM members WHERE id=?').run('m2');
   loaded = tripLists(db, 't1');
   assert.equal(loaded.bringItems.find((i) => i.id === bags)?.member_id, null);
-  assert.deepEqual(loaded.shoppingLists[0].items[0].choices, []);
 
   deleteBringItem(db, 't1', speaker);
   assert.equal(tripLists(db, 't1').bringItems.length, 2);
@@ -287,7 +279,7 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
   assert.equal(subCount.n, 0);
 });
 
-test('per-person shopping portions sum automatically, sync with exclude, and cascade on member deletion', () => {
+test('per-person shopping portions sum automatically and cascade on member deletion', () => {
   const db = createDb();
   const food = saveShoppingList(db, 't1', { name: 'Food' });
   const lasagna = saveShoppingItem(db, 't1', {
@@ -321,16 +313,10 @@ test('per-person shopping portions sum automatically, sync with exclude, and cas
   assert.equal(item.unit, 'servings');
   assert.equal(item.amount, 3.5);
 
-  setShoppingItemChoice(db, 't1', lasagna, 'm2', 'exclude');
+  updateShoppingItemPortionConfig(db, 't1', lasagna, 0.5, 'trays');
   item = tripLists(db, 't1').shoppingLists[0].items[0];
-  assert.equal(item.amount, 2);
-  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 2 }]);
-  assert.deepEqual(item.choices, [{ member_id: 'm2', mode: 'exclude' }]);
-
-  setShoppingItemPortion(db, 't1', lasagna, 'm2', 1);
-  item = tripLists(db, 't1').shoppingLists[0].items[0];
-  assert.equal(item.amount, 3);
-  assert.deepEqual(item.choices, []);
+  assert.equal(item.portion_size, 0.5);
+  assert.equal(item.unit, 'trays');
 
   assert.throws(() => setShoppingItemPortion(db, 't1', lasagna, 'm3', 1), /Choose someone/);
   assert.throws(() => setShoppingItemPortion(db, 't2', lasagna, 'm3', 1), /Item not found/);
@@ -399,7 +385,6 @@ INSERT INTO shopping_sub_items VALUES ('s1','t1','i2','Pasta',50,'g',0);
       ['i2', 5]
     ]
   );
-  assert.deepEqual(items[0].choices, [{ member_id: 'm1', mode: 'full' }]);
   assert.equal(items[1].sub_items.length, 1);
 
   setShoppingItemPortion(db, 't1', 'i2', 'm1', 2);

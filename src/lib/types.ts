@@ -67,11 +67,6 @@ export type ViewerItem = {
   width?: number;
   height?: number;
 };
-export type ShoppingChoiceMode = 'exclude' | 'full';
-export type ShoppingChoice = {
-  member_id: string;
-  mode: ShoppingChoiceMode;
-};
 export type ShoppingPortion = {
   member_id: string;
   amount: number;
@@ -90,8 +85,8 @@ export type ShoppingItem = {
   title: string;
   amount: number;
   unit: string;
+  portion_size: number | null;
   bought: boolean;
-  choices: ShoppingChoice[];
   portions: ShoppingPortion[];
   sub_items: ShoppingSubItem[];
 };

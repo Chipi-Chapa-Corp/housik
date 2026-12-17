@@ -31,12 +31,12 @@ import {
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingItemChoice,
   setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
   tripLists,
+  updateShoppingItemPortionConfig,
   updateShoppingItemQuantity,
   updateShoppingSubItemQuantity
 } from './lists.ts';
@@ -206,7 +206,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_lists',
     description:
-      'Get all shopping lists (with items, quantities, compound sub-item ingredients, bought state, and member choices) and bring items.',
+      'Get all shopping lists (with items, quantities, portion sizes, per-member portions, compound sub-item ingredients, and bought state) and bring items.',
     inputSchema: schema({})
   },
   {
@@ -244,6 +244,10 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       title: { type: 'string', description: 'Item name (1-100 chars; required when creating).' },
       amount: { type: 'number', description: 'Positive quantity (default 1 when creating).' },
       unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
+      portionSize: {
+        type: 'number',
+        description: 'Base per-portion step size for +/- controls (positive number).'
+      },
       subItems: {
         type: 'array',
         description:
@@ -307,21 +311,6 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         }
       },
       ['itemId', 'amount']
-    )
-  },
-  {
-    name: 'set_shopping_item_choice',
-    description: 'Set the current authenticated user’s split choice on a shopping item.',
-    inputSchema: schema(
-      {
-        itemId: { type: 'string', description: 'Shopping item ID.' },
-        mode: {
-          type: 'string',
-          enum: ['share', 'exclude', 'full'],
-          description: 'share (default), exclude (opt out), or full (cover whole item).'
-        }
-      },
-      ['itemId', 'mode']
     )
   },
   {
@@ -1191,12 +1180,8 @@ export async function executeHousikMcpTool(
             title: item.title,
             amount: item.amount,
             unit: item.unit,
+            portion_size: item.portion_size,
             bought: item.bought,
-            choices: item.choices.map((choice) => ({
-              member_id: choice.member_id,
-              member_name: memberNames.get(choice.member_id) ?? choice.member_id,
-              mode: choice.mode
-            })),
             portions: item.portions.map((portion) => ({
               member_id: portion.member_id,
               member_name: memberNames.get(portion.member_id) ?? portion.member_id,
@@ -1273,6 +1258,8 @@ export async function executeHousikMcpTool(
         rawArgs.unit !== undefined
           ? String(rawArgs.unit).trim().slice(0, 20)
           : (existing?.unit ?? '');
+      const portionSize =
+        rawArgs.portionSize !== undefined ? parseItemAmount(rawArgs.portionSize) : undefined;
       const subItemsInput =
         rawArgs.subItems !== undefined ? parseShoppingSubItems(rawArgs.subItems) : undefined;
 
@@ -1284,6 +1271,9 @@ export async function executeHousikMcpTool(
           amount,
           unit
         });
+        if (portionSize !== undefined) {
+          updateShoppingItemPortionConfig(db, tripId, itemId, portionSize, unit);
+        }
         const subItems =
           subItemsInput !== undefined
             ? saveShoppingSubItems(db, tripId, itemId, subItemsInput)
@@ -1297,6 +1287,7 @@ export async function executeHousikMcpTool(
         title,
         amount,
         unit,
+        ...(portionSize !== undefined ? { portion_size: portionSize } : {}),
         ...(saved.subItems !== undefined ? { sub_items: saved.subItems } : {})
       });
     }
@@ -1363,16 +1354,6 @@ export async function executeHousikMcpTool(
         total: updated.amount,
         portions: updated.portions
       });
-    }
-
-    case 'set_shopping_item_choice': {
-      if (!ctx.memberId) throw new Error('Join this trip first.');
-      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
-      const mode = String(rawArgs.mode ?? '');
-      if (mode !== 'share' && mode !== 'exclude' && mode !== 'full')
-        throw new Error('Choose how to split.');
-      setShoppingItemChoice(db, tripId, itemId, ctx.memberId, mode);
-      return jsonResult({ item_id: itemId, member_id: ctx.memberId, mode });
     }
 
     case 'delete_shopping_item': {

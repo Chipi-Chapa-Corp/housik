@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type {
   BringItem,
-  ShoppingChoice,
-  ShoppingChoiceMode,
   ShoppingItem,
   ShoppingList,
   ShoppingPortion,
@@ -80,13 +78,8 @@ CREATE TABLE IF NOT EXISTS shopping_items (
  quantity TEXT NOT NULL DEFAULT '',
  amount REAL NOT NULL DEFAULT 1 CHECK(amount >= 0),
  unit TEXT NOT NULL DEFAULT '',
+ portion_size REAL CHECK(portion_size IS NULL OR portion_size > 0),
  bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
-);
-CREATE TABLE IF NOT EXISTS shopping_item_choices (
- item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
- member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
- mode TEXT NOT NULL CHECK(mode IN ('exclude', 'full')),
- PRIMARY KEY(item_id, member_id)
 );
 CREATE TABLE IF NOT EXISTS shopping_item_portions (
  item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
@@ -116,6 +109,7 @@ CREATE TABLE IF NOT EXISTS bring_items (
   const columns = db.prepare('PRAGMA table_info(shopping_items)').all() as { name: string }[];
   const hasAmount = columns.some((column) => column.name === 'amount');
   const hasUnit = columns.some((column) => column.name === 'unit');
+  const hasPortionSize = columns.some((column) => column.name === 'portion_size');
   if (!hasAmount || !hasUnit) {
     db.transaction(() => {
       if (!hasAmount)
@@ -131,6 +125,9 @@ CREATE TABLE IF NOT EXISTS bring_items (
         update.run(amount, unit, row.id);
       }
     })();
+  }
+  if (!hasPortionSize) {
+    db.exec('ALTER TABLE shopping_items ADD COLUMN portion_size REAL');
   }
 
   const itemTable = db
@@ -150,10 +147,11 @@ CREATE TABLE shopping_items_next (
  quantity TEXT NOT NULL DEFAULT '',
  amount REAL NOT NULL DEFAULT 1 CHECK(amount >= 0),
  unit TEXT NOT NULL DEFAULT '',
+ portion_size REAL CHECK(portion_size IS NULL OR portion_size > 0),
  bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
 );
-INSERT INTO shopping_items_next(rowid,id,trip_id,list_id,title,quantity,amount,unit,bought)
-SELECT rowid,id,trip_id,list_id,title,quantity,amount,unit,bought FROM shopping_items;
+INSERT INTO shopping_items_next(rowid,id,trip_id,list_id,title,quantity,amount,unit,portion_size,bought)
+SELECT rowid,id,trip_id,list_id,title,quantity,amount,unit,portion_size,bought FROM shopping_items;
 DROP TABLE shopping_items;
 ALTER TABLE shopping_items_next RENAME TO shopping_items;
 `);
@@ -162,6 +160,7 @@ ALTER TABLE shopping_items_next RENAME TO shopping_items;
       db.pragma(`foreign_keys = ${fkEnabled ? 'ON' : 'OFF'}`);
     }
   }
+  db.exec('DROP TABLE IF EXISTS shopping_item_choices');
 }
 
 function assertMember(db: Database.Database, tripId: string, memberId: string) {
@@ -186,7 +185,7 @@ export function tripLists(
     .all(tripId) as { id: string; trip_id: string; name: string }[];
   const rawItems = db
     .prepare(
-      'SELECT id,list_id,title,amount,unit,bought FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, rowid ASC'
+      'SELECT id,list_id,title,amount,unit,portion_size,bought FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
@@ -194,17 +193,9 @@ export function tripLists(
     title: string;
     amount: number;
     unit: string;
+    portion_size: number | null;
     bought: number;
   }[];
-  const rawChoices = db
-    .prepare(
-      `SELECT c.item_id,c.member_id,c.mode
-       FROM shopping_item_choices c
-       JOIN shopping_items i ON i.id=c.item_id
-       WHERE i.trip_id=?
-       ORDER BY c.rowid`
-    )
-    .all(tripId) as { item_id: string; member_id: string; mode: ShoppingChoiceMode }[];
   const rawPortions = db
     .prepare(
       `SELECT p.item_id,p.member_id,p.amount
@@ -226,14 +217,6 @@ export function tripLists(
     unit: string;
     bought: number;
   }[];
-
-  const choicesByItem = new Map<string, ShoppingChoice[]>();
-  for (const row of rawChoices) {
-    const group = choicesByItem.get(row.item_id);
-    const entry: ShoppingChoice = { member_id: row.member_id, mode: row.mode };
-    if (group) group.push(entry);
-    else choicesByItem.set(row.item_id, [entry]);
-  }
 
   const portionsByItem = new Map<string, ShoppingPortion[]>();
   for (const row of rawPortions) {
@@ -272,8 +255,8 @@ export function tripLists(
       title: row.title,
       amount,
       unit: row.unit,
+      portion_size: row.portion_size ?? null,
       bought: subItems.length > 0 ? subItems.every((sub) => sub.bought) : row.bought === 1,
-      choices: choicesByItem.get(row.id) ?? [],
       portions,
       sub_items: subItems
     };
@@ -417,12 +400,25 @@ export function setShoppingItemPortion(
         `INSERT INTO shopping_item_portions(item_id,member_id,amount) VALUES(?,?,?)
          ON CONFLICT(item_id,member_id) DO UPDATE SET amount=excluded.amount`
       ).run(itemId, memberId, validAmount);
-      db.prepare(
-        "DELETE FROM shopping_item_choices WHERE item_id=? AND member_id=? AND mode='exclude'"
-      ).run(itemId, memberId);
     }
     return syncItemPortionTotal(db, tripId, itemId);
   })();
+}
+
+export function updateShoppingItemPortionConfig(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  portionSize: number,
+  unit: string
+): { portion_size: number; unit: string } {
+  const validSize = parseItemAmount(portionSize);
+  const cleanUnit = unit.trim().slice(0, 20);
+  const result = db
+    .prepare('UPDATE shopping_items SET portion_size=?,unit=? WHERE id=? AND trip_id=?')
+    .run(validSize, cleanUnit, itemId, tripId);
+  if (!result.changes) throw new Error('Item not found.');
+  return { portion_size: validSize, unit: cleanUnit };
 }
 
 export function updateShoppingItemQuantity(
@@ -594,37 +590,6 @@ export function toggleShoppingSubItem(
       current.item_id,
       tripId
     );
-  })();
-}
-
-export function setShoppingItemChoice(
-  db: Database.Database,
-  tripId: string,
-  itemId: string,
-  memberId: string,
-  mode: 'share' | ShoppingChoiceMode
-) {
-  assertMember(db, tripId, memberId);
-  if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
-    throw new Error('Item not found.');
-  db.transaction(() => {
-    if (mode === 'share') {
-      db.prepare('DELETE FROM shopping_item_choices WHERE item_id=? AND member_id=?').run(
-        itemId,
-        memberId
-      );
-      return;
-    }
-    db.prepare(
-      `INSERT INTO shopping_item_choices(item_id,member_id,mode) VALUES(?,?,?)
-       ON CONFLICT(item_id,member_id) DO UPDATE SET mode=excluded.mode`
-    ).run(itemId, memberId, mode);
-    if (mode === 'exclude') {
-      const removed = db
-        .prepare('DELETE FROM shopping_item_portions WHERE item_id=? AND member_id=?')
-        .run(itemId, memberId);
-      if (removed.changes) syncItemPortionTotal(db, tripId, itemId);
-    }
   })();
 }
 

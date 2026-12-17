@@ -130,10 +130,21 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await chickenRow
       .getByRole('button', { name: 'Actions for Chicken thighs', exact: true })
       .click();
-    await page.getByRole('menuitem', { name: 'Exclude me', exact: true }).click();
-    await expect(chickenRow.locator('.split-line')).toContainText('Without');
-    await expect(chickenRow.locator('.split-line')).toContainText('Mika');
-    await expect(chickenRow.locator('.portion-total-val')).toHaveText('0kg');
+    await expect(page.getByRole('menuitem', { name: 'Exclude me', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Pay in full', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await chickenRow
+      .getByRole('button', { name: 'Portions for Chicken thighs', exact: true })
+      .click();
+    const chickenDialog = page.getByRole('dialog', { name: 'Portions for Chicken thighs' });
+    await expect(chickenDialog).toBeVisible();
+    await chickenDialog.getByLabel('Per portion amount for Chicken thighs').fill('0.25');
+    await chickenDialog.getByLabel('Unit for Chicken thighs').fill('kg');
+    await chickenDialog.getByRole('button', { name: 'Save portion settings', exact: true }).click();
+    await chickenDialog.getByRole('button', { name: 'Increase Mika', exact: true }).click();
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('0.75kg');
+    await page.keyboard.press('Escape');
 
     await chickenRow
       .getByRole('button', { name: 'Mark Chicken thighs bought', exact: true })
@@ -163,10 +174,17 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     ).toHaveText('900g');
 
     const guestOatRow = guestGroceries.locator('.buy-row', { hasText: 'Oat milk' });
-    await guestOatRow.getByRole('button', { name: 'Actions for Oat milk', exact: true }).click();
-    await guest.getByRole('menuitem', { name: 'Pay in full', exact: true }).click();
-    await expect(guestOatRow.locator('.split-line')).toContainText('Paid in full by');
-    await expect(guestOatRow.locator('.split-line')).toContainText('Anna');
+    await expect(guestOatRow.locator('.my-portion-join')).toHaveText('+1');
+    await guestOatRow.getByRole('button', { name: 'Portions for Oat milk', exact: true }).click();
+    const guestOatDialog = guest.getByRole('dialog', { name: 'Portions for Oat milk' });
+    await guestOatDialog.getByLabel('Per portion amount for Oat milk').fill('0.5');
+    await guestOatDialog.getByLabel('Unit for Oat milk').fill('bottles');
+    await guestOatDialog
+      .getByRole('button', { name: 'Save portion settings', exact: true })
+      .click();
+    await expect(guestOatRow.locator('.my-portion-join')).toHaveText('+0.5');
+    await expect(guestOatRow.locator('.portion-total-val')).toHaveText('2bottles');
+    await guest.keyboard.press('Escape');
 
     await page.reload();
     await selectTripTab(page, 'Lists');
@@ -195,12 +213,8 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     const oatRow = page
       .getByRole('region', { name: 'Groceries' })
       .locator('.buy-row', { hasText: 'Oat milk' });
-    await expect(oatRow.locator('.split-line')).toContainText('Paid in full by');
-    await expect(oatRow.locator('.split-line')).toContainText('Anna');
-    await oatRow.getByRole('button', { name: 'Actions for Oat milk', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Exclude me', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Split full', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(oatRow.locator('.portion-total-val')).toHaveText('2bottles');
+    await expect(oatRow.locator('.split-line')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Hide bought', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Eggs')).toHaveCount(0);

@@ -41,11 +41,11 @@ import {
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingItemChoice,
   setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
+  updateShoppingItemPortionConfig,
   updateShoppingItemQuantity,
   updateShoppingSubItemQuantity
 } from '#lib/server/lists.ts';
@@ -533,6 +533,19 @@ export const actions: Actions = {
     );
     return { success: true, amount: updated.amount, portions: updated.portions };
   }),
+  shoppingItemPortionConfig: wrap((event, f) => {
+    const s = requireSession(event);
+    const updated = updateShoppingItemPortionConfig(
+      db,
+      s.trip_id,
+      text(f, 'id'),
+      parseItemAmount(f.get('portion_size')),
+      String(f.get('unit') || '')
+        .trim()
+        .slice(0, 20)
+    );
+    return { success: true, ...updated };
+  }),
   shoppingItemQuantity: wrap((event, f) => {
     const s = requireSession(event);
     updateShoppingItemQuantity(
@@ -568,14 +581,6 @@ export const actions: Actions = {
     const rawBought = f.get('bought');
     const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
     toggleShoppingSubItem(db, s.trip_id, text(f, 'id'), bought);
-  }),
-  shoppingChoice: wrap((event, f) => {
-    const s = requireSession(event);
-    if (!s.member_id) error(403, 'Join this trip first.');
-    const mode = text(f, 'mode');
-    if (mode !== 'share' && mode !== 'exclude' && mode !== 'full')
-      throw new Error('Choose how to split.');
-    setShoppingItemChoice(db, s.trip_id, text(f, 'item_id'), s.member_id, mode);
   }),
   deleteShoppingItem: wrap((event, f) => {
     const s = requireSession(event);

@@ -277,11 +277,11 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       subItemId: subItems[0].id,
       bought: true
     });
-    await callJson(client, 'set_shopping_item_choice', {
+    await callJson(client, 'set_shopping_item_portion', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
       itemId,
-      mode: 'exclude'
+      amount: 3
     });
 
     const bringAdded = await callJson(client, 'save_bring_item', {
@@ -313,7 +313,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
         amount: number;
         unit: string;
         sub_items: Array<{ title: string; total_amount: number; bought: boolean }>;
-        choices: Array<{ member_name: string; mode: string }>;
+        portions: Array<{ member_name: string; amount: number }>;
       }>;
     }>;
     assert.equal(shoppingLists[0].name, 'Supermarket');
@@ -322,8 +322,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const spaghetti = shoppingLists[0].items[0].sub_items.find((sub) => sub.title === 'Spaghetti')!;
     assert.equal(spaghetti.total_amount, 1200);
     assert.equal(spaghetti.bought, true);
-    assert.equal(shoppingLists[0].items[0].choices[0].member_name, 'Zhenya');
-    assert.equal(shoppingLists[0].items[0].choices[0].mode, 'exclude');
+    assert.equal(shoppingLists[0].items[0].portions[0].member_name, 'Zhenya');
+    assert.equal(shoppingLists[0].items[0].portions[0].amount, 3);
 
     await callJson(client, 'delete_shopping_item', {
       telegramUserId: 200,
