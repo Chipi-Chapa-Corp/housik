@@ -1,7 +1,7 @@
 <script lang="ts">
   import { deserialize } from '$app/forms';
   import { refreshAll } from '$app/navigation';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { slide } from 'svelte/transition';
@@ -12,6 +12,7 @@
     ChevronsUpDown,
     EllipsisVertical,
     Layers,
+    Link2,
     Minus,
     Pencil,
     Plus,
@@ -20,9 +21,16 @@
     Users,
     X
   } from '@lucide/svelte';
+  import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
   import { slidePill } from '#lib/slide-pill.ts';
+  import {
+    buildTripUrl,
+    type BringFilter,
+    type ListMode,
+    type TripRouteState
+  } from '#lib/trip-url.ts';
   import type {
     BringItem,
     Member,
@@ -42,16 +50,24 @@
   };
 
   let {
+    tripId,
     members,
     currentMemberId,
     shoppingLists,
     bringItems,
+    route,
+    onRouteChange,
+    onCopyUrl,
     onNotice
   }: {
+    tripId: string;
     members: Member[];
     currentMemberId: string | null;
     shoppingLists: ShoppingList[];
     bringItems: BringItem[];
+    route: TripRouteState;
+    onRouteChange: (patch: Partial<TripRouteState>, options?: { replace?: boolean }) => void;
+    onCopyUrl: (href: string, toastText?: string) => Promise<boolean>;
     onNotice: (text: string) => void;
   } = $props();
 
@@ -75,19 +91,81 @@
     }
   });
 
-  let mode = $state<'buy' | 'bring'>('buy');
+  const mode = $derived<ListMode>(route.mode);
   let modeDir = $state<'next' | 'prev' | 'none'>('none');
-  let buyFilter = $state('all');
-  let hideBought = $state(false);
-  let bringFilter = $state<'all' | 'mine' | 'unassigned'>('all');
+  let prevMode: ListMode = untrack(() => route.mode);
+  const buyFilter = $derived(route.list);
+  const hideBought = $derived(route.hideBought);
+  const bringFilter = $derived<BringFilter>(route.bringFilter);
 
-  function setMode(next: 'buy' | 'bring') {
+  $effect(() => {
+    const next = route.mode;
+    if (next !== prevMode) {
+      modeDir = next === 'bring' ? 'next' : 'prev';
+      prevMode = next;
+      error = '';
+      closeMenu();
+      hidePortionsPopover();
+    }
+  });
+
+  function setMode(next: ListMode) {
     if (next === mode) return;
     modeDir = next === 'bring' ? 'next' : 'prev';
-    mode = next;
+    prevMode = next;
     error = '';
     closeMenu();
-    closePortions();
+    hidePortionsPopover();
+    onRouteChange({
+      tab: 'lists',
+      mode: next,
+      list: 'all',
+      hideBought: false,
+      item: '',
+      itemView: '',
+      bringFilter: 'all',
+      person: '',
+      bring: '',
+      bringEdit: false
+    });
+  }
+
+  function setBuyFilter(nextList: string) {
+    closeMenu();
+    hidePortionsPopover();
+    onRouteChange({
+      tab: 'lists',
+      mode: 'buy',
+      list: nextList,
+      hideBought,
+      item: '',
+      itemView: ''
+    });
+  }
+
+  function setHideBought(nextHide: boolean) {
+    onRouteChange(
+      {
+        tab: 'lists',
+        mode: 'buy',
+        list: buyFilter,
+        hideBought: nextHide,
+        item: route.item,
+        itemView: route.itemView
+      },
+      { replace: true }
+    );
+  }
+
+  function setBringFilter(nextFilter: BringFilter) {
+    onRouteChange({
+      tab: 'lists',
+      mode: 'bring',
+      bringFilter: nextFilter,
+      person: '',
+      bring: '',
+      bringEdit: false
+    });
   }
 
   function flipDuration(): number {
@@ -117,6 +195,21 @@
   let collapsedIds = $state<Record<string, boolean>>({});
   let bumpedItemId = $state('');
   let bumpTimer: ReturnType<typeof setTimeout> | undefined;
+  let highlightedKey = $state('');
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastHandledTarget = '';
+
+  function highlightTarget(key: string, selector: string) {
+    highlightedKey = key;
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      if (highlightedKey === key) highlightedKey = '';
+    }, 2400);
+    void tick().then(() => {
+      const target = document.querySelector<HTMLElement>(selector);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
 
   let draftEditAmount = $state('1');
   let draftEditPortionSize = $state('1');
@@ -144,13 +237,98 @@
     ...members.filter((member) => member.id === currentMemberId),
     ...members.filter((member) => member.id !== currentMemberId)
   ]);
-  const openPortionsItem = $derived.by(() => {
-    if (!openPortionsItemId) return null;
+  function findShoppingItem(itemId: string): ShoppingItem | null {
+    if (!itemId) return null;
     for (const list of localLists) {
-      const found = list.items.find((entry) => entry.id === openPortionsItemId);
+      const found = list.items.find((entry) => entry.id === itemId);
       if (found) return found;
     }
     return null;
+  }
+
+  const openPortionsItem = $derived(findShoppingItem(openPortionsItemId));
+
+  $effect(() => {
+    if (route.tab !== 'lists') return;
+    if (route.mode === 'buy') {
+      const targetId = route.item;
+      const targetView = route.itemView;
+      const item = findShoppingItem(targetId);
+
+      if (targetView === 'edit') {
+        hidePortionsPopover();
+        if (item && editingShoppingItem?.id !== item.id) {
+          populateShoppingItemDraft(item);
+        } else if (!item && editingShoppingItem) {
+          editingShoppingItem = null;
+        }
+      } else if (editingShoppingItem) {
+        editingShoppingItem = null;
+      }
+
+      if (targetView === 'portions' && item) {
+        if (openPortionsItemId !== item.id || !portionsEl?.matches(':popover-open')) {
+          openPortionsItemId = item.id;
+          draftPortionStep = formatAmount(item.portion_size);
+          draftPortionUnit = item.unit;
+          void tick().then(() => {
+            const trigger =
+              portionsAnchor && portionsAnchor.isConnected
+                ? portionsAnchor
+                : document.querySelector<HTMLElement>(`[data-portions-trigger="${item.id}"]`);
+            if (!portionsEl || !trigger) return;
+            portionsAnchor = trigger;
+            if (!portionsEl.matches(':popover-open')) portionsEl.showPopover();
+            positionPopover(portionsEl, trigger);
+          });
+        }
+      } else if (openPortionsItemId) {
+        hidePortionsPopover();
+      }
+
+      if (targetId && item) {
+        if (item.sub_items.length > 0 && collapsedIds[item.id]) {
+          collapsedIds = { ...collapsedIds, [item.id]: false };
+        }
+        const sig = `buy:${route.list}:${targetId}:${targetView}`;
+        if (!targetView && sig !== lastHandledTarget) {
+          lastHandledTarget = sig;
+          highlightTarget(`item:${item.id}`, `[data-shopping-item-id="${item.id}"]`);
+        }
+      } else if (!targetId) {
+        lastHandledTarget = '';
+      }
+      if (editingBringItem) editingBringItem = null;
+    } else {
+      hidePortionsPopover();
+      if (editingShoppingItem) editingShoppingItem = null;
+      const bringId = route.bring;
+      const bringItem = bringId ? (localBring.find((entry) => entry.id === bringId) ?? null) : null;
+      if (route.bringEdit && bringItem) {
+        if (editingBringItem?.id !== bringItem.id) {
+          editingBringItem = bringItem;
+          error = '';
+        }
+      } else if (editingBringItem) {
+        editingBringItem = null;
+      }
+
+      if (bringId && bringItem && !route.bringEdit) {
+        const sig = `bring:${bringId}`;
+        if (sig !== lastHandledTarget) {
+          lastHandledTarget = sig;
+          highlightTarget(`bring:${bringItem.id}`, `[data-bring-item-id="${bringItem.id}"]`);
+        }
+      } else if (route.person && !bringId) {
+        const sig = `bring-person:${route.person}`;
+        if (sig !== lastHandledTarget) {
+          lastHandledTarget = sig;
+          highlightTarget(`person:${route.person}`, `[data-bring-person-id="${route.person}"]`);
+        }
+      } else if (!bringId && !route.person) {
+        lastHandledTarget = '';
+      }
+    }
   });
 
   const activeBuyFilter = $derived(
@@ -289,7 +467,11 @@
 
   function sortedShoppingItems(list: ShoppingList): ShoppingItem[] {
     const unbought = list.items.filter((item) => !isItemBought(item));
-    if (hideBought) return unbought;
+    if (hideBought) {
+      const targetedBought =
+        route.item && list.items.find((item) => item.id === route.item && isItemBought(item));
+      return targetedBought ? [...unbought, targetedBought] : unbought;
+    }
     return [...unbought, ...list.items.filter((item) => isItemBought(item))];
   }
 
@@ -338,11 +520,26 @@
     if (menuEl?.matches(':popover-open')) menuEl.hidePopover();
   }
 
-  function closePortions() {
+  function hidePortionsPopover() {
     openPortionsItemId = '';
     portionsAnchor = null;
     inlinePortionKey = '';
     if (portionsEl?.matches(':popover-open')) portionsEl.hidePopover();
+  }
+
+  function closePortions() {
+    const hadOpen = Boolean(openPortionsItemId || route.itemView === 'portions');
+    hidePortionsPopover();
+    if (hadOpen && route.mode === 'buy' && route.itemView === 'portions') {
+      onRouteChange({
+        tab: 'lists',
+        mode: 'buy',
+        list: buyFilter,
+        hideBought,
+        item: '',
+        itemView: ''
+      });
+    }
   }
 
   function positionPopover(el: HTMLElement, anchor: HTMLElement) {
@@ -384,6 +581,14 @@
     portionsAnchor = trigger;
     draftPortionStep = formatAmount(item.portion_size);
     draftPortionUnit = item.unit;
+    onRouteChange({
+      tab: 'lists',
+      mode: 'buy',
+      list: buyFilter,
+      hideBought,
+      item: item.id,
+      itemView: 'portions'
+    });
     await tick();
     if (!portionsEl || !portionsAnchor) return;
     if (!portionsEl.matches(':popover-open')) portionsEl.showPopover();
@@ -437,7 +642,6 @@
     if (!name) return;
     error = '';
     const tempId = `temp-list-${crypto.randomUUID()}`;
-    const tripId = localLists[0]?.trip_id ?? '';
     localLists = [...localLists, { id: tempId, trip_id: tripId, name, items: [] }];
     showNewList = false;
     form.reset();
@@ -449,7 +653,7 @@
     }
     const realId = typeof result.data?.id === 'string' ? result.data.id : tempId;
     localLists = localLists.map((list) => (list.id === tempId ? { ...list, id: realId } : list));
-    if (buyFilter !== 'all') buyFilter = realId;
+    if (buyFilter !== 'all') setBuyFilter(realId);
   }
 
   async function renameList(event: SubmitEvent) {
@@ -540,7 +744,20 @@
             }
           : list
       );
-      if (openPortionsItemId === tempId) openPortionsItemId = realId;
+      if (openPortionsItemId === tempId) {
+        openPortionsItemId = realId;
+        onRouteChange(
+          {
+            tab: 'lists',
+            mode: 'buy',
+            list: buyFilter,
+            hideBought,
+            item: realId,
+            itemView: 'portions'
+          },
+          { replace: true }
+        );
+      }
     }
   }
 
@@ -719,9 +936,7 @@
     }
   }
 
-  async function openEditShoppingItem(item: ShoppingItem, focusNewIngredient = false) {
-    closeMenu();
-    closePortions();
+  function populateShoppingItemDraft(item: ShoppingItem) {
     error = '';
     editingShoppingItem = item;
     draftEditAmount = formatAmount(item.amount);
@@ -737,6 +952,63 @@
     draftNewSubTitle = '';
     draftNewSubAmount = '';
     draftNewSubUnit = '';
+  }
+
+  function closeEditShoppingItem() {
+    editingShoppingItem = null;
+    error = '';
+    if (route.mode === 'buy' && route.itemView === 'edit') {
+      onRouteChange({
+        tab: 'lists',
+        mode: 'buy',
+        list: buyFilter,
+        hideBought,
+        item: '',
+        itemView: ''
+      });
+    }
+  }
+
+  function openEditBringItem(item: BringItem) {
+    editingBringItem = item;
+    error = '';
+    onRouteChange({
+      tab: 'lists',
+      mode: 'bring',
+      bringFilter,
+      person: route.person,
+      bring: item.id,
+      bringEdit: true
+    });
+  }
+
+  function closeEditBringItem() {
+    editingBringItem = null;
+    error = '';
+    if (route.mode === 'bring' && route.bringEdit) {
+      onRouteChange({
+        tab: 'lists',
+        mode: 'bring',
+        bringFilter,
+        person: route.person,
+        bring: '',
+        bringEdit: false
+      });
+    }
+  }
+
+  async function openEditShoppingItem(item: ShoppingItem, focusNewIngredient = false) {
+    closeMenu();
+    hidePortionsPopover();
+    populateShoppingItemDraft(item);
+    onRouteChange({
+      tab: 'lists',
+      mode: 'buy',
+      list: buyFilter,
+      hideBought,
+      item: item.id,
+      itemView: 'edit'
+    });
     if (focusNewIngredient) {
       await tick();
       draftNewSubInput?.focus();
@@ -860,7 +1132,7 @@
       }
       return { ...list, items: without };
     });
-    editingShoppingItem = null;
+    closeEditShoppingItem();
     const result = await postAction('shoppingItem', {
       id: current.id,
       list_id: listId,
@@ -907,8 +1179,14 @@
 
   async function removeShoppingItem(item: ShoppingItem) {
     closeMenu();
-    closePortions();
+    hidePortionsPopover();
     editingShoppingItem = null;
+    if (route.item === item.id) {
+      onRouteChange(
+        { tab: 'lists', mode: 'buy', list: buyFilter, hideBought, item: '', itemView: '' },
+        { replace: true }
+      );
+    }
     error = '';
     localLists = localLists.map((list) =>
       list.id === item.list_id
@@ -1052,7 +1330,7 @@
     localBring = localBring.map((entry) =>
       entry.id === current.id ? { ...entry, title, quantity, member_id: memberId } : entry
     );
-    editingBringItem = null;
+    closeEditBringItem();
     const result = await postAction('bringItem', {
       id: current.id,
       title,
@@ -1067,6 +1345,19 @@
 
   async function removeBringItem(item: BringItem) {
     editingBringItem = null;
+    if (route.bring === item.id) {
+      onRouteChange(
+        {
+          tab: 'lists',
+          mode: 'bring',
+          bringFilter,
+          person: route.person,
+          bring: '',
+          bringEdit: false
+        },
+        { replace: true }
+      );
+    }
     error = '';
     localBring = localBring.filter((entry) => entry.id !== item.id);
     const result = await postAction('deleteBringItem', { id: item.id });
@@ -1119,7 +1410,14 @@
 <section class="lists-section">
   <div class="section-heading lists-heading">
     <div class="lists-heading-left">
-      <h2>Lists</h2>
+      <div class="section-title">
+        <h2>Lists</h2>
+        <CopyLinkButton
+          url={() => window.location.href}
+          label="Copy section link"
+          onCopy={onCopyUrl}
+        />
+      </div>
       <div
         class="filters"
         role="tablist"
@@ -1178,13 +1476,13 @@
                 <button
                   type="button"
                   class:active={activeBuyFilter === 'all'}
-                  onclick={() => (buyFilter = 'all')}>All</button
+                  onclick={() => setBuyFilter('all')}>All</button
                 >
                 {#each localLists as list (list.id)}
                   <button
                     type="button"
                     class:active={activeBuyFilter === list.id}
-                    onclick={() => (buyFilter = list.id)}>{list.name}</button
+                    onclick={() => setBuyFilter(list.id)}>{list.name}</button
                   >
                 {/each}
               </div>
@@ -1196,7 +1494,7 @@
                 type="button"
                 class="text-btn lists-toggle"
                 class:active={hideBought}
-                onclick={() => (hideBought = !hideBought)}
+                onclick={() => setHideBought(!hideBought)}
               >
                 {hideBought ? `Show bought (${totalBought})` : 'Hide bought'}
               </button>
@@ -1236,6 +1534,11 @@
                   <div class="list-card-title">
                     <h3>{list.name}</h3>
                     <div class="list-head-actions">
+                      <CopyLinkButton
+                        url={buildTripUrl(tripId, { tab: 'lists', mode: 'buy', list: list.id })}
+                        label={`Copy link to ${list.name}`}
+                        onCopy={onCopyUrl}
+                      />
                       <button
                         type="button"
                         class="icon-btn sm"
@@ -1287,6 +1590,8 @@
                     <div
                       class="buy-item"
                       class:compound-open={expanded}
+                      class:link-target={highlightedKey === `item:${item.id}`}
+                      data-shopping-item-id={item.id}
                       animate:flip={{ duration: flipDuration, easing: cubicOut }}
                     >
                       <div class="buy-row" class:bought>
@@ -1400,6 +1705,7 @@
                             class="portion-total-btn"
                             class:open={openPortionsItemId === item.id}
                             class:zero={item.amount === 0}
+                            data-portions-trigger={item.id}
                             aria-label={`Portions for ${item.title}`}
                             aria-expanded={openPortionsItemId === item.id}
                             onclick={(event) => togglePortions(item, event.currentTarget)}
@@ -1559,19 +1865,19 @@
             <button
               type="button"
               class:active={bringFilter === 'all'}
-              onclick={() => (bringFilter = 'all')}>Everyone</button
+              onclick={() => setBringFilter('all')}>Everyone</button
             >
             {#if currentMemberId}
               <button
                 type="button"
                 class:active={bringFilter === 'mine'}
-                onclick={() => (bringFilter = 'mine')}>Mine</button
+                onclick={() => setBringFilter('mine')}>Mine</button
               >
             {/if}
             <button
               type="button"
               class:active={bringFilter === 'unassigned'}
-              onclick={() => (bringFilter = 'unassigned')}
+              onclick={() => setBringFilter('unassigned')}
             >
               Unassigned{#if unassignedBring.length > 0}<span class="pill-count"
                   >{unassignedBring.length}</span
@@ -1583,9 +1889,20 @@
         <div class="people-grid bring-grid">
           {#each shownBringMembers as member (member.id)}
             {@const items = sortedBringItems(member.id)}
-            <article class="person-card bring-card" aria-label={member.name}>
+            <article
+              class="person-card bring-card"
+              class:link-target={highlightedKey === `person:${member.id}`}
+              data-bring-person-id={member.id}
+              aria-label={member.name}
+            >
               <div class="person-card-top bring-card-top">
                 <NameBubble name={member.name} color={member.color} avatar={member.avatar} />
+                <CopyLinkButton
+                  class="card-copy-btn"
+                  url={buildTripUrl(tripId, { tab: 'lists', mode: 'bring', person: member.id })}
+                  label={`Copy link to ${member.name}'s list`}
+                  onCopy={onCopyUrl}
+                />
               </div>
 
               <div class="bring-rows">
@@ -1593,6 +1910,8 @@
                   <div
                     class="bring-row"
                     class:done={item.done}
+                    class:link-target={highlightedKey === `bring:${item.id}`}
+                    data-bring-item-id={item.id}
                     animate:flip={{ duration: flipDuration, easing: cubicOut }}
                   >
                     <button
@@ -1609,10 +1928,7 @@
                     <button
                       type="button"
                       class="bring-label"
-                      onclick={() => {
-                        editingBringItem = item;
-                        error = '';
-                      }}
+                      onclick={() => openEditBringItem(item)}
                     >
                       <span>{item.title}</span>{#if item.quantity}<span class="bring-qty">
                           · {item.quantity}</span
@@ -1650,18 +1966,29 @@
             <article class="person-card bring-card unassigned" aria-label="Unassigned">
               <div class="person-card-top bring-card-top">
                 <h3>Unassigned</h3>
+                <CopyLinkButton
+                  class="card-copy-btn"
+                  url={buildTripUrl(tripId, {
+                    tab: 'lists',
+                    mode: 'bring',
+                    bringFilter: 'unassigned'
+                  })}
+                  label="Copy link to Unassigned list"
+                  onCopy={onCopyUrl}
+                />
               </div>
 
               <div class="bring-rows">
                 {#each unassignedBring as item (item.id)}
-                  <div class="bring-row">
+                  <div
+                    class="bring-row"
+                    class:link-target={highlightedKey === `bring:${item.id}`}
+                    data-bring-item-id={item.id}
+                  >
                     <button
                       type="button"
                       class="bring-label"
-                      onclick={() => {
-                        editingBringItem = item;
-                        error = '';
-                      }}
+                      onclick={() => openEditBringItem(item)}
                     >
                       <span>{item.title}</span>{#if item.quantity}<span class="bring-qty">
                           · {item.quantity}</span
@@ -1756,9 +2083,27 @@
             .active.length}/{members.length}
         </span>
       </div>
-      <button type="button" class="icon-btn sm" aria-label="Close portions" onclick={closePortions}>
-        <X size={15} />
-      </button>
+      <div class="portions-head-actions">
+        <CopyLinkButton
+          url={buildTripUrl(tripId, {
+            tab: 'lists',
+            mode: 'buy',
+            list: activeItem.list_id,
+            item: activeItem.id,
+            itemView: 'portions'
+          })}
+          label={`Copy link to ${activeItem.title}`}
+          onCopy={onCopyUrl}
+        />
+        <button
+          type="button"
+          class="icon-btn sm"
+          aria-label="Close portions"
+          onclick={closePortions}
+        >
+          <X size={15} />
+        </button>
+      </div>
     </div>
 
     <form class="portions-config" onsubmit={(event) => savePortionConfig(event, activeItem)}>
@@ -1915,6 +2260,23 @@
     <button
       type="button"
       role="menuitem"
+      onclick={() => {
+        const href = buildTripUrl(tripId, {
+          tab: 'lists',
+          mode: 'buy',
+          list: activeItem.list_id,
+          item: activeItem.id
+        });
+        closeMenu();
+        void onCopyUrl(href);
+      }}
+    >
+      <span>Copy link</span>
+      <Link2 size={15} />
+    </button>
+    <button
+      type="button"
+      role="menuitem"
       class="danger-item"
       onclick={() => removeShoppingItem(activeItem)}
     >
@@ -1982,14 +2344,21 @@
   {/if}
 </Modal>
 
-<Modal
-  open={Boolean(editingShoppingItem)}
-  onClose={() => {
-    editingShoppingItem = null;
-    error = '';
-  }}
-  title="Edit item"
->
+<Modal open={Boolean(editingShoppingItem)} onClose={closeEditShoppingItem} title="Edit item">
+  {#snippet headerExtra()}
+    {#if editingShoppingItem}
+      <CopyLinkButton
+        url={buildTripUrl(tripId, {
+          tab: 'lists',
+          mode: 'buy',
+          list: editingShoppingItem.list_id,
+          item: editingShoppingItem.id
+        })}
+        label={`Copy link to ${editingShoppingItem.title}`}
+        onCopy={onCopyUrl}
+      />
+    {/if}
+  {/snippet}
   {#if editingShoppingItem}
     {@const modalHasSubs = draftSubs.length > 0 || draftNewSubTitle.trim().length > 0}
     {@const modalHasPortions = editingShoppingItem.portions.length > 0}
@@ -2149,14 +2518,7 @@
 
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <div class="modal-actions">
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={() => {
-            editingShoppingItem = null;
-            error = '';
-          }}>Cancel</button
-        >
+        <button type="button" class="btn secondary" onclick={closeEditShoppingItem}>Cancel</button>
         <button class="btn primary">Save</button>
       </div>
     </form>
@@ -2171,14 +2533,20 @@
   {/if}
 </Modal>
 
-<Modal
-  open={Boolean(editingBringItem)}
-  onClose={() => {
-    editingBringItem = null;
-    error = '';
-  }}
-  title="Edit item"
->
+<Modal open={Boolean(editingBringItem)} onClose={closeEditBringItem} title="Edit item">
+  {#snippet headerExtra()}
+    {#if editingBringItem}
+      <CopyLinkButton
+        url={buildTripUrl(tripId, {
+          tab: 'lists',
+          mode: 'bring',
+          bring: editingBringItem.id
+        })}
+        label={`Copy link to ${editingBringItem.title}`}
+        onCopy={onCopyUrl}
+      />
+    {/if}
+  {/snippet}
   {#if editingBringItem}
     <form onsubmit={saveEditedBringItem} class="stack">
       <label
@@ -2199,14 +2567,7 @@
       </div>
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <div class="modal-actions">
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={() => {
-            editingBringItem = null;
-            error = '';
-          }}>Cancel</button
-        >
+        <button type="button" class="btn secondary" onclick={closeEditBringItem}>Cancel</button>
         <button class="btn primary">Save</button>
       </div>
     </form>

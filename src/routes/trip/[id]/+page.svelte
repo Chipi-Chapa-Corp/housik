@@ -1,12 +1,15 @@
 <script lang="ts">
   import { enhance, type SubmitFunction } from '$app/forms';
+  import { page } from '$app/state';
   import { ArrowRight, Send } from '@lucide/svelte';
   import TripWorkspace from '#lib/TripWorkspace.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
+  import { tripNextPath } from '#lib/trip-url.ts';
   import type { PageData } from './$types';
   let { data }: { data: PageData } = $props();
   let busy = $state(false),
     message = $state('');
+  const nextPath = $derived(tripNextPath(page.url));
   const tripName = $derived(data.access === 'member' ? data.trip.name : data.invite.name);
   const pageTitle = $derived(
     data.access === 'signin'
@@ -36,6 +39,7 @@
         <h1>{data.access === 'signin' ? `Sign in · ${tripName}` : tripName}</h1>
         {#if data.access === 'join'}
           <form method="POST" action="?/join" use:enhance={submit} class="stack">
+            <input type="hidden" name="next" value={nextPath} />
             <div class="invite-user">
               <NameBubble name={data.user.name} avatar={data.user.avatar} />
             </div>
@@ -50,7 +54,7 @@
             {#if data.telegramConfigured}
               <a
                 class="btn primary full"
-                href="/auth/telegram/start?next={encodeURIComponent(`/trip/${data.invite.id}`)}"
+                href="/auth/telegram/start?next={encodeURIComponent(nextPath)}"
                 data-sveltekit-reload
               >
                 <Send size={16} />Continue with Telegram

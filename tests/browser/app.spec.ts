@@ -216,7 +216,7 @@ test('complete trip lifecycle, receipts, exact shares and guest authorization', 
   await close(gp);
   await gp.reload();
   await expect(gp.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await expect(gp.getByRole('heading', { name: 'Mountain weekend' })).toBeVisible();
+  await expect(gp.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
   await selectTripTab(gp, 'Expenses');
   // Members can manage expenses, but the payer must belong to this trip.
   const forged = await guestContext.request.post(`${tripPath}?/expense`, {
@@ -847,11 +847,13 @@ test('all trip members can manage settings, invitations, expenses and tags', asy
       await expect(row).toHaveCount(0);
     }
     await page.reload();
+    await selectTripTab(page, 'Home');
     await expect(
       page.getByRole('heading', { name: 'Shared permissions trip', exact: true })
     ).toBeVisible();
     await expect(page.locator('.trip-meta-row')).toContainText('Shared invite');
     await expect(page.locator('.place-photos .photo-tile')).toHaveCount(1);
+    await selectTripTab(page, 'Expenses');
     await expect(page.locator('.expense-row').filter({ hasText: 'Reviewed purchase' })).toHaveCount(
       0
     );
@@ -870,7 +872,7 @@ test('Home navigation, place photos, expense buyers and personal participation',
   const trip = await createFixtureTrip(page, { purchase: true });
   await page.reload();
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await expect(page.getByRole('heading', { name: trip.name, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await selectTripTab(page, 'Home');

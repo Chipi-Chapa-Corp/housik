@@ -1112,6 +1112,13 @@ legend {
   gap: 16px;
 }
 
+.trip-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .trip-title-row h1 {
   font-size: clamp(2rem, 4.5vw, 2.75rem);
   line-height: 1.06;
@@ -1354,6 +1361,74 @@ legend {
   font-size: clamp(1.625rem, 3.2vw, 2rem);
   line-height: 1.12;
   letter-spacing: -0.035em;
+}
+
+.section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.copy-link-btn {
+  color: var(--ink-3);
+}
+
+.copy-link-btn:hover {
+  color: var(--ink);
+}
+
+.copy-link-btn.copied {
+  color: var(--green);
+}
+
+.person-card-top-right,
+.receipt-card-icons,
+.portions-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.card-copy-btn {
+  opacity: 0;
+  transition:
+    opacity 0.14s var(--ease),
+    color 0.14s var(--ease),
+    background-color 0.14s var(--ease);
+}
+
+.person-card:hover .card-copy-btn,
+.person-card:focus-within .card-copy-btn,
+.bring-card:hover .card-copy-btn,
+.bring-card:focus-within .card-copy-btn,
+.payment-row:hover .card-copy-btn,
+.payment-row:focus-within .card-copy-btn,
+.card-copy-btn.copied {
+  opacity: 1;
+}
+
+.link-target {
+  animation: link-target-pulse 2.2s var(--ease) both;
+}
+
+@keyframes link-target-pulse {
+  0% {
+    box-shadow:
+      0 0 0 2px var(--link),
+      inset 0 0 0 1px var(--link);
+  }
+  70% {
+    box-shadow:
+      0 0 0 2px var(--link),
+      inset 0 0 0 1px var(--link);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 transparent,
+      inset 0 0 0 0 transparent;
+  }
 }
 
 .expenses-section {
@@ -4463,7 +4538,7 @@ dialog.flush .modal-header {
     display: contents;
   }
 
-  .lists-heading h2 {
+  .lists-heading .section-title {
     order: 1;
   }
 
@@ -4482,7 +4557,8 @@ dialog.flush .modal-header {
     justify-content: center;
   }
 
-  .list-head-actions {
+  .list-head-actions,
+  .card-copy-btn {
     opacity: 1;
   }
 
@@ -4584,6 +4660,13 @@ dialog.flush .modal-header {
 
   .row-del {
     opacity: 0.7;
+  }
+}
+
+@media (hover: none) {
+  .list-head-actions,
+  .card-copy-btn {
+    opacity: 1;
   }
 }
 

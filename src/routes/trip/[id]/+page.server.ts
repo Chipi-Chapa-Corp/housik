@@ -2,6 +2,7 @@ import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db, id, tripData } from '#lib/server/db.ts';
 import { tripNights } from '#lib/dates.ts';
+import { sanitizeTripRedirect } from '#lib/trip-url.ts';
 import {
   getSession,
   joinTrip,
@@ -110,11 +111,12 @@ function assertAllocations(tripId: string) {
   for (const e of d.expenses) allocate(e, d.members, d.tags);
 }
 export const actions: Actions = {
-  join: wrap((event) => {
+  join: wrap((event, f) => {
     const user = getSession(event);
-    if (!user) redirect(303, `/trip/${event.params.id}`);
+    const nextPath = sanitizeTripRedirect(String(f.get('next') || ''), event.params.id);
+    if (!user) redirect(303, nextPath);
     joinTrip(event.params.id, user);
-    redirect(303, `/trip/${event.params.id}`);
+    redirect(303, nextPath);
   }),
   leave: wrap(async (event) => {
     const s = requireSession(event);

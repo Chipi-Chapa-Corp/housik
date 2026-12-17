@@ -1,7 +1,8 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
-  import { invalidate, refreshAll } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { goto, invalidate, refreshAll } from '$app/navigation';
+  import { page } from '$app/state';
+  import { onMount, tick, untrack } from 'svelte';
   import type { SubmitFunction } from '$app/forms';
   import {
     House,
@@ -34,6 +35,7 @@
     DoorOpen,
     ListChecks
   } from '@lucide/svelte';
+  import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import Modal from '#lib/Modal.svelte';
   import Toast from '#lib/Toast.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
@@ -57,29 +59,108 @@
   import { isPlaceVideo, maxPlaceVideoBytes, maxPlacePhotoBytes } from '#lib/place-media.ts';
   import { buildLocationLinks } from '#lib/location-links.ts';
   import { departureDate } from '#lib/dates.ts';
+  import {
+    buildTripUrl,
+    normalizeTripRoute,
+    parseTripUrl,
+    TRIP_TABS,
+    type ExpenseFilter,
+    type TripRouteState,
+    type TripTab
+  } from '#lib/trip-url.ts';
   import type { PageData } from '../routes/trip/[id]/$types';
   let { data }: { data: Extract<PageData, { access: 'member' }> } = $props();
-  const tabOrder = ['home', 'lists', 'expenses', 'people', 'receipts', 'settle'] as const;
-  let tab = $state('home'),
-    tabDir = $state<'next' | 'prev' | 'none'>('none'),
-    filter = $state('all'),
-    receiptFilter = $state(''),
-    groupReceipts = $state(false),
-    search = $state('');
-  function setTab(next: string) {
-    if (next === tab) return;
-    const from = tabOrder.indexOf(tab as (typeof tabOrder)[number]);
-    const to = tabOrder.indexOf(next as (typeof tabOrder)[number]);
-    tabDir = from >= 0 && to >= 0 ? (to > from ? 'next' : 'prev') : 'none';
-    tab = next;
+  const activeUrl = $derived(page.shallow?.url ?? page.url);
+  let route = $state<TripRouteState>(untrack(() => parseTripUrl(activeUrl.searchParams)));
+  let lastSyncedHref = untrack(() => activeUrl.pathname + activeUrl.search);
+  let tabDir = $state<'next' | 'prev' | 'none'>('none');
+  let search = $state(untrack(() => route.search));
+  let ephemeralModal = $state<
+    '' | 'expense' | 'delete-receipt' | 'payment' | 'leave' | 'undo' | 'receipt'
+  >('');
+  const tab = $derived(route.tab);
+  const filter = $derived(route.filter);
+  const groupReceipts = $derived(route.grouped);
+  const receiptPopupId = $derived(route.receipt);
+
+  function updateRoute(
+    nextInput: Partial<TripRouteState>,
+    options?: { replace?: boolean }
+  ): Promise<void> {
+    const next = normalizeTripRoute(nextInput);
+    if (next.tab !== route.tab) {
+      const from = TRIP_TABS.indexOf(route.tab);
+      const to = TRIP_TABS.indexOf(next.tab);
+      tabDir = from >= 0 && to >= 0 ? (to > from ? 'next' : 'prev') : 'none';
+    }
+    route = next;
+    search = next.search;
+    if (next.tab === 'home' && next.modal === 'settings') {
+      settingsArrival = data.trip.start;
+    }
+    const nextHref = buildTripUrl(data.trip.id, next);
+    if (nextHref === lastSyncedHref) return Promise.resolve();
+    lastSyncedHref = nextHref;
+    return goto(nextHref, { shallow: true, replace: options?.replace ?? false });
   }
-  let receiptPopupId = $state(''),
-    deletingReceiptId = $state(''),
+
+  $effect(() => {
+    const href = activeUrl.pathname + activeUrl.search;
+    if (href === lastSyncedHref) return;
+    lastSyncedHref = href;
+    const next = parseTripUrl(activeUrl.searchParams);
+    if (next.tab !== route.tab) {
+      const from = TRIP_TABS.indexOf(route.tab);
+      const to = TRIP_TABS.indexOf(next.tab);
+      tabDir = from >= 0 && to >= 0 ? (to > from ? 'next' : 'prev') : 'none';
+    }
+    ephemeralModal = '';
+    route = next;
+    search = next.search;
+    if (next.tab === 'home' && next.modal === 'settings') {
+      settingsArrival = data.trip.start;
+    }
+  });
+
+  function setTab(next: TripTab) {
+    if (next === tab) return;
+    ephemeralModal = '';
+    updateRoute({ tab: next });
+  }
+
+  function setExpenseFilter(next: ExpenseFilter) {
+    updateRoute({ ...route, tab: 'expenses', filter: next, receipt: '', expense: '', modal: '' });
+  }
+
+  function setGroupReceipts(checked: boolean) {
+    updateRoute(
+      { ...route, tab: 'expenses', grouped: checked, receipt: '', expense: '', modal: '' },
+      { replace: true }
+    );
+  }
+
+  function setSearch(nextSearch: string) {
+    search = nextSearch;
+    updateRoute({ ...route, tab: 'expenses', search: nextSearch }, { replace: true });
+  }
+
+  function setPhoto(photoId: string | null, replace = false): Promise<void> {
+    return updateRoute({ ...route, tab: 'home', photo: photoId ?? '', modal: '' }, { replace });
+  }
+
+  let deletingReceiptId = $state(''),
     deleteReceiptBack = $state(false);
-  let modal = $state(''),
-    busy = $state(false),
+  let busy = $state(false),
     message = $state(''),
     notice = $state('');
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function showNotice(text: string, duration = 2400) {
+    notice = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      if (notice === text) notice = '';
+    }, duration);
+  }
   let expenseTags = $state<string[]>([]),
     expensePeople = $state<string[]>([]);
   let expenseCurrency = $state('CZK'),
@@ -87,7 +168,6 @@
     choiceCurrency = $state('CZK');
   let pendingPayment = $state<Payment | null>(null);
   let editing = $state<Expense | null>(null),
-    selected = $state<Expense | null>(null),
     editingTag = $state<Tag | null>(null);
   let kind = $state('product'),
     expenseAmount = $state(''),
@@ -97,11 +177,13 @@
   let paymentFrom = $state(''),
     paymentTo = $state(''),
     paymentAmount = $state('');
-  let viewedReceipt = $state<{ src: string; mime: string; name: string } | null>(null);
   let memberUsername = $state('');
-  let settingsArrival = $state('');
+  let settingsArrival = $state(untrack(() => data.trip.start));
   let placePhotoInput: HTMLInputElement;
   let placePhotoViewer = $state(false);
+  let highlightedTarget = $state('');
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastWorkspaceTarget = '';
   onMount(() => {
     let checked = Date.now();
     async function refreshWeather() {
@@ -164,8 +246,7 @@
       }
       if (saved) {
         await refreshAll();
-        notice = `${saved} added`;
-        setTimeout(() => (notice = ''), 3000);
+        showNotice(`${saved} added`, 3000);
       }
       if (failed) photoError = `${failed} couldn't be added. ${lastError}`;
     } catch {
@@ -181,10 +262,7 @@
   const visible = $derived(
     data.expenses.filter(
       (e) =>
-        (filter === 'all' ||
-          (filter === 'receipt'
-            ? !!e.receipt_id && (!receiptFilter || e.receipt_id === receiptFilter)
-            : e.kind === filter)) &&
+        (filter === 'all' || e.kind === filter) &&
         `${e.title} ${e.note} ${person(e.payer_id).name} ${data.receipts.find((receipt) => receipt.id === e.receipt_id)?.merchant ?? ''} ${data.tags
           .filter((t) => (e.tag_ids ?? (e.tag_id ? [e.tag_id] : [])).includes(t.id))
           .map((t) => t.name)
@@ -220,7 +298,7 @@
     data.expenses.filter((expense) => expense.receipt_id === deletingReceiptId).length
   );
   const current = $derived(
-    selected ? (data.expenses.find((e) => e.id === selected?.id) ?? null) : null
+    route.expense ? (data.expenses.find((e) => e.id === route.expense) ?? null) : null
   );
   const shares = $derived(
     current ? allocate(current, data.members, data.tags) : new Map<string, number>()
@@ -228,6 +306,64 @@
   const currentReceipt = $derived(
     data.receipts.find((receipt) => receipt.id === current?.receipt_id)
   );
+  const modal = $derived.by(() => {
+    if (ephemeralModal) return ephemeralModal;
+    if (current) return 'detail';
+    if (popupReceipt) return 'receipt-detail';
+    return route.modal;
+  });
+  const viewedReceipt = $derived.by(() => {
+    if (!route.receiptImage) return null;
+    const receipt =
+      data.receipts.find((r) => r.id === (route.receipt || current?.receipt_id)) ?? null;
+    if (!receipt) return null;
+    return {
+      src: `/trip/${data.trip.id}/receipt/${receipt.id}`,
+      mime: receipt.mime,
+      name: receipt.merchant
+    };
+  });
+  let syncedChoiceExpenseId = '';
+  $effect(() => {
+    if (current && current.id !== syncedChoiceExpenseId) {
+      syncedChoiceExpenseId = current.id;
+      syncChoice(data.session.member_id!, current);
+    } else if (!current) {
+      syncedChoiceExpenseId = '';
+    }
+  });
+  $effect(() => {
+    if (modal === 'settings') {
+      settingsArrival = data.trip.start;
+    }
+  });
+  $effect(() => {
+    let key = '';
+    let selector = '';
+    if (route.tab === 'people' && route.person) {
+      key = `person:${route.person}`;
+      selector = `[data-person-id="${route.person}"]`;
+    } else if (route.tab === 'settle' && route.payment) {
+      key = `payment:${route.payment}`;
+      selector = `[data-payment-id="${route.payment}"]`;
+    }
+    if (!key) {
+      lastWorkspaceTarget = '';
+      return;
+    }
+    if (key === lastWorkspaceTarget) return;
+    lastWorkspaceTarget = key;
+    highlightedTarget = key;
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      if (highlightedTarget === key) highlightedTarget = '';
+    }, 2400);
+    void tick().then(() => {
+      document
+        .querySelector<HTMLElement>(selector)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
   function visibleTags(expense: Expense) {
     const receipt = data.receipts.find((receipt) => receipt.id === expense.receipt_id);
     return data.tags.filter(
@@ -251,13 +387,41 @@
   const locationLinks = $derived(
     buildLocationLinks(data.trip.location_url, data.trip.location_resolved_url, data.trip.address)
   );
-  function open(name: string) {
-    if (name === 'settings') settingsArrival = data.trip.start;
+  function open(
+    name:
+      | 'settings'
+      | 'invite'
+      | 'tags'
+      | 'expense'
+      | 'delete-receipt'
+      | 'payment'
+      | 'leave'
+      | 'undo'
+      | 'receipt'
+  ) {
     message = '';
-    modal = name;
+    if (name === 'settings') {
+      ephemeralModal = '';
+      settingsArrival = data.trip.start;
+      updateRoute({ tab: 'home', modal: 'settings' });
+    } else if (name === 'invite') {
+      ephemeralModal = '';
+      updateRoute({ tab: 'people', modal: 'invite' });
+    } else if (name === 'tags') {
+      ephemeralModal = '';
+      updateRoute({ ...route, tab: 'expenses', receipt: '', expense: '', modal: 'tags' });
+    } else {
+      ephemeralModal = name;
+    }
+  }
+  function closeModal() {
+    message = '';
+    ephemeralModal = '';
+    if (route.modal) {
+      updateRoute({ ...route, modal: '' });
+    }
   }
   function addExpense(type = 'product') {
-    receiptPopupId = '';
     editing = null;
     expenseTags = [];
     expensePeople = [];
@@ -281,23 +445,60 @@
     open('expense');
   }
   function viewExpense(e: Expense) {
-    if (modal !== 'receipt-detail') receiptPopupId = '';
-    selected = e;
+    ephemeralModal = '';
+    message = '';
+    const keepReceipt = modal === 'receipt-detail' ? route.receipt : '';
     syncChoice(data.session.member_id!, e);
-    open('detail');
+    updateRoute({
+      ...route,
+      tab: keepReceipt ? route.tab : 'expenses',
+      receipt: keepReceipt,
+      expense: e.id,
+      receiptImage: false,
+      modal: ''
+    });
   }
   function openReceipt(receiptId: string) {
-    receiptPopupId = receiptId;
-    open('receipt-detail');
+    ephemeralModal = '';
+    message = '';
+    const nextTab = route.tab === 'expenses' ? 'expenses' : 'receipts';
+    updateRoute({
+      ...route,
+      tab: nextTab,
+      receipt: receiptId,
+      expense: '',
+      receiptImage: false,
+      modal: ''
+    });
   }
   function closeReceipt() {
-    receiptPopupId = '';
-    selected = null;
-    modal = '';
+    ephemeralModal = '';
+    message = '';
+    updateRoute({ ...route, receipt: '', expense: '', receiptImage: false });
   }
   function closeExpense() {
     message = '';
-    modal = receiptPopupId ? 'receipt-detail' : '';
+    ephemeralModal = '';
+    if (route.expense) {
+      updateRoute({ ...route, expense: '', receiptImage: false });
+    }
+  }
+  function openReceiptImage(receiptId: string) {
+    updateRoute({
+      ...route,
+      receipt: route.receipt || receiptId,
+      receiptImage: true
+    });
+  }
+  function closeReceiptImage() {
+    updateRoute({
+      ...route,
+      receipt:
+        modal === 'receipt-detail' || (modal === 'detail' && route.tab === 'receipts')
+          ? route.receipt
+          : '',
+      receiptImage: false
+    });
   }
   function confirmDeleteReceipt(receiptId: string) {
     deletingReceiptId = receiptId;
@@ -306,8 +507,11 @@
   }
   function cancelDeleteReceipt() {
     message = '';
-    modal = deleteReceiptBack ? 'receipt-detail' : '';
+    ephemeralModal = '';
     deletingReceiptId = '';
+    if (!deleteReceiptBack && route.receipt) {
+      updateRoute({ ...route, receipt: '', expense: '', receiptImage: false });
+    }
   }
   function syncChoice(member: string, e: Expense | null = current) {
     const c = e?.choices.find((c) => c.member_id === member);
@@ -356,12 +560,10 @@
         await refreshAll();
         if (modal === 'expense') closeExpense();
         else if (modal === 'delete-receipt') {
-          if (receiptFilter === deletingReceiptId) receiptFilter = '';
           deletingReceiptId = '';
           closeReceipt();
-        } else if (!['detail', 'tags', 'receipt-detail'].includes(modal)) modal = '';
-        notice = 'Saved';
-        setTimeout(() => (notice = ''), 2400);
+        } else if (!['detail', 'tags', 'receipt-detail'].includes(modal)) closeModal();
+        showNotice('Saved');
       } else await update();
     };
   };
@@ -377,14 +579,19 @@
       return 0;
     }
   }
-  async function copyLink() {
+  async function copyUrl(pathOrUrl: string, toastText = 'Link copied'): Promise<boolean> {
+    const href = pathOrUrl.startsWith('http') ? pathOrUrl : `${window.location.origin}${pathOrUrl}`;
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      notice = 'Trip link copied';
-      setTimeout(() => (notice = ''), 2500);
+      await navigator.clipboard.writeText(href);
+      showNotice(toastText, 2500);
+      return true;
     } catch {
-      notice = 'Copy the trip URL from your address bar.';
+      showNotice('Copy the URL from your address bar.', 3000);
+      return false;
     }
+  }
+  async function copyLink() {
+    await copyUrl(buildTripUrl(data.trip.id), 'Trip link copied');
   }
   function exportTransfers() {
     const cell = (s: string) =>
@@ -446,6 +653,8 @@
       class="payment-row ticket"
       class:pending={isPending}
       class:paid={!isPending}
+      class:link-target={highlightedTarget === `payment:${payment.id}`}
+      data-payment-id={payment.id}
       data-state={isPending ? 'pending' : 'paid'}
     >
       <div class="ticket-main">
@@ -481,6 +690,12 @@
         {/if}
       </div>
       <div class="payment-actions ticket-actions">
+        <CopyLinkButton
+          class="card-copy-btn"
+          url={buildTripUrl(data.trip.id, { tab: 'settle', payment: payment.id })}
+          label="Copy payment link"
+          onCopy={copyUrl}
+        />
         {#if isPending && isMineReceiver}
           <form method="POST" action="?/confirmPayment" use:enhance={submit}>
             <input type="hidden" name="id" value={payment.id} />
@@ -564,9 +779,17 @@
           <header class="trip-heading">
             <div class="trip-title-row">
               <h1>{data.trip.name}</h1>
-              <button class="icon-btn" aria-label="Trip settings" onclick={() => open('settings')}
-                ><Settings2 size={19} /></button
-              >
+              <div class="trip-title-actions">
+                <CopyLinkButton
+                  size="md"
+                  url={buildTripUrl(data.trip.id)}
+                  label="Copy trip link"
+                  onCopy={copyUrl}
+                />
+                <button class="icon-btn" aria-label="Trip settings" onclick={() => open('settings')}
+                  ><Settings2 size={19} /></button
+                >
+              </div>
             </div>
             <div class="trip-meta-row">
               <div class="trip-subtitle">
@@ -665,11 +888,10 @@
             <PlacePhotos
               photos={data.placePhotos}
               tripId={data.trip.id}
+              selectedId={route.tab === 'home' ? route.photo || null : null}
+              onSelect={(id, replace) => setPhoto(id, replace)}
               onViewerChange={(open) => (placePhotoViewer = open)}
-              onRemoved={() => {
-                notice = 'Removed';
-                setTimeout(() => (notice = ''), 3000);
-              }}
+              onRemoved={() => showNotice('Removed', 3000)}
             />
           {:else}
             <button
@@ -686,19 +908,27 @@
             </p>{/if}
         {:else if tab === 'lists'}
           <TripLists
+            tripId={data.trip.id}
             members={data.members}
             currentMemberId={data.session.member_id}
             shoppingLists={data.shoppingLists}
             bringItems={data.bringItems}
-            onNotice={(text) => {
-              notice = text;
-              setTimeout(() => (notice = ''), 2400);
-            }}
+            {route}
+            onRouteChange={updateRoute}
+            onCopyUrl={copyUrl}
+            onNotice={(text) => showNotice(text)}
           />
         {:else if tab === 'expenses'}
           <section class="expenses-section">
             <div class="section-heading">
-              <h2>Expenses</h2>
+              <div class="section-title">
+                <h2>Expenses</h2>
+                <CopyLinkButton
+                  url={() => window.location.href}
+                  label="Copy section link"
+                  onCopy={copyUrl}
+                />
+              </div>
               <button class="btn primary" onclick={() => addExpense()}
                 ><Plus size={16} />Add expense</button
               >
@@ -707,15 +937,16 @@
               <div class="filters" aria-label="Expense type" use:slidePill={filter}>
                 {#each [['all', 'All'], ['rent', 'Stay'], ['product', 'Groceries'], ['other', 'Extras']] as [value, label]}<button
                     class:active={filter === value}
-                    onclick={() => {
-                      filter = value;
-                      receiptFilter = '';
-                    }}>{label}</button
+                    onclick={() => setExpenseFilter(value as ExpenseFilter)}>{label}</button
                   >{/each}
               </div>
               <div class="toolbar-right">
                 <label class="receipt-group-toggle"
-                  ><input type="checkbox" bind:checked={groupReceipts} />Group receipts</label
+                  ><input
+                    type="checkbox"
+                    checked={groupReceipts}
+                    onchange={(event) => setGroupReceipts(event.currentTarget.checked)}
+                  />Group receipts</label
                 >
                 <button
                   class="icon-btn"
@@ -729,7 +960,8 @@
                   ><Search size={16} /><input
                     aria-label="Search expenses"
                     placeholder="Search"
-                    bind:value={search}
+                    value={search}
+                    oninput={(event) => setSearch(event.currentTarget.value)}
                   /></label
                 >
               </div>
@@ -769,8 +1001,7 @@
                           >{/if}{#if !row.receiptId}{#each visibleTags(expense) as tag}<span
                               class="tag-pill">{tag.name}</span
                             >{/each}{#if expense.kind === 'rent'}<span
-                              >{money(rentShare)} ({money(Math.round(rentShare / data.trip.nights))} /
-                              night)</span
+                              >{`${money(rentShare)} (${money(Math.round(rentShare / data.trip.nights))} / night)`}</span
                             >{:else if !expense.tag_ids?.length}{expense.note ||
                               ''}{/if}{#if expense.kind !== 'rent' && expense.choices.length}<span
                               class="custom-share">Custom split</span
@@ -795,7 +1026,14 @@
         {:else if tab === 'people'}
           <section>
             <div class="section-heading">
-              <h2>People</h2>
+              <div class="section-title">
+                <h2>People</h2>
+                <CopyLinkButton
+                  url={() => window.location.href}
+                  label="Copy section link"
+                  onCopy={copyUrl}
+                />
+              </div>
               <button
                 class="btn primary"
                 onclick={() => {
@@ -805,19 +1043,31 @@
               >
             </div>
             <div class="people-grid">
-              {#each data.ledger as row}<article class="person-card">
+              {#each data.ledger as row}<article
+                  class="person-card"
+                  class:link-target={highlightedTarget === `person:${row.id}`}
+                  data-person-id={row.id}
+                >
                   <div class="person-card-top">
                     <NameBubble
                       name={person(row.id).name}
                       color={person(row.id).color}
                       avatar={person(row.id).avatar}
                     />
-                    <span
-                      class="person-status"
-                      class:positive={row.net > 0}
-                      class:negative={row.net < 0}
-                      >{row.net === 0 ? 'All square' : row.net > 0 ? 'Gets back' : 'Owes'}</span
-                    >
+                    <div class="person-card-top-right">
+                      <CopyLinkButton
+                        class="card-copy-btn"
+                        url={buildTripUrl(data.trip.id, { tab: 'people', person: row.id })}
+                        label={`Copy link to ${person(row.id).name}`}
+                        onCopy={copyUrl}
+                      />
+                      <span
+                        class="person-status"
+                        class:positive={row.net > 0}
+                        class:negative={row.net < 0}
+                        >{row.net === 0 ? 'All square' : row.net > 0 ? 'Gets back' : 'Owes'}</span
+                      >
+                    </div>
                   </div>
                   <strong class="person-net">
                     {@render balanceAmount(row.net, row.spent - row.share, true)}
@@ -835,7 +1085,14 @@
         {:else if tab === 'settle'}
           <section>
             <div class="section-heading">
-              <h2>Settle up</h2>
+              <div class="section-title">
+                <h2>Settle up</h2>
+                <CopyLinkButton
+                  url={() => window.location.href}
+                  label="Copy section link"
+                  onCopy={copyUrl}
+                />
+              </div>
               <div class="button-group">
                 <button class="btn secondary" onclick={exportTransfers}
                   ><Download size={16} /><span class="hide-small">Export</span></button
@@ -917,7 +1174,14 @@
         {:else if tab === 'receipts'}
           <section>
             <div class="section-heading">
-              <h2>Receipts</h2>
+              <div class="section-title">
+                <h2>Receipts</h2>
+                <CopyLinkButton
+                  url={() => window.location.href}
+                  label="Copy section link"
+                  onCopy={copyUrl}
+                />
+              </div>
               {#if data.session.member_id}<button class="btn primary" onclick={newReceipt}
                   ><Upload size={16} />Add receipt</button
                 >{/if}
@@ -976,12 +1240,22 @@
                           onclick={() => openReceipt(receipt.id)}
                           >View items <ArrowRight size={14} /></button
                         >
-                        <button
-                          class="icon-btn sm danger"
-                          aria-label={`Delete receipt ${receipt.merchant}`}
-                          onclick={() => confirmDeleteReceipt(receipt.id)}
-                          ><Trash2 size={16} /></button
-                        >
+                        <div class="receipt-card-icons">
+                          <CopyLinkButton
+                            url={buildTripUrl(data.trip.id, {
+                              tab: 'receipts',
+                              receipt: receipt.id
+                            })}
+                            label={`Copy link to receipt ${receipt.merchant}`}
+                            onCopy={copyUrl}
+                          />
+                          <button
+                            class="icon-btn sm danger"
+                            aria-label={`Delete receipt ${receipt.merchant}`}
+                            onclick={() => confirmDeleteReceipt(receipt.id)}
+                            ><Trash2 size={16} /></button
+                          >
+                        </div>
                       </div>
                     </div>
                   </article>{/each}
@@ -1034,6 +1308,15 @@
     ? `${person(popupReceipt.uploader_id).name}: ${popupItems.length} items`
     : 'Receipt'}
 >
+  {#snippet headerExtra()}
+    {#if popupReceipt}
+      <CopyLinkButton
+        url={buildTripUrl(data.trip.id, { tab: 'receipts', receipt: popupReceipt.id })}
+        label="Copy receipt link"
+        onCopy={copyUrl}
+      />
+    {/if}
+  {/snippet}
   {#if popupReceipt}
     <div class="receipt-detail-split">
       <div class="receipt-detail-photo">
@@ -1041,12 +1324,7 @@
           src={`/trip/${data.trip.id}/receipt/${popupReceipt.id}`}
           mime={popupReceipt.mime}
           name={popupReceipt.merchant}
-          onEnlarge={() =>
-            (viewedReceipt = {
-              src: `/trip/${data.trip.id}/receipt/${popupReceipt.id}`,
-              mime: popupReceipt.mime,
-              name: popupReceipt.merchant
-            })}
+          onEnlarge={() => openReceiptImage(popupReceipt.id)}
         />
         <a
           class="text-btn receipt-open-orig"
@@ -1188,18 +1466,22 @@
   variant="receipt"
   title={current?.title || 'Expense'}
 >
+  {#snippet headerExtra()}
+    {#if current}
+      <CopyLinkButton
+        url={buildTripUrl(data.trip.id, { tab: 'expenses', expense: current.id })}
+        label="Copy expense link"
+        onCopy={copyUrl}
+      />
+    {/if}
+  {/snippet}
   {#if current}
     {#if currentReceipt}<div class="expense-receipt-preview">
         <ReceiptPreview
           src={`/trip/${data.trip.id}/receipt/${currentReceipt.id}`}
           mime={currentReceipt.mime}
           name={currentReceipt.merchant}
-          onEnlarge={() =>
-            (viewedReceipt = {
-              src: `/trip/${data.trip.id}/receipt/${currentReceipt.id}`,
-              mime: currentReceipt.mime,
-              name: currentReceipt.merchant
-            })}
+          onEnlarge={() => openReceiptImage(currentReceipt.id)}
         />
       </div>{/if}
     <div class="detail-total">
@@ -1290,7 +1572,7 @@
       </form>
     </div>{/if}
 </Modal>
-<Modal onClose={() => (modal = '')} open={modal === 'invite'} title="Invite"
+<Modal onClose={closeModal} open={modal === 'invite'} title="Invite"
   ><form method="POST" action="?/member" use:enhance={submit} class="stack">
     <label>Name<input name="name" bind:value={memberUsername} required maxlength="20" /></label>
     {#if message}<p class="form-error" role="alert">{message}</p>{/if}<button
@@ -1301,7 +1583,7 @@
     >
   </form></Modal
 >
-<Modal onClose={() => (modal = '')} open={modal === 'payment'} title="Payment">
+<Modal onClose={closeModal} open={modal === 'payment'} title="Payment">
   <form method="POST" action="?/payment" use:enhance={submit} class="stack">
     <div class="payment-entry-parties">
       <MemberSelect members={data.members} bind:value={paymentFrom} name="from" label="Sender" />
@@ -1337,8 +1619,15 @@
     </button>
   </form>
 </Modal>
-<Modal onClose={() => (modal = '')} open={modal === 'tags'} title="Tags"
-  ><div class="tag-list">
+<Modal onClose={closeModal} open={modal === 'tags'} title="Tags">
+  {#snippet headerExtra()}
+    <CopyLinkButton
+      url={buildTripUrl(data.trip.id, { tab: 'expenses', modal: 'tags' })}
+      label="Copy tags link"
+      onCopy={copyUrl}
+    />
+  {/snippet}
+  <div class="tag-list">
     {#each data.tags as t}<button
         class:chosen={editingTag?.id === t.id}
         onclick={() => {
@@ -1416,8 +1705,15 @@
       >
     </form>{/if}</Modal
 >
-<Modal onClose={() => (modal = '')} open={modal === 'settings'} title="Trip"
-  ><form method="POST" action="?/settings" use:enhance={submit} class="stack">
+<Modal onClose={closeModal} open={modal === 'settings'} title="Trip">
+  {#snippet headerExtra()}
+    <CopyLinkButton
+      url={buildTripUrl(data.trip.id, { tab: 'home', modal: 'settings' })}
+      label="Copy settings link"
+      onCopy={copyUrl}
+    />
+  {/snippet}
+  <form method="POST" action="?/settings" use:enhance={submit} class="stack">
     <label>Trip name<input name="name" value={data.trip.name} required maxlength="60" /></label
     ><label>House / place<input name="house" value={data.trip.house} maxlength="100" /></label>
     <label
@@ -1466,10 +1762,7 @@
       connected={data.googlePhotos.connected}
       onImported={async (added) => {
         await refreshAll();
-        if (added) {
-          notice = `${added} added`;
-          setTimeout(() => (notice = ''), 3000);
-        }
+        if (added) showNotice(`${added} added`, 3000);
       }}
     />
     {#if message}<p class="form-error" role="alert">{message}</p>{/if}<button
@@ -1483,12 +1776,12 @@
     </button>
   </div>
 </Modal>
-<Modal onClose={() => (modal = '')} open={modal === 'leave'} title="Leave trip?">
+<Modal onClose={closeModal} open={modal === 'leave'} title="Leave trip?">
   <form method="POST" action="?/leave" use:enhance={submit} class="stack">
     <p>Leave <strong>{data.trip.name}</strong>?</p>
     {#if message}<p class="form-error" role="alert">{message}</p>{/if}
     <div class="modal-actions">
-      <button type="button" class="btn secondary" onclick={() => (modal = '')}>Cancel</button>
+      <button type="button" class="btn secondary" onclick={closeModal}>Cancel</button>
       <button class="btn primary danger-solid" disabled={busy}
         >{busy ? 'Leaving…' : 'Leave trip'}</button
       >
@@ -1496,7 +1789,7 @@
   </form>
 </Modal>
 <Modal
-  onClose={() => (modal = '')}
+  onClose={closeModal}
   open={modal === 'undo'}
   title={pendingPayment?.confirmed_at ? 'Move payment to Pending?' : 'Remove payment?'}
 >
@@ -1523,8 +1816,9 @@
       </div>
       {#if message}<p class="form-error" role="alert">{message}</p>{/if}
       <div class="modal-actions">
-        <button type="button" class="btn secondary" onclick={() => (modal = '')}>Cancel</button
-        ><button class="btn primary" disabled={busy}
+        <button type="button" class="btn secondary" onclick={closeModal}>Cancel</button><button
+          class="btn primary"
+          disabled={busy}
           >{pendingPayment.confirmed_at === null ? 'Remove payment' : 'Move to Pending'}</button
         >
       </div>
@@ -1536,19 +1830,26 @@
   members={data.members}
   tags={data.tags}
   rate={data.exchangeRate?.rate ?? null}
-  onClose={() => (modal = '')}
+  onClose={closeModal}
   onSaved={async () => {
     await refreshAll();
-    notice = 'Saved';
-    setTimeout(() => (notice = ''), 2400);
+    showNotice('Saved');
   }}
 />
 <ReceiptViewer
-  bind:receipt={viewedReceipt}
+  receipt={viewedReceipt}
   receipts={data.receipts.map((receipt) => ({
     src: `/trip/${data.trip.id}/receipt/${receipt.id}`,
     mime: receipt.mime,
     name: receipt.merchant
   }))}
-  onClose={() => (viewedReceipt = null)}
+  onSelect={(item) => {
+    const nextReceipt = data.receipts.find(
+      (r) => `/trip/${data.trip.id}/receipt/${r.id}` === item.src
+    );
+    if (nextReceipt) {
+      updateRoute({ ...route, receipt: nextReceipt.id, receiptImage: true }, { replace: true });
+    }
+  }}
+  onClose={closeReceiptImage}
 />

@@ -13,23 +13,32 @@
   let {
     photos,
     tripId,
+    selectedId = null,
+    onSelect,
     onViewerChange,
     onRemoved
   }: {
     photos: PlacePhoto[];
     tripId: string;
+    selectedId?: string | null;
+    onSelect?: (id: string | null, replace?: boolean) => void | Promise<void>;
     onViewerChange: (open: boolean) => void;
     onRemoved: () => void;
   } = $props();
   let width = $state(lastGalleryWidth);
   let gallery: HTMLElement;
-  let selected = $state<string | null>(null);
+  let localSelected = $state<string | null>(null);
+  const selected = $derived(onSelect ? selectedId : localSelected);
   let removing = $state(false),
     removeError = $state('');
   const rows = $derived(photoRows(photos, width || 1040));
   const index = $derived(photos.findIndex((photo) => photo.id === selected));
   const current = $derived(index >= 0 ? photos[index] : null);
   $effect(() => onViewerChange(!!current));
+  async function setSelected(id: string | null, replace = false) {
+    if (onSelect) await onSelect(id, replace);
+    else localSelected = id;
+  }
   const source = (photo: PlacePhoto, thumbnail = false) =>
     `/trip/${tripId}/photos/${photo.id}${thumbnail ? '?size=thumbnail' : ''}`;
   const viewerItems = $derived(
@@ -55,8 +64,8 @@
       if (response.status !== 404 && (!response.ok || result.success !== true))
         throw new Error(result.error || 'Could not remove the photo.');
       if (selected === photo.id) {
-        if (next) selected = next.id;
-        else close();
+        if (next) await setSelected(next.id, true);
+        else await close();
       }
       await refreshAll();
       notifyRemoved();
@@ -67,12 +76,12 @@
     }
   }
   function view(photo: PlacePhoto) {
-    selected = photo.id;
+    void setSelected(photo.id, false);
     removeError = '';
     onViewerChange(true);
   }
-  function close() {
-    selected = null;
+  async function close() {
+    await setSelected(null, false);
     onViewerChange(false);
   }
   onDestroy(() => onViewerChange(false));
@@ -131,7 +140,7 @@
   items={viewerItems}
   index={current ? index : null}
   onNavigate={(index) => {
-    selected = photos[index].id;
+    setSelected(photos[index].id, true);
     removeError = '';
   }}
   onClose={close}

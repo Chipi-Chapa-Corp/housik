@@ -23,6 +23,7 @@
     onClose?: () => void;
   } = $props();
   let dialog: HTMLDialogElement;
+  let programmaticCloses = 0;
   function dismiss() {
     open = false;
     onClose?.();
@@ -30,7 +31,10 @@
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
+    else if (!open && dialog.open) {
+      programmaticCloses += 1;
+      dialog.close();
+    }
   });
 </script>
 
@@ -41,7 +45,11 @@
   data-variant={variant}
   style:width
   onclose={() => {
-    if (open) dismiss();
+    if (programmaticCloses > 0) {
+      programmaticCloses -= 1;
+      return;
+    }
+    if (open && !dialog.open) dismiss();
   }}
   onclick={(e) => {
     if (e.target !== dialog) return;

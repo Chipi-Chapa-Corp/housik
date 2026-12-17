@@ -4,10 +4,12 @@
   let {
     receipt = $bindable(null),
     receipts = [],
+    onSelect,
     onClose
   }: {
     receipt: ViewerItem | null;
     receipts?: ViewerItem[];
+    onSelect?: (item: ViewerItem) => void;
     onClose: () => void;
   } = $props();
   const items = $derived(
@@ -16,4 +18,14 @@
   const index = $derived(receipt ? items.findIndex((item) => item.src === receipt?.src) : null);
 </script>
 
-<ImageViewer {items} {index} onNavigate={(index) => (receipt = items[index])} {onClose} zoomable />
+<ImageViewer
+  {items}
+  {index}
+  onNavigate={(index) => {
+    const next = items[index];
+    if (onSelect) onSelect(next);
+    else receipt = next;
+  }}
+  {onClose}
+  zoomable
+/>

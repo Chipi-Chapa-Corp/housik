@@ -1086,5 +1086,5 @@ test('deleting a legacy receipt after viewing an item never recalculates the del
   expect(rows('SELECT id FROM tags WHERE id=?', item.tag_id)).toHaveLength(0);
   await page.reload();
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await expect(page.getByRole('heading', { name: /^Test trip/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No receipts', exact: true })).toBeVisible();
 });
