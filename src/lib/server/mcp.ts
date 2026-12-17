@@ -28,7 +28,15 @@ export function startMcpServer() {
     },
     { host, port }
   ).then(
-    ({ port: boundPort }) => {
+    ({ server, port: boundPort }) => {
+      server.unref();
+      const shutdown = () => {
+        server.close();
+        server.closeAllConnections();
+      };
+      process.once('sveltekit:shutdown', shutdown);
+      process.once('SIGTERM', shutdown);
+      process.once('SIGINT', shutdown);
       console.info('housik_mcp_started', JSON.stringify({ host, port: boundPort }));
     },
     (cause) => {

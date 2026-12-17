@@ -35,5 +35,5 @@ RUN install -d -m 0700 -o node -g node /app/data
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["node", "--input-type=module", "-e", "const response = await fetch('http://127.0.0.1:3000/'); if (!response.ok) process.exit(1);"]
+    CMD ["node", "--input-type=module", "-e", "const response = await fetch('http://127.0.0.1:3000/'); process.exit(response.ok ? 0 : 1);"]
 CMD ["node", "build"]
