@@ -9,12 +9,14 @@ import {
   deleteShoppingList,
   migrateLists,
   parseBringCount,
+  parsePortionAmount,
   parseShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
   setShoppingItemChoice,
+  setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
@@ -283,4 +285,129 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
     n: number;
   };
   assert.equal(subCount.n, 0);
+});
+
+test('per-person shopping portions sum automatically, sync with exclude, and cascade on member deletion', () => {
+  const db = createDb();
+  const food = saveShoppingList(db, 't1', { name: 'Food' });
+  const lasagna = saveShoppingItem(db, 't1', {
+    list_id: food,
+    title: 'Lasagna',
+    amount: 2,
+    unit: 'portions',
+    member_id: 'm1'
+  });
+
+  let item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.amount, 2);
+  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 2 }]);
+
+  const afterAnna = setShoppingItemPortion(db, 't1', lasagna, 'm2', 1.5);
+  assert.equal(afterAnna.amount, 3.5);
+  assert.deepEqual(afterAnna.portions, [
+    { member_id: 'm1', amount: 2 },
+    { member_id: 'm2', amount: 1.5 }
+  ]);
+
+  saveShoppingItem(db, 't1', {
+    id: lasagna,
+    list_id: food,
+    title: 'Lasagna bolognese',
+    amount: 99,
+    unit: 'servings'
+  });
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.title, 'Lasagna bolognese');
+  assert.equal(item.unit, 'servings');
+  assert.equal(item.amount, 3.5);
+
+  setShoppingItemChoice(db, 't1', lasagna, 'm2', 'exclude');
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.amount, 2);
+  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 2 }]);
+  assert.deepEqual(item.choices, [{ member_id: 'm2', mode: 'exclude' }]);
+
+  setShoppingItemPortion(db, 't1', lasagna, 'm2', 1);
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.amount, 3);
+  assert.deepEqual(item.choices, []);
+
+  assert.throws(() => setShoppingItemPortion(db, 't1', lasagna, 'm3', 1), /Choose someone/);
+  assert.throws(() => setShoppingItemPortion(db, 't2', lasagna, 'm3', 1), /Item not found/);
+  assert.throws(() => parsePortionAmount('-1'), /zero or more/);
+
+  db.prepare('DELETE FROM members WHERE id=?').run('m2');
+  item = tripLists(db, 't1').shoppingLists[0].items[0];
+  assert.equal(item.amount, 2);
+  assert.deepEqual(item.portions, [{ member_id: 'm1', amount: 2 }]);
+
+  const afterZero = setShoppingItemPortion(db, 't1', lasagna, 'm1', 0);
+  assert.equal(afterZero.amount, 0);
+  assert.deepEqual(afterZero.portions, []);
+  assert.equal(tripLists(db, 't1').shoppingLists[0].items[0].amount, 0);
+});
+
+test('legacy shopping_items CHECK(amount > 0) migrates cleanly to allow zero portion totals', () => {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  db.exec(`
+CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password TEXT NOT NULL, name TEXT NOT NULL);
+CREATE TABLE trips (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL REFERENCES users(id), house TEXT NOT NULL DEFAULT '', start TEXT NOT NULL, nights INTEGER NOT NULL, currency TEXT NOT NULL);
+CREATE TABLE members (id TEXT PRIMARY KEY, trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE, name TEXT NOT NULL, username TEXT NOT NULL, color INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE shopping_lists (id TEXT PRIMARY KEY, trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE, name TEXT NOT NULL);
+CREATE TABLE shopping_items (
+ id TEXT PRIMARY KEY,
+ trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+ list_id TEXT NOT NULL REFERENCES shopping_lists(id) ON DELETE CASCADE,
+ title TEXT NOT NULL,
+ quantity TEXT NOT NULL DEFAULT '',
+ amount REAL NOT NULL DEFAULT 1 CHECK(amount > 0),
+ unit TEXT NOT NULL DEFAULT '',
+ bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
+);
+CREATE TABLE shopping_item_choices (
+ item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
+ member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+ mode TEXT NOT NULL CHECK(mode IN ('exclude', 'full')),
+ PRIMARY KEY(item_id, member_id)
+);
+CREATE TABLE shopping_sub_items (
+ id TEXT PRIMARY KEY,
+ trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+ item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
+ title TEXT NOT NULL,
+ amount REAL NOT NULL DEFAULT 1 CHECK(amount > 0),
+ unit TEXT NOT NULL DEFAULT '',
+ bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
+);
+INSERT INTO users VALUES ('u1','u1','','Mika');
+INSERT INTO trips VALUES ('t1','Trip 1','u1','','2026-11-20',3,'CZK');
+INSERT INTO members VALUES ('m1','t1','Mika','mika',0);
+INSERT INTO shopping_lists VALUES ('l1','t1','Food');
+INSERT INTO shopping_items VALUES ('i1','t1','l1','Kofola','',1,'L',0),('i2','t1','l1','Lasagna','',5,'portions',0);
+INSERT INTO shopping_item_choices VALUES ('i1','m1','full');
+INSERT INTO shopping_sub_items VALUES ('s1','t1','i2','Pasta',50,'g',0);
+`);
+
+  migrateLists(db);
+
+  let items = tripLists(db, 't1').shoppingLists[0].items;
+  assert.deepEqual(
+    items.map((item) => [item.id, item.amount]),
+    [
+      ['i1', 1],
+      ['i2', 5]
+    ]
+  );
+  assert.deepEqual(items[0].choices, [{ member_id: 'm1', mode: 'full' }]);
+  assert.equal(items[1].sub_items.length, 1);
+
+  setShoppingItemPortion(db, 't1', 'i2', 'm1', 2);
+  assert.equal(tripLists(db, 't1').shoppingLists[0].items[1].amount, 2);
+
+  setShoppingItemPortion(db, 't1', 'i2', 'm1', 0);
+  items = tripLists(db, 't1').shoppingLists[0].items;
+  assert.equal(items[1].amount, 0);
+  assert.deepEqual(items[1].portions, []);
+  assert.equal(items[1].sub_items.length, 1);
 });

@@ -3783,8 +3783,323 @@ dialog.flush .modal-header {
   color: var(--ink-3);
 }
 
-.buy-row.bought .qty-stepper {
+.buy-row.bought .qty-stepper,
+.buy-row.bought .my-portion-stepper,
+.buy-row.bought .my-portion-join,
+.buy-row.bought .portion-total-btn {
   opacity: 0.55;
+}
+
+.my-portion-stepper {
+  --p-bg: var(--pill-0-bg);
+  --p-fg: var(--pill-0-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--p-bg);
+  color: var(--p-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--p-fg) 22%, transparent);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-portion-stepper.color-0,
+.my-portion-join.color-0 {
+  --p-bg: var(--pill-0-bg);
+  --p-fg: var(--pill-0-fg);
+}
+.my-portion-stepper.color-1,
+.my-portion-join.color-1 {
+  --p-bg: var(--pill-1-bg);
+  --p-fg: var(--pill-1-fg);
+}
+.my-portion-stepper.color-2,
+.my-portion-join.color-2 {
+  --p-bg: var(--pill-2-bg);
+  --p-fg: var(--pill-2-fg);
+}
+.my-portion-stepper.color-3,
+.my-portion-join.color-3 {
+  --p-bg: var(--pill-3-bg);
+  --p-fg: var(--pill-3-fg);
+}
+.my-portion-stepper.color-4,
+.my-portion-join.color-4 {
+  --p-bg: var(--pill-4-bg);
+  --p-fg: var(--pill-4-fg);
+}
+.my-portion-stepper.color-5,
+.my-portion-join.color-5 {
+  --p-bg: var(--pill-5-bg);
+  --p-fg: var(--pill-5-fg);
+}
+
+.portion-step-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--p-fg);
+  transition: background-color 0.14s var(--ease);
+}
+
+.portion-step-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--p-fg) 15%, transparent);
+}
+
+.portion-val-btn {
+  min-width: 22px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--p-fg);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.14s var(--ease);
+}
+
+.portion-val-btn:hover {
+  background: color-mix(in srgb, var(--p-fg) 12%, transparent);
+}
+
+.my-portion-edit {
+  padding: 2px 3px 2px 6px;
+  gap: 3px;
+}
+
+.portion-num-input {
+  width: 54px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-portion-join {
+  --p-bg: var(--pill-0-bg);
+  --p-fg: var(--pill-0-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px dashed var(--line-strong);
+  font-size: 0.875rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  transition:
+    background-color 0.14s var(--ease),
+    border-color 0.14s var(--ease),
+    color 0.14s var(--ease);
+}
+
+.my-portion-join:hover {
+  background: var(--p-bg);
+  color: var(--p-fg);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--p-fg) 26%, transparent);
+}
+
+.portion-total-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 146px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    background-color 0.14s var(--ease),
+    border-color 0.14s var(--ease);
+}
+
+.portion-total-btn:hover,
+.portion-total-btn.open {
+  background: var(--surface-sub);
+  border-color: var(--line);
+}
+
+.portion-total-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.portion-total-btn.zero .portion-total-val {
+  color: var(--ink-3);
+}
+
+.portion-headcount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.portion-total-btn:hover .portion-headcount,
+.portion-total-btn.open .portion-headcount {
+  color: var(--ink-2);
+}
+
+.portions-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(348px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.portions-popover:not(:popover-open) {
+  display: none;
+}
+
+.portions-popover:popover-open {
+  transform-origin: top right;
+  animation: menu-pop 0.15s var(--ease) both;
+}
+
+.portions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line-strong);
+}
+
+.portions-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.portions-head-title strong {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+.portions-head-meta {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.portions-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(360px, 60dvh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.portion-member-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+
+.portion-member-row .name-bubble {
+  font-size: 0.875rem;
+  padding: 3px 10px;
+}
+
+.portion-member-row .name-bubble.has-avatar {
+  padding: 3px 10px 3px 3px;
+}
+
+.portion-member-row.zero .name-bubble {
+  opacity: 0.56;
+}
+
+.portions-sep {
+  height: 0;
+  border-top: 1px dashed var(--line-strong);
+  margin: 4px 0;
+}
+
+.portion-pop-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.portion-pop-val {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.14s var(--ease);
+}
+
+.portion-pop-val:hover {
+  background: var(--surface-sub);
+}
+
+.portion-member-row.zero .portion-pop-val {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.portion-pop-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .qty-inline-edit {
@@ -4203,6 +4518,20 @@ dialog.flush .modal-header {
     min-width: 36px;
     padding: 4px 5px;
     font-size: 1rem;
+  }
+
+  .portion-total-btn {
+    min-width: auto;
+    padding: 0 6px;
+    gap: 0;
+  }
+
+  .portion-total-val {
+    font-size: 1rem;
+  }
+
+  .portion-headcount {
+    display: none;
   }
 
   .write-row {

@@ -69,13 +69,16 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
 
     await expect(saladItem.locator('.sub-row')).toHaveCount(3);
     await expect(saladItem.locator('.sub-leader')).toHaveCount(3);
-    await expect(saladItem.locator('.qty-value-btn')).toHaveText('×1');
+    await expect(saladItem.locator('.portion-total-val')).toHaveText('×1');
+    await expect(saladItem.locator('.portion-headcount')).toHaveText('1/2');
     await expect(
       saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
     ).toHaveText('300g');
 
-    await saladItem.getByRole('button', { name: 'Increase Caesar salad', exact: true }).click();
-    await expect(saladItem.locator('.qty-value-btn')).toHaveText('×2');
+    await saladItem
+      .getByRole('button', { name: 'Increase my amount for Caesar salad', exact: true })
+      .click();
+    await expect(saladItem.locator('.portion-total-val')).toHaveText('×2');
     await expect(
       saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
     ).toHaveText('600g');
@@ -112,16 +115,17 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await drinksCard.getByRole('button', { name: 'Add', exact: true }).click();
 
     const chickenRow = groceriesCard.locator('.buy-row', { hasText: 'Chicken thighs' });
-    await chickenRow.getByRole('button', { name: 'Increase Chicken thighs', exact: true }).click();
-    await expect(chickenRow.locator('.qty-value-btn')).toHaveText('3kg');
+    await chickenRow
+      .getByRole('button', { name: 'Increase my amount for Chicken thighs', exact: true })
+      .click();
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('3kg');
 
     await chickenRow
-      .getByRole('button', { name: 'Edit quantity for Chicken thighs', exact: true })
+      .getByRole('button', { name: 'Edit my amount for Chicken thighs', exact: true })
       .click();
-    await chickenRow.getByLabel('Amount for Chicken thighs').fill('500');
-    await chickenRow.getByLabel('Unit for Chicken thighs').fill('g');
-    await chickenRow.getByRole('button', { name: 'Save quantity', exact: true }).click();
-    await expect(chickenRow.locator('.qty-value-btn')).toHaveText('500g');
+    await chickenRow.getByLabel('My amount for Chicken thighs').fill('0.5');
+    await chickenRow.getByRole('button', { name: 'Save my amount', exact: true }).click();
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('0.5kg');
 
     await chickenRow
       .getByRole('button', { name: 'Actions for Chicken thighs', exact: true })
@@ -129,6 +133,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await page.getByRole('menuitem', { name: 'Exclude me', exact: true }).click();
     await expect(chickenRow.locator('.split-line')).toContainText('Without');
     await expect(chickenRow.locator('.split-line')).toContainText('Mika');
+    await expect(chickenRow.locator('.portion-total-val')).toHaveText('0kg');
 
     await chickenRow
       .getByRole('button', { name: 'Mark Chicken thighs bought', exact: true })
@@ -145,6 +150,18 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await guest.reload();
     await selectTripTab(guest, 'Lists');
     const guestGroceries = guest.getByRole('region', { name: 'Groceries' });
+    const guestSalad = guestGroceries.locator('.buy-item', { hasText: 'Caesar salad' });
+    await expect(guestSalad.locator('.portion-total-val')).toHaveText('×2');
+    await expect(guestSalad.locator('.portion-headcount')).toHaveText('1/2');
+    await guestSalad
+      .getByRole('button', { name: 'Add my amount for Caesar salad', exact: true })
+      .click();
+    await expect(guestSalad.locator('.portion-total-val')).toHaveText('×3');
+    await expect(guestSalad.locator('.portion-headcount')).toHaveText('2/2');
+    await expect(
+      guestSalad.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
+    ).toHaveText('900g');
+
     const guestOatRow = guestGroceries.locator('.buy-row', { hasText: 'Oat milk' });
     await guestOatRow.getByRole('button', { name: 'Actions for Oat milk', exact: true }).click();
     await guest.getByRole('menuitem', { name: 'Pay in full', exact: true }).click();
@@ -153,6 +170,28 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
 
     await page.reload();
     await selectTripTab(page, 'Lists');
+    const refreshedSalad = page
+      .getByRole('region', { name: 'Groceries' })
+      .locator('.buy-item', { hasText: 'Caesar salad' });
+    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('×3');
+    await expect(refreshedSalad.locator('.portion-headcount')).toHaveText('2/2');
+    await refreshedSalad
+      .getByRole('button', { name: 'Portions for Caesar salad', exact: true })
+      .click();
+    const portionsDialog = page.getByRole('dialog', { name: 'Portions for Caesar salad' });
+    await expect(portionsDialog).toBeVisible();
+    await expect(portionsDialog).toContainText('Mika');
+    await expect(portionsDialog).toContainText('Anna');
+    await portionsDialog.getByRole('button', { name: 'Increase Anna', exact: true }).click();
+    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('×4');
+    await expect(
+      refreshedSalad.locator('.sub-row', { hasText: 'Parmesan' }).locator('.sub-qty-btn')
+    ).toHaveText('400g');
+    await portionsDialog.getByRole('button', { name: 'Decrease Anna', exact: true }).click();
+    await expect(refreshedSalad.locator('.portion-total-val')).toHaveText('×3');
+    await page.keyboard.press('Escape');
+    await expect(portionsDialog).not.toBeVisible();
+
     const oatRow = page
       .getByRole('region', { name: 'Groceries' })
       .locator('.buy-row', { hasText: 'Oat milk' });
@@ -179,7 +218,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
         .locator('.buy-item', { hasText: 'Caesar salad' })
         .locator('.sub-row', { hasText: 'Parmesan' })
         .locator('.sub-qty-btn')
-    ).toHaveText('200g');
+    ).toHaveText('300g');
 
     await page.screenshot({ path: 'test-results/lists-buy-light.png', fullPage: true });
     await page

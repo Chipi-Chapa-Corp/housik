@@ -35,12 +35,14 @@ import {
   deleteShoppingList,
   parseBringCount,
   parseItemAmount,
+  parsePortionAmount,
   parseShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
   setShoppingItemChoice,
+  setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
@@ -492,17 +494,19 @@ export const actions: Actions = {
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);
+    const existingId = String(f.get('id') || '') || undefined;
     const hasSubItems = f.has('sub_items');
     const subItemsInput = hasSubItems ? parseShoppingSubItems(f.get('sub_items')) : undefined;
     const result = db.transaction(() => {
       const itemId = saveShoppingItem(db, s.trip_id, {
-        id: String(f.get('id') || '') || undefined,
+        id: existingId,
         list_id: text(f, 'list_id'),
         title: text(f, 'title', 100),
         amount: parseItemAmount(f.get('amount')),
         unit: String(f.get('unit') || '')
           .trim()
-          .slice(0, 20)
+          .slice(0, 20),
+        member_id: existingId ? undefined : s.member_id
       });
       const subItems =
         subItemsInput !== undefined
@@ -515,6 +519,19 @@ export const actions: Actions = {
       id: result.id,
       ...(result.sub_items !== undefined ? { sub_items: result.sub_items } : {})
     };
+  }),
+  shoppingItemPortion: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
+    if (!memberId) error(403, 'Join this trip first.');
+    const updated = setShoppingItemPortion(
+      db,
+      s.trip_id,
+      text(f, 'item_id'),
+      memberId,
+      parsePortionAmount(f.get('amount'))
+    );
+    return { success: true, amount: updated.amount, portions: updated.portions };
   }),
   shoppingItemQuantity: wrap((event, f) => {
     const s = requireSession(event);

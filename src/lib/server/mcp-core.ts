@@ -25,12 +25,14 @@ import {
   deleteShoppingList,
   parseBringCount,
   parseItemAmount,
+  parsePortionAmount,
   parseShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
   setShoppingItemChoice,
+  setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
@@ -287,6 +289,25 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       },
       bought: { type: 'boolean', description: 'Target bought state; toggles if omitted.' }
     })
+  },
+  {
+    name: 'set_shopping_item_portion',
+    description:
+      'Set a trip member’s portion/quantity on a shopping item (0 removes their portion); updates the item total automatically.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Shopping item ID.' },
+        amount: {
+          type: 'number',
+          description: 'Portion/quantity for this member (0 removes their portion).'
+        },
+        memberId: {
+          type: 'string',
+          description: 'Target member ID (defaults to the authenticated member).'
+        }
+      },
+      ['itemId', 'amount']
+    )
   },
   {
     name: 'set_shopping_item_choice',
@@ -1176,6 +1197,11 @@ export async function executeHousikMcpTool(
               member_name: memberNames.get(choice.member_id) ?? choice.member_id,
               mode: choice.mode
             })),
+            portions: item.portions.map((portion) => ({
+              member_id: portion.member_id,
+              member_name: memberNames.get(portion.member_id) ?? portion.member_id,
+              amount: portion.amount
+            })),
             sub_items: item.sub_items.map((sub) => ({
               id: sub.id,
               title: sub.title,
@@ -1319,6 +1345,24 @@ export async function executeHousikMcpTool(
         .prepare('SELECT item_id,bought FROM shopping_sub_items WHERE id=? AND trip_id=?')
         .get(subItemId, tripId) as { item_id: string; bought: number };
       return jsonResult({ sub_item_id: subItemId, item_id: row.item_id, bought: row.bought === 1 });
+    }
+
+    case 'set_shopping_item_portion': {
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      const memberId =
+        typeof rawArgs.memberId === 'string' && rawArgs.memberId.trim()
+          ? rawArgs.memberId.trim()
+          : ctx.memberId;
+      if (!memberId) throw new Error('Join this trip first.');
+      const amount = parsePortionAmount(rawArgs.amount);
+      const updated = setShoppingItemPortion(db, tripId, itemId, memberId, amount);
+      return jsonResult({
+        item_id: itemId,
+        member_id: memberId,
+        amount,
+        total: updated.amount,
+        portions: updated.portions
+      });
     }
 
     case 'set_shopping_item_choice': {
