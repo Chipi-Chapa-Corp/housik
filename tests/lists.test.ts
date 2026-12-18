@@ -10,7 +10,11 @@ import {
   migrateLists,
   parseBringCount,
   parsePortionAmount,
+  parseReorderIds,
   parseShoppingSubItems,
+  reorderBringItems,
+  reorderShoppingItems,
+  reorderShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
@@ -398,4 +402,78 @@ INSERT INTO shopping_sub_items VALUES ('s1','t1','i2','Pasta',50,'g',0);
   assert.equal(items[1].amount, 0);
   assert.deepEqual(items[1].portions, []);
   assert.equal(items[1].sub_items.length, 1);
+});
+
+test('reordering shopping items, ingredients, and bring items persists order and cross-container moves', () => {
+  const db = createDb();
+  const groceries = saveShoppingList(db, 't1', { name: 'Groceries' });
+  const drinks = saveShoppingList(db, 't1', { name: 'Drinks' });
+  const otherList = saveShoppingList(db, 't2', { name: 'Other' });
+  const otherItem = saveShoppingItem(db, 't2', {
+    list_id: otherList,
+    title: 'Foreign',
+    amount: 1,
+    unit: ''
+  });
+
+  const a = saveShoppingItem(db, 't1', {
+    list_id: groceries,
+    title: 'Apples',
+    amount: 1,
+    unit: ''
+  });
+  const b = saveShoppingItem(db, 't1', { list_id: groceries, title: 'Bread', amount: 1, unit: '' });
+  const c = saveShoppingItem(db, 't1', { list_id: groceries, title: 'Salad', amount: 1, unit: '' });
+  const d = saveShoppingItem(db, 't1', { list_id: drinks, title: 'Juice', amount: 1, unit: '' });
+
+  reorderShoppingItems(db, 't1', groceries, [c, a, otherItem, b]);
+  let loaded = tripLists(db, 't1');
+  assert.deepEqual(
+    loaded.shoppingLists[0].items.map((item) => item.id),
+    [c, a, b]
+  );
+  assert.equal(tripLists(db, 't2').shoppingLists[0].items[0].id, otherItem);
+
+  reorderShoppingItems(db, 't1', drinks, [a, d]);
+  loaded = tripLists(db, 't1');
+  assert.deepEqual(
+    loaded.shoppingLists[0].items.map((item) => item.id),
+    [c, b]
+  );
+  assert.deepEqual(
+    loaded.shoppingLists[1].items.map((item) => item.id),
+    [a, d]
+  );
+
+  const subs = saveShoppingSubItems(db, 't1', c, [
+    { title: 'Chicken', amount: 300, unit: 'g' },
+    { title: 'Lettuce', amount: 1, unit: 'pcs' },
+    { title: 'Parmesan', amount: 80, unit: 'g' }
+  ]);
+  reorderShoppingSubItems(db, 't1', c, [subs[2].id, subs[0].id, subs[1].id]);
+  loaded = tripLists(db, 't1');
+  assert.deepEqual(
+    loaded.shoppingLists[0].items[0].sub_items.map((sub) => sub.title),
+    ['Parmesan', 'Chicken', 'Lettuce']
+  );
+  assert.throws(() => reorderShoppingSubItems(db, 't2', c, [subs[0].id]), /Item not found/);
+
+  const b1 = saveBringItem(db, 't1', { member_id: 'm1', title: 'Speaker', quantity: '' });
+  const b2 = saveBringItem(db, 't1', { member_id: 'm1', title: 'Charger', quantity: '' });
+  const b3 = saveBringItem(db, 't1', { member_id: null, title: 'Trash bags', quantity: '' });
+  const b4 = saveBringItem(db, 't1', { member_id: null, title: 'Matches', quantity: '' });
+
+  reorderBringItems(db, 't1', 'm1', [b2, b3, b1]);
+  reorderBringItems(db, 't1', null, [b4]);
+  loaded = tripLists(db, 't1');
+  assert.deepEqual(
+    loaded.bringItems.filter((item) => item.member_id === 'm1').map((item) => item.id),
+    [b2, b3, b1]
+  );
+  assert.deepEqual(
+    loaded.bringItems.filter((item) => item.member_id === null).map((item) => item.id),
+    [b4]
+  );
+  assert.deepEqual(parseReorderIds(JSON.stringify([b1, b1, b2])), [b1, b2]);
+  assert.throws(() => parseReorderIds('not-json'), /Invalid order/);
 });

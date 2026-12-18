@@ -3514,11 +3514,116 @@ dialog.flush .modal-header {
 
 .buy-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: 18px 22px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 14px;
-  padding: 14px 22px;
+  gap: 12px;
+  padding: 14px 22px 14px 10px;
   transition: background-color 0.15s var(--ease);
+}
+
+.buy-row .drag-handle {
+  margin-top: 2px;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--ink-3);
+  opacity: 0.36;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+  transition:
+    opacity 0.14s var(--ease),
+    color 0.14s var(--ease),
+    background-color 0.14s var(--ease);
+}
+
+.drag-handle.sm {
+  width: 18px;
+  height: 20px;
+}
+
+.buy-row:hover .drag-handle,
+.buy-row:focus-within .drag-handle,
+.sub-row:hover .drag-handle,
+.sub-row:focus-within .drag-handle,
+.bring-row:hover .drag-handle,
+.bring-row:focus-within .drag-handle,
+.ing-editor-row:hover .drag-handle,
+.ing-editor-row:focus-within .drag-handle,
+.drag-handle:hover,
+.drag-handle:focus-visible {
+  opacity: 1;
+  color: var(--ink);
+}
+
+.drag-handle:hover {
+  background: var(--surface-sub);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.is-dragging-list {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.drag-placeholder {
+  opacity: 0.32;
+  background: var(--surface-quiet);
+  border-radius: 10px;
+}
+
+.drag-drop-target {
+  border-color: var(--link);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--link) 22%, transparent);
+}
+
+.drag-floating {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  transform: scale(1.015);
+  font-size: 0.9375rem;
+  font-weight: 550;
+}
+
+.drag-floating svg {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.drag-floating-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drag-floating-meta {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .buy-row .check-circle {
@@ -3595,7 +3700,7 @@ dialog.flush .modal-header {
 .sub-list {
   display: flex;
   flex-direction: column;
-  padding: 2px 58px 13px 58px;
+  padding: 2px 58px 13px 38px;
   gap: 2px;
 }
 
@@ -3733,7 +3838,7 @@ dialog.flush .modal-header {
 
 .ing-editor-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px 68px 30px;
+  grid-template-columns: 20px minmax(0, 1fr) 74px 68px 30px;
   gap: 8px;
   align-items: center;
 }
@@ -4465,13 +4570,13 @@ dialog.flush .modal-header {
   display: flex;
   flex-direction: column;
   flex: 1;
-  padding: 4px 20px;
+  padding: 4px 20px 4px 10px;
 }
 
 .bring-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 11px 0;
   border-bottom: 1px solid var(--line);
 }
@@ -4563,18 +4668,22 @@ dialog.flush .modal-header {
   }
 
   .buy-row {
-    grid-template-columns: 22px minmax(0, 1fr) auto;
-    padding: 13px 14px;
-    gap: 8px 10px;
+    grid-template-columns: 18px 22px minmax(0, 1fr) auto;
+    padding: 13px 14px 13px 8px;
+    gap: 8px 8px;
   }
 
   .sub-list {
-    padding: 2px 46px 12px 46px;
+    padding: 2px 46px 12px 26px;
   }
 
   .ing-editor-row {
-    grid-template-columns: minmax(0, 1fr) 62px 58px 28px;
+    grid-template-columns: 18px minmax(0, 1fr) 58px 54px 28px;
     gap: 6px;
+  }
+
+  .drag-handle {
+    opacity: 0.62;
   }
 
   .ing-editor-add {
@@ -4667,6 +4776,10 @@ dialog.flush .modal-header {
   .list-head-actions,
   .card-copy-btn {
     opacity: 1;
+  }
+
+  .drag-handle {
+    opacity: 0.65;
   }
 }
 

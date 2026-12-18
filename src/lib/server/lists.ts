@@ -62,6 +62,26 @@ export function parseBringCount(value: unknown): number {
   return parsed;
 }
 
+export function parseReorderIds(raw: unknown): string[] {
+  let parsed: unknown;
+  try {
+    parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    throw new Error('Invalid order.');
+  }
+  if (!Array.isArray(parsed) || parsed.length > 500) throw new Error('Invalid order.');
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const entry of parsed) {
+    if (typeof entry !== 'string') throw new Error('Invalid order.');
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    ids.push(trimmed);
+  }
+  return ids;
+}
+
 export function migrateLists(db: Database.Database) {
   db.exec(`
 CREATE TABLE IF NOT EXISTS shopping_lists (
@@ -79,7 +99,8 @@ CREATE TABLE IF NOT EXISTS shopping_items (
  amount REAL NOT NULL DEFAULT 1 CHECK(amount >= 0),
  unit TEXT NOT NULL DEFAULT '',
  portion_size REAL CHECK(portion_size IS NULL OR portion_size > 0),
- bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
+ bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1)),
+ position INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS shopping_item_portions (
  item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
@@ -94,7 +115,8 @@ CREATE TABLE IF NOT EXISTS shopping_sub_items (
  title TEXT NOT NULL,
  amount REAL NOT NULL DEFAULT 1 CHECK(amount > 0),
  unit TEXT NOT NULL DEFAULT '',
- bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
+ bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1)),
+ position INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS bring_items (
  id TEXT PRIMARY KEY,
@@ -102,7 +124,8 @@ CREATE TABLE IF NOT EXISTS bring_items (
  member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
  title TEXT NOT NULL,
  quantity TEXT NOT NULL DEFAULT '',
- done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1))
+ done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),
+ position INTEGER NOT NULL DEFAULT 0
 );
 `);
 
@@ -130,6 +153,16 @@ CREATE TABLE IF NOT EXISTS bring_items (
     db.exec('ALTER TABLE shopping_items ADD COLUMN portion_size REAL');
   }
 
+  for (const table of ['shopping_items', 'shopping_sub_items', 'bring_items'] as const) {
+    const tableColumns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!tableColumns.some((column) => column.name === 'position')) {
+      db.transaction(() => {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN position INTEGER NOT NULL DEFAULT 0`);
+        db.exec(`UPDATE ${table} SET position = rowid`);
+      })();
+    }
+  }
+
   const itemTable = db
     .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='shopping_items'")
     .get() as { sql: string } | undefined;
@@ -148,10 +181,11 @@ CREATE TABLE shopping_items_next (
  amount REAL NOT NULL DEFAULT 1 CHECK(amount >= 0),
  unit TEXT NOT NULL DEFAULT '',
  portion_size REAL CHECK(portion_size IS NULL OR portion_size > 0),
- bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1))
+ bought INTEGER NOT NULL DEFAULT 0 CHECK(bought IN (0, 1)),
+ position INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO shopping_items_next(rowid,id,trip_id,list_id,title,quantity,amount,unit,portion_size,bought)
-SELECT rowid,id,trip_id,list_id,title,quantity,amount,unit,portion_size,bought FROM shopping_items;
+INSERT INTO shopping_items_next(rowid,id,trip_id,list_id,title,quantity,amount,unit,portion_size,bought,position)
+SELECT rowid,id,trip_id,list_id,title,quantity,amount,unit,portion_size,bought,position FROM shopping_items;
 DROP TABLE shopping_items;
 ALTER TABLE shopping_items_next RENAME TO shopping_items;
 `);
@@ -161,6 +195,32 @@ ALTER TABLE shopping_items_next RENAME TO shopping_items;
     }
   }
   db.exec('DROP TABLE IF EXISTS shopping_item_choices');
+}
+
+function nextShoppingItemPosition(db: Database.Database, tripId: string, listId: string): number {
+  const row = db
+    .prepare('SELECT MAX(position) AS pos FROM shopping_items WHERE trip_id=? AND list_id=?')
+    .get(tripId, listId) as { pos: number | null };
+  return (row.pos ?? -1) + 1;
+}
+
+function nextBringItemPosition(
+  db: Database.Database,
+  tripId: string,
+  memberId: string | null
+): number {
+  const row = (
+    memberId === null
+      ? db
+          .prepare(
+            'SELECT MAX(position) AS pos FROM bring_items WHERE trip_id=? AND member_id IS NULL'
+          )
+          .get(tripId)
+      : db
+          .prepare('SELECT MAX(position) AS pos FROM bring_items WHERE trip_id=? AND member_id=?')
+          .get(tripId, memberId)
+  ) as { pos: number | null };
+  return (row.pos ?? -1) + 1;
 }
 
 function assertMember(db: Database.Database, tripId: string, memberId: string) {
@@ -185,7 +245,7 @@ export function tripLists(
     .all(tripId) as { id: string; trip_id: string; name: string }[];
   const rawItems = db
     .prepare(
-      'SELECT id,list_id,title,amount,unit,portion_size,bought FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, rowid ASC'
+      'SELECT id,list_id,title,amount,unit,portion_size,bought FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
@@ -207,7 +267,7 @@ export function tripLists(
     .all(tripId) as { item_id: string; member_id: string; amount: number }[];
   const rawSubItems = db
     .prepare(
-      'SELECT id,item_id,title,amount,unit,bought FROM shopping_sub_items WHERE trip_id=? ORDER BY bought ASC, rowid ASC'
+      'SELECT id,item_id,title,amount,unit,bought FROM shopping_sub_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
@@ -274,7 +334,7 @@ export function tripLists(
   const bringItems = (
     db
       .prepare(
-        'SELECT id,trip_id,member_id,title,quantity,done FROM bring_items WHERE trip_id=? ORDER BY done ASC, rowid ASC'
+        'SELECT id,trip_id,member_id,title,quantity,done FROM bring_items WHERE trip_id=? ORDER BY done ASC, position ASC, rowid ASC'
       )
       .all(tripId) as {
       id: string;
@@ -335,12 +395,17 @@ export function saveShoppingItem(
   const unit = input.unit.trim().slice(0, 20);
   if (input.id) {
     const itemId = input.id;
+    const existing = db
+      .prepare('SELECT list_id FROM shopping_items WHERE id=? AND trip_id=?')
+      .get(itemId, tripId) as { list_id: string } | undefined;
+    if (!existing) throw new Error('Item not found.');
     const hasPortions = Boolean(
       db.prepare('SELECT 1 FROM shopping_item_portions WHERE item_id=?').get(itemId)
     );
     const nextPortionSize =
       input.portion_size !== undefined ? parseItemAmount(input.portion_size) : undefined;
     db.transaction(() => {
+      const movedList = existing.list_id !== input.list_id;
       const result = hasPortions
         ? nextPortionSize !== undefined
           ? db
@@ -373,6 +438,13 @@ export function saveShoppingItem(
               )
               .run(input.list_id, input.title, parseItemAmount(input.amount), unit, itemId, tripId);
       if (!result.changes) throw new Error('Item not found.');
+      if (movedList) {
+        db.prepare('UPDATE shopping_items SET position=? WHERE id=? AND trip_id=?').run(
+          nextShoppingItemPosition(db, tripId, input.list_id),
+          itemId,
+          tripId
+        );
+      }
       if (hasPortions && nextPortionSize !== undefined) syncItemPortionTotal(db, tripId, itemId);
     })();
     return itemId;
@@ -387,9 +459,10 @@ export function saveShoppingItem(
   if (input.member_id) assertMember(db, tripId, input.member_id);
   const itemId = randomUUID();
   db.transaction(() => {
+    const position = nextShoppingItemPosition(db, tripId, input.list_id);
     db.prepare(
-      'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,portion_size,bought) VALUES(?,?,?,?,?,?,?,0)'
-    ).run(itemId, tripId, input.list_id, input.title, amount, unit, portionSize);
+      'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,portion_size,bought,position) VALUES(?,?,?,?,?,?,?,0,?)'
+    ).run(itemId, tripId, input.list_id, input.title, amount, unit, portionSize, position);
     if (input.member_id) {
       db.prepare('INSERT INTO shopping_item_portions(item_id,member_id,amount) VALUES(?,?,1)').run(
         itemId,
@@ -554,15 +627,24 @@ export function saveShoppingSubItems(
 
     db.prepare('DELETE FROM shopping_sub_items WHERE item_id=? AND trip_id=?').run(itemId, tripId);
     const insert = db.prepare(
-      'INSERT INTO shopping_sub_items(id,trip_id,item_id,title,amount,unit,bought) VALUES(?,?,?,?,?,?,?)'
+      'INSERT INTO shopping_sub_items(id,trip_id,item_id,title,amount,unit,bought,position) VALUES(?,?,?,?,?,?,?,?)'
     );
 
-    const saved: ShoppingSubItem[] = clean.map((entry) => {
+    const saved: ShoppingSubItem[] = clean.map((entry, index) => {
       const keepExisting = Boolean(entry.id && existing.has(entry.id) && !usedIds.has(entry.id));
       const subId = keepExisting && entry.id ? entry.id : randomUUID();
       usedIds.add(subId);
       const bought = keepExisting && entry.id ? (existing.get(entry.id) ?? false) : entry.bought;
-      insert.run(subId, tripId, itemId, entry.title, entry.amount, entry.unit, Number(bought));
+      insert.run(
+        subId,
+        tripId,
+        itemId,
+        entry.title,
+        entry.amount,
+        entry.unit,
+        Number(bought),
+        index
+      );
       return {
         id: subId,
         item_id: itemId,
@@ -658,6 +740,69 @@ export function deleteShoppingItem(db: Database.Database, tripId: string, itemId
   db.prepare('DELETE FROM shopping_items WHERE id=? AND trip_id=?').run(itemId, tripId);
 }
 
+export function reorderShoppingItems(
+  db: Database.Database,
+  tripId: string,
+  listId: string,
+  itemIds: string[]
+) {
+  assertList(db, tripId, listId);
+  db.transaction(() => {
+    const allTripItems = db
+      .prepare(
+        'SELECT id,list_id FROM shopping_items WHERE trip_id=? ORDER BY position ASC, rowid ASC'
+      )
+      .all(tripId) as { id: string; list_id: string }[];
+    const tripIds = new Set(allTripItems.map((row) => row.id));
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of itemIds) {
+      if (!tripIds.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+    for (const row of allTripItems) {
+      if (row.list_id === listId && !seen.has(row.id)) ordered.push(row.id);
+    }
+    const update = db.prepare(
+      'UPDATE shopping_items SET list_id=?,position=? WHERE id=? AND trip_id=?'
+    );
+    ordered.forEach((id, index) => update.run(listId, index, id, tripId));
+  })();
+}
+
+export function reorderShoppingSubItems(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  subIds: string[]
+) {
+  if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
+    throw new Error('Item not found.');
+  db.transaction(() => {
+    const existing = db
+      .prepare(
+        'SELECT id FROM shopping_sub_items WHERE item_id=? AND trip_id=? ORDER BY position ASC, rowid ASC'
+      )
+      .all(itemId, tripId) as { id: string }[];
+    const valid = new Set(existing.map((row) => row.id));
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of subIds) {
+      if (!valid.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+    for (const row of existing) {
+      if (!seen.has(row.id)) ordered.push(row.id);
+    }
+    const update = db.prepare(
+      'UPDATE shopping_sub_items SET position=? WHERE id=? AND item_id=? AND trip_id=?'
+    );
+    ordered.forEach((id, index) => update.run(index, id, itemId, tripId));
+  })();
+}
+
 export function saveBringItem(
   db: Database.Database,
   tripId: string,
@@ -665,16 +810,30 @@ export function saveBringItem(
 ): string {
   if (input.member_id !== null) assertMember(db, tripId, input.member_id);
   if (input.id) {
-    const result = db
-      .prepare('UPDATE bring_items SET member_id=?,title=?,quantity=? WHERE id=? AND trip_id=?')
-      .run(input.member_id, input.title, input.quantity, input.id, tripId);
-    if (!result.changes) throw new Error('Item not found.');
+    const existing = db
+      .prepare('SELECT member_id FROM bring_items WHERE id=? AND trip_id=?')
+      .get(input.id, tripId) as { member_id: string | null } | undefined;
+    if (!existing) throw new Error('Item not found.');
+    const movedOwner = existing.member_id !== input.member_id;
+    db.transaction(() => {
+      db.prepare(
+        'UPDATE bring_items SET member_id=?,title=?,quantity=? WHERE id=? AND trip_id=?'
+      ).run(input.member_id, input.title, input.quantity, input.id, tripId);
+      if (movedOwner) {
+        db.prepare('UPDATE bring_items SET position=? WHERE id=? AND trip_id=?').run(
+          nextBringItemPosition(db, tripId, input.member_id),
+          input.id,
+          tripId
+        );
+      }
+    })();
     return input.id;
   }
   const itemId = randomUUID();
+  const position = nextBringItemPosition(db, tripId, input.member_id);
   db.prepare(
-    'INSERT INTO bring_items(id,trip_id,member_id,title,quantity,done) VALUES(?,?,?,?,?,0)'
-  ).run(itemId, tripId, input.member_id, input.title, input.quantity);
+    'INSERT INTO bring_items(id,trip_id,member_id,title,quantity,done,position) VALUES(?,?,?,?,?,0,?)'
+  ).run(itemId, tripId, input.member_id, input.title, input.quantity, position);
   return itemId;
 }
 
@@ -690,7 +849,7 @@ export function addBringItems(
   }
 ): BringItem[] {
   const insert = db.prepare(
-    'INSERT INTO bring_items(id,trip_id,member_id,title,quantity,done) VALUES(?,?,?,?,?,0)'
+    'INSERT INTO bring_items(id,trip_id,member_id,title,quantity,done,position) VALUES(?,?,?,?,?,0,?)'
   );
   if (input.everybody) {
     const tripMembers = db
@@ -700,7 +859,8 @@ export function addBringItems(
     return db.transaction(() =>
       tripMembers.map((member) => {
         const itemId = randomUUID();
-        insert.run(itemId, tripId, member.id, input.title, input.quantity);
+        const position = nextBringItemPosition(db, tripId, member.id);
+        insert.run(itemId, tripId, member.id, input.title, input.quantity, position);
         return {
           id: itemId,
           trip_id: tripId,
@@ -714,10 +874,11 @@ export function addBringItems(
   }
   const count = parseBringCount(input.count ?? 1);
   if (input.member_id !== null) assertMember(db, tripId, input.member_id);
-  return db.transaction(() =>
-    Array.from({ length: count }, () => {
+  return db.transaction(() => {
+    let position = nextBringItemPosition(db, tripId, input.member_id);
+    return Array.from({ length: count }, () => {
       const itemId = randomUUID();
-      insert.run(itemId, tripId, input.member_id, input.title, input.quantity);
+      insert.run(itemId, tripId, input.member_id, input.title, input.quantity, position++);
       return {
         id: itemId,
         trip_id: tripId,
@@ -726,8 +887,8 @@ export function addBringItems(
         quantity: input.quantity,
         done: false
       };
-    })
-  )();
+    });
+  })();
 }
 
 export function toggleBringItem(
@@ -754,10 +915,42 @@ export function claimBringItem(
   memberId: string
 ) {
   assertMember(db, tripId, memberId);
+  const position = nextBringItemPosition(db, tripId, memberId);
   const result = db
-    .prepare('UPDATE bring_items SET member_id=? WHERE id=? AND trip_id=?')
-    .run(memberId, itemId, tripId);
+    .prepare('UPDATE bring_items SET member_id=?,position=? WHERE id=? AND trip_id=?')
+    .run(memberId, position, itemId, tripId);
   if (!result.changes) throw new Error('Item not found.');
+}
+
+export function reorderBringItems(
+  db: Database.Database,
+  tripId: string,
+  memberId: string | null,
+  itemIds: string[]
+) {
+  if (memberId !== null) assertMember(db, tripId, memberId);
+  db.transaction(() => {
+    const allTripItems = db
+      .prepare(
+        'SELECT id,member_id FROM bring_items WHERE trip_id=? ORDER BY position ASC, rowid ASC'
+      )
+      .all(tripId) as { id: string; member_id: string | null }[];
+    const tripIds = new Set(allTripItems.map((row) => row.id));
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of itemIds) {
+      if (!tripIds.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+    for (const row of allTripItems) {
+      if (row.member_id === memberId && !seen.has(row.id)) ordered.push(row.id);
+    }
+    const update = db.prepare(
+      'UPDATE bring_items SET member_id=?,position=? WHERE id=? AND trip_id=?'
+    );
+    ordered.forEach((id, index) => update.run(memberId, index, id, tripId));
+  })();
 }
 
 export function deleteBringItem(db: Database.Database, tripId: string, itemId: string) {

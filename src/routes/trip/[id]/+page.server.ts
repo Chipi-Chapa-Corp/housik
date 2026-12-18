@@ -37,7 +37,11 @@ import {
   parseBringCount,
   parseItemAmount,
   parsePortionAmount,
+  parseReorderIds,
   parseShoppingSubItems,
+  reorderBringItems,
+  reorderShoppingItems,
+  reorderShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
@@ -594,6 +598,14 @@ export const actions: Actions = {
     const s = requireSession(event);
     deleteShoppingItem(db, s.trip_id, text(f, 'id'));
   }),
+  reorderShoppingItems: wrap((event, f) => {
+    const s = requireSession(event);
+    reorderShoppingItems(db, s.trip_id, text(f, 'list_id'), parseReorderIds(f.get('ids')));
+  }),
+  reorderShoppingSubItems: wrap((event, f) => {
+    const s = requireSession(event);
+    reorderShoppingSubItems(db, s.trip_id, text(f, 'item_id'), parseReorderIds(f.get('ids')));
+  }),
   bringItem: wrap((event, f) => {
     const s = requireSession(event);
     const existingId = String(f.get('id') || '').trim();
@@ -636,5 +648,10 @@ export const actions: Actions = {
   deleteBringItem: wrap((event, f) => {
     const s = requireSession(event);
     deleteBringItem(db, s.trip_id, text(f, 'id'));
+  }),
+  reorderBringItems: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || null;
+    reorderBringItems(db, s.trip_id, memberId, parseReorderIds(f.get('ids')));
   })
 };

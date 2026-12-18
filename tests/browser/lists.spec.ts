@@ -323,3 +323,187 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await guestContext.close();
   }
 });
+
+test('drag and drop reorders shopping items, cross-list items, ingredients, and packing items and persists after reload', async ({
+  page
+}) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000099' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+
+  async function dragHandleTo(
+    handleLocator: ReturnType<typeof page.locator>,
+    targetY: number,
+    targetX?: number
+  ) {
+    await expect(handleLocator).toBeVisible();
+    const start = (await handleLocator.boundingBox())!;
+    const fromX = start.x + start.width / 2;
+    const fromY = start.y + start.height / 2;
+    await page.mouse.move(fromX, fromY);
+    await page.mouse.down();
+    await page.mouse.move(targetX ?? fromX, targetY, { steps: 12 });
+    await page.mouse.up();
+  }
+
+  // Create two shopping lists
+  await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
+  await page.getByLabel('List name').fill('Groceries');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
+  await page.getByLabel('List name').fill('Drinks');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+
+  const groceries = page.getByRole('region', { name: 'Groceries' });
+  const drinks = page.getByRole('region', { name: 'Drinks' });
+
+  for (const title of ['Bread', 'Cheese', 'Salad']) {
+    await groceries.getByLabel('Add item to Groceries').fill(title);
+    await groceries.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(groceries.locator('.buy-item', { hasText: title })).toBeVisible();
+  }
+  await drinks.getByLabel('Add item to Drinks').fill('Water');
+  await drinks.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(drinks.locator('.buy-item', { hasText: 'Water' })).toBeVisible();
+
+  // Add 3 ingredients to Salad
+  const salad = groceries.locator('.buy-item', { hasText: 'Salad' });
+  await salad.getByRole('button', { name: 'Actions for Salad', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Add ingredients', exact: true }).click();
+  const editDialog = page.locator('dialog[open]');
+  for (const [name, amt, unit] of [
+    ['Tomatoes', '300', 'g'],
+    ['Cucumbers', '2', 'pcs'],
+    ['Feta', '150', 'g']
+  ]) {
+    await editDialog.getByLabel('New ingredient name').fill(name);
+    await editDialog.getByLabel('New ingredient amount per 1').fill(amt);
+    await editDialog.getByLabel('New ingredient unit').fill(unit);
+    await editDialog.getByRole('button', { name: 'Add', exact: true }).click();
+  }
+  // Reorder inside Edit item modal: drag Feta above Tomatoes
+  const tomatoesDraft = (await editDialog.locator('.ing-editor-row').first().boundingBox())!;
+  await dragHandleTo(
+    editDialog.getByRole('button', { name: 'Reorder Feta', exact: true }),
+    tomatoesDraft.y + 4
+  );
+  await expect
+    .poll(() =>
+      editDialog
+        .locator('.ing-editor-row input[aria-label="Ingredient name"]')
+        .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))
+    )
+    .toEqual(['Feta', 'Tomatoes', 'Cucumbers']);
+  await editDialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(salad.locator('.sub-name')).toHaveText(['Feta', 'Tomatoes', 'Cucumbers']);
+  await expect(salad.locator('[data-sub-item-id]:not([data-sub-item-id^="temp-"])')).toHaveCount(3);
+  await page.waitForTimeout(220);
+
+  // Reorder inline ingredients: drag Cucumbers above Feta
+  const fetaRowBox = (await salad.locator('.sub-row', { hasText: 'Feta' }).boundingBox())!;
+  await dragHandleTo(
+    salad.getByRole('button', { name: 'Reorder Cucumbers', exact: true }),
+    fetaRowBox.y + 4
+  );
+  await expect(salad.locator('.sub-name')).toHaveText(['Cucumbers', 'Feta', 'Tomatoes']);
+
+  // Reorder shopping items within Groceries: drag Salad above Bread
+  const breadBox = (await groceries.locator('.buy-item', { hasText: 'Bread' }).boundingBox())!;
+  await dragHandleTo(
+    groceries.getByRole('button', { name: 'Reorder Salad', exact: true }),
+    breadBox.y + 4
+  );
+  await expect(groceries.locator('.item-title')).toHaveText(['Salad', 'Bread', 'Cheese']);
+
+  // Drag Cheese from Groceries into Drinks above Water
+  const waterBox = (await drinks.locator('.buy-item', { hasText: 'Water' }).boundingBox())!;
+  await dragHandleTo(
+    groceries.getByRole('button', { name: 'Reorder Cheese', exact: true }),
+    waterBox.y + 4,
+    waterBox.x + 60
+  );
+  await expect(groceries.locator('.item-title')).toHaveText(['Salad', 'Bread']);
+  await expect(drinks.locator('.item-title')).toHaveText(['Cheese', 'Water']);
+
+  // Reload and verify all shopping + ingredient + cross-list order persisted
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(groceries.locator('.item-title')).toHaveText(['Salad', 'Bread']);
+  await expect(drinks.locator('.item-title')).toHaveText(['Cheese', 'Water']);
+  await expect(
+    groceries.locator('.buy-item', { hasText: 'Salad' }).locator('.sub-name')
+  ).toHaveText(['Cucumbers', 'Feta', 'Tomatoes']);
+
+  // Switch to To bring: reorder Mika's items + drag Unassigned item into Mika's card
+  await page.getByRole('tab', { name: /To bring/i }).click();
+  const mikaCard = page.locator('article[aria-label="Mika"]');
+  const unassignedCard = page.locator('article[aria-label="Unassigned"]');
+  for (const title of ['Charger', 'Speaker', 'Flashlight']) {
+    await mikaCard.getByLabel('Add item for Mika').fill(title);
+    await mikaCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(mikaCard.locator('.bring-row', { hasText: title })).toBeVisible();
+  }
+  await expect(
+    mikaCard.locator('[data-bring-item-id]:not([data-bring-item-id^="temp-"])')
+  ).toHaveCount(3);
+  for (const title of ['Cards', 'Matches']) {
+    await unassignedCard.getByLabel('Add unassigned item').fill(title);
+    await unassignedCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(unassignedCard.locator('.bring-row', { hasText: title })).toBeVisible();
+  }
+  await expect(
+    unassignedCard.locator('[data-bring-item-id]:not([data-bring-item-id^="temp-"])')
+  ).toHaveCount(2);
+
+  // Reorder Mika's items: drag Flashlight above Charger
+  const chargerBox = (await mikaCard.locator('.bring-row', { hasText: 'Charger' }).boundingBox())!;
+  await dragHandleTo(
+    mikaCard.getByRole('button', { name: 'Reorder Flashlight', exact: true }),
+    chargerBox.y + 4
+  );
+  await expect(mikaCard.locator('.bring-label')).toHaveText(['Flashlight', 'Charger', 'Speaker']);
+
+  // Reorder Unassigned: drag Matches above Cards
+  const cardsBox = (await unassignedCard
+    .locator('.bring-row', { hasText: 'Cards' })
+    .boundingBox())!;
+  await dragHandleTo(
+    unassignedCard.getByRole('button', { name: 'Reorder Matches', exact: true }),
+    cardsBox.y + 4
+  );
+  await expect(unassignedCard.locator('.bring-label')).toHaveText(['Matches', 'Cards']);
+
+  // Drag Cards from Unassigned onto Mika's card above Flashlight
+  const flashlightBox = (await mikaCard
+    .locator('.bring-row', { hasText: 'Flashlight' })
+    .boundingBox())!;
+  await dragHandleTo(
+    unassignedCard.getByRole('button', { name: 'Reorder Cards', exact: true }),
+    flashlightBox.y + 4,
+    flashlightBox.x + 40
+  );
+  await expect(mikaCard.locator('.bring-label')).toHaveText([
+    'Cards',
+    'Flashlight',
+    'Charger',
+    'Speaker'
+  ]);
+  await expect(unassignedCard.locator('.bring-label')).toHaveText(['Matches']);
+
+  // Reload and verify To bring order persisted
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(mikaCard.locator('.bring-label')).toHaveText([
+    'Cards',
+    'Flashlight',
+    'Charger',
+    'Speaker'
+  ]);
+  await expect(unassignedCard.locator('.bring-label')).toHaveText(['Matches']);
+
+  // Mobile check: no horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('tab', { name: /To buy/i }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
