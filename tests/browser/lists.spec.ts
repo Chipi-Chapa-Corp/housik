@@ -346,16 +346,23 @@ test('drag and drop reorders shopping items, cross-list items, ingredients, and 
     await page.mouse.up();
   }
 
-  // Create two shopping lists
+  // Create three shopping lists
   await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
   await page.getByLabel('List name').fill('Groceries');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
   await page.getByLabel('List name').fill('Drinks');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
+  await page.getByLabel('List name').fill('Snacks');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(
+    page.locator('[data-shopping-list-id]:not([data-shopping-list-id^="temp-"])')
+  ).toHaveCount(3);
 
   const groceries = page.getByRole('region', { name: 'Groceries' });
   const drinks = page.getByRole('region', { name: 'Drinks' });
+  const snacks = page.getByRole('region', { name: 'Snacks' });
 
   for (const title of ['Bread', 'Cheese', 'Salad']) {
     await groceries.getByLabel('Add item to Groceries').fill(title);
@@ -425,9 +432,54 @@ test('drag and drop reorders shopping items, cross-list items, ingredients, and 
   await expect(groceries.locator('.item-title')).toHaveText(['Salad', 'Bread']);
   await expect(drinks.locator('.item-title')).toHaveText(['Cheese', 'Water']);
 
-  // Reload and verify all shopping + ingredient + cross-list order persisted
+  // Reorder shopping lists: drag Snacks above Groceries
+  const groceriesHeadBox = (await groceries.locator('.list-card-head').boundingBox())!;
+  await dragHandleTo(
+    snacks.getByRole('button', { name: 'Reorder Snacks', exact: true }),
+    groceriesHeadBox.y + 8
+  );
+  await expect(page.locator('.list-card-head h3')).toHaveText(['Snacks', 'Groceries', 'Drinks']);
+  await expect(page.locator('.lists-toolbar [aria-label="Shopping lists"] button')).toHaveText([
+    'All',
+    'Snacks',
+    'Groceries',
+    'Drinks'
+  ]);
+
+  // Keyboard reorder: move Drinks up above Groceries
+  const drinksListHandle = drinks.getByRole('button', { name: 'Reorder Drinks', exact: true });
+  await drinksListHandle.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('.list-card-head h3')).toHaveText(['Snacks', 'Drinks', 'Groceries']);
+  await expect(page.locator('.lists-toolbar [aria-label="Shopping lists"] button')).toHaveText([
+    'All',
+    'Snacks',
+    'Drinks',
+    'Groceries'
+  ]);
+
+  // Filtering to a single list hides list reorder handle; returning to All restores it
+  await page
+    .locator('.lists-toolbar [aria-label="Shopping lists"]')
+    .getByRole('button', { name: 'Drinks', exact: true })
+    .click();
+  await expect(drinks.getByRole('button', { name: 'Reorder Drinks', exact: true })).toHaveCount(0);
+  await page
+    .locator('.lists-toolbar [aria-label="Shopping lists"]')
+    .getByRole('button', { name: 'All', exact: true })
+    .click();
+  await expect(drinks.getByRole('button', { name: 'Reorder Drinks', exact: true })).toBeVisible();
+
+  // Reload and verify all list + shopping + ingredient + cross-list order persisted
   await page.reload();
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(page.locator('.list-card-head h3')).toHaveText(['Snacks', 'Drinks', 'Groceries']);
+  await expect(page.locator('.lists-toolbar [aria-label="Shopping lists"] button')).toHaveText([
+    'All',
+    'Snacks',
+    'Drinks',
+    'Groceries'
+  ]);
   await expect(groceries.locator('.item-title')).toHaveText(['Salad', 'Bread']);
   await expect(drinks.locator('.item-title')).toHaveText(['Cheese', 'Water']);
   await expect(

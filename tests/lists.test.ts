@@ -14,6 +14,7 @@ import {
   parseShoppingSubItems,
   reorderBringItems,
   reorderShoppingItems,
+  reorderShoppingLists,
   reorderShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
@@ -476,4 +477,53 @@ test('reordering shopping items, ingredients, and bring items persists order and
   );
   assert.deepEqual(parseReorderIds(JSON.stringify([b1, b1, b2])), [b1, b2]);
   assert.throws(() => parseReorderIds('not-json'), /Invalid order/);
+});
+
+test('reordering shopping lists persists order, preserves omitted lists, and migrates legacy tables', () => {
+  const db = createDb();
+  const groceries = saveShoppingList(db, 't1', { name: 'Groceries' });
+  const drinks = saveShoppingList(db, 't1', { name: 'Drinks' });
+  const snacks = saveShoppingList(db, 't1', { name: 'Snacks' });
+  const foreign = saveShoppingList(db, 't2', { name: 'Foreign' });
+
+  reorderShoppingLists(db, 't1', [snacks, foreign, groceries]);
+  assert.deepEqual(
+    tripLists(db, 't1').shoppingLists.map((list) => list.id),
+    [snacks, groceries, drinks]
+  );
+  assert.deepEqual(
+    tripLists(db, 't2').shoppingLists.map((list) => list.id),
+    [foreign]
+  );
+
+  const bakery = saveShoppingList(db, 't1', { name: 'Bakery' });
+  assert.deepEqual(
+    tripLists(db, 't1').shoppingLists.map((list) => list.id),
+    [snacks, groceries, drinks, bakery]
+  );
+
+  const legacyDb = new Database(':memory:');
+  legacyDb.pragma('foreign_keys = ON');
+  legacyDb.exec(`
+CREATE TABLE trips (id TEXT PRIMARY KEY);
+CREATE TABLE members (id TEXT PRIMARY KEY, trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE);
+CREATE TABLE shopping_lists (
+ id TEXT PRIMARY KEY,
+ trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,
+ UNIQUE(trip_id, name COLLATE NOCASE)
+);
+INSERT INTO trips VALUES ('t1');
+INSERT INTO shopping_lists VALUES ('l1','t1','First'),('l2','t1','Second');
+`);
+  migrateLists(legacyDb);
+  assert.deepEqual(
+    tripLists(legacyDb, 't1').shoppingLists.map((list) => list.id),
+    ['l1', 'l2']
+  );
+  reorderShoppingLists(legacyDb, 't1', ['l2', 'l1']);
+  assert.deepEqual(
+    tripLists(legacyDb, 't1').shoppingLists.map((list) => list.id),
+    ['l2', 'l1']
+  );
 });

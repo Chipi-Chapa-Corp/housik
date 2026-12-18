@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS shopping_lists (
  id TEXT PRIMARY KEY,
  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
  name TEXT NOT NULL,
+ position INTEGER NOT NULL DEFAULT 0,
  UNIQUE(trip_id, name COLLATE NOCASE)
 );
 CREATE TABLE IF NOT EXISTS shopping_items (
@@ -153,7 +154,12 @@ CREATE TABLE IF NOT EXISTS bring_items (
     db.exec('ALTER TABLE shopping_items ADD COLUMN portion_size REAL');
   }
 
-  for (const table of ['shopping_items', 'shopping_sub_items', 'bring_items'] as const) {
+  for (const table of [
+    'shopping_lists',
+    'shopping_items',
+    'shopping_sub_items',
+    'bring_items'
+  ] as const) {
     const tableColumns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!tableColumns.some((column) => column.name === 'position')) {
       db.transaction(() => {
@@ -195,6 +201,13 @@ ALTER TABLE shopping_items_next RENAME TO shopping_items;
     }
   }
   db.exec('DROP TABLE IF EXISTS shopping_item_choices');
+}
+
+function nextShoppingListPosition(db: Database.Database, tripId: string): number {
+  const row = db
+    .prepare('SELECT MAX(position) AS pos FROM shopping_lists WHERE trip_id=?')
+    .get(tripId) as { pos: number | null };
+  return (row.pos ?? -1) + 1;
 }
 
 function nextShoppingItemPosition(db: Database.Database, tripId: string, listId: string): number {
@@ -241,7 +254,9 @@ export function tripLists(
   bringItems: BringItem[];
 } {
   const lists = db
-    .prepare('SELECT id,trip_id,name FROM shopping_lists WHERE trip_id=? ORDER BY rowid')
+    .prepare(
+      'SELECT id,trip_id,name FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC'
+    )
     .all(tripId) as { id: string; trip_id: string; name: string }[];
   const rawItems = db
     .prepare(
@@ -366,12 +381,35 @@ export function saveShoppingList(
     if (!result.changes) throw new Error('List not found.');
     return input.id;
   }
-  db.prepare('INSERT INTO shopping_lists(id,trip_id,name) VALUES(?,?,?)').run(
+  const position = nextShoppingListPosition(db, tripId);
+  db.prepare('INSERT INTO shopping_lists(id,trip_id,name,position) VALUES(?,?,?,?)').run(
     listId,
     tripId,
-    input.name
+    input.name,
+    position
   );
   return listId;
+}
+
+export function reorderShoppingLists(db: Database.Database, tripId: string, listIds: string[]) {
+  db.transaction(() => {
+    const existing = db
+      .prepare('SELECT id FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC')
+      .all(tripId) as { id: string }[];
+    const valid = new Set(existing.map((row) => row.id));
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of listIds) {
+      if (!valid.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+    for (const row of existing) {
+      if (!seen.has(row.id)) ordered.push(row.id);
+    }
+    const update = db.prepare('UPDATE shopping_lists SET position=? WHERE id=? AND trip_id=?');
+    ordered.forEach((id, index) => update.run(index, id, tripId));
+  })();
 }
 
 export function deleteShoppingList(db: Database.Database, tripId: string, listId: string) {

@@ -50,7 +50,7 @@
     bought: boolean;
   };
 
-  type DragKind = 'shopping' | 'sub' | 'draft-sub' | 'bring';
+  type DragKind = 'list' | 'shopping' | 'sub' | 'draft-sub' | 'bring';
 
   type ActiveDrag = {
     kind: DragKind;
@@ -540,7 +540,11 @@
     let index = 0;
     for (const el of siblings) {
       const rect = el.getBoundingClientRect();
-      if (pointerY > rect.top + rect.height / 2) index++;
+      const transform = getComputedStyle(el).transform;
+      const offsetY = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m42 : 0;
+      const layoutTop = rect.top - offsetY;
+      const height = el.offsetHeight || rect.height;
+      if (pointerY > layoutTop + height / 2) index++;
     }
     return index;
   }
@@ -564,9 +568,14 @@
     hidePortionsPopover();
     inlinePortionKey = '';
     inlineSubQtyId = '';
-    const row = (event.currentTarget as HTMLElement).closest<HTMLElement>(
-      '[data-shopping-item-id], [data-sub-item-id], [data-draft-sub-key], [data-bring-item-id]'
-    );
+    const rowSelector: Record<DragKind, string> = {
+      list: '[data-shopping-list-id]',
+      shopping: '[data-shopping-item-id]',
+      sub: '[data-sub-item-id]',
+      'draft-sub': '[data-draft-sub-key]',
+      bring: '[data-bring-item-id]'
+    };
+    const row = (event.currentTarget as HTMLElement).closest<HTMLElement>(rowSelector[config.kind]);
     const rect = row?.getBoundingClientRect();
     activeDrag = {
       kind: config.kind,
@@ -587,11 +596,22 @@
       started: false,
       changed: false,
       snapshotLists:
-        config.kind === 'shopping' || config.kind === 'sub' ? cloneLists(localLists) : undefined,
+        config.kind === 'list' || config.kind === 'shopping' || config.kind === 'sub'
+          ? cloneLists(localLists)
+          : undefined,
       snapshotBring: config.kind === 'bring' ? cloneBring(localBring) : undefined,
       snapshotDraftSubs:
         config.kind === 'draft-sub' ? draftSubs.map((sub) => ({ ...sub })) : undefined
     };
+  }
+
+  function moveShoppingListLocal(listId: string, targetSlot: number): boolean {
+    const currentIndex = localLists.findIndex((entry) => entry.id === listId);
+    if (currentIndex < 0) return false;
+    const clamped = Math.max(0, Math.min(targetSlot, localLists.length - 1));
+    if (currentIndex === clamped) return false;
+    localLists = reorderArray(localLists, currentIndex, clamped);
+    return true;
   }
 
   function moveShoppingItemLocal(
@@ -726,7 +746,15 @@
       else if (event.clientY > innerHeight - 68) window.scrollBy(0, 14);
     }
 
-    if (activeDrag.kind === 'shopping') {
+    if (activeDrag.kind === 'list') {
+      const siblings = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-shopping-list-id]')
+      ).filter((el) => el.dataset.shoppingListId !== activeDrag?.id);
+      const slot = computeSlotIndex(siblings, event.clientY);
+      if (moveShoppingListLocal(activeDrag.id, slot)) {
+        activeDrag.changed = true;
+      }
+    } else if (activeDrag.kind === 'shopping') {
       const lists = Array.from(document.querySelectorAll<HTMLElement>('[data-shopping-list-id]'));
       let targetListEl = lists.find((el) => {
         const rect = el.getBoundingClientRect();
@@ -822,6 +850,17 @@
     if (drag.snapshotDraftSubs) draftSubs = drag.snapshotDraftSubs;
   }
 
+  async function persistShoppingListOrder() {
+    const ids = localLists.map((entry) => entry.id).filter((id) => !id.startsWith('temp-'));
+    const result = await postAction('reorderShoppingLists', {
+      ids: JSON.stringify(ids)
+    });
+    if (!result.ok) {
+      error = result.error;
+      await refreshAll();
+    }
+  }
+
   async function persistShoppingOrder(listId: string) {
     const list = localLists.find((entry) => entry.id === listId);
     if (!list) return;
@@ -872,12 +911,23 @@
     activeDrag = null;
     if (!drag.started || !drag.changed) return;
     error = '';
-    if (drag.kind === 'shopping') {
+    if (drag.kind === 'list') {
+      await persistShoppingListOrder();
+    } else if (drag.kind === 'shopping') {
       await persistShoppingOrder(drag.parentId);
     } else if (drag.kind === 'sub') {
       await persistSubOrder(drag.parentId);
     } else if (drag.kind === 'bring') {
       await persistBringOrder(drag.parentId);
+    }
+  }
+
+  async function nudgeShoppingList(list: ShoppingList, delta: -1 | 1) {
+    const idx = localLists.findIndex((entry) => entry.id === list.id);
+    const next = idx + delta;
+    if (idx < 0 || next < 0 || next >= localLists.length) return;
+    if (moveShoppingListLocal(list.id, next)) {
+      await persistShoppingListOrder();
     }
   }
 
@@ -1913,7 +1963,7 @@
               <div
                 class="filters"
                 aria-label="Shopping lists"
-                use:slidePill={`${activeBuyFilter}:${localLists.map((list) => list.name).join(',')}`}
+                use:slidePill={`${activeBuyFilter}:${localLists.map((list) => `${list.id}:${list.name}`).join(',')}`}
               >
                 <button
                   type="button"
@@ -1973,15 +2023,47 @@
               {@const expandedAll = anyListExpanded(list)}
               <section
                 class="list-card"
+                class:drag-placeholder={activeDrag?.started &&
+                  activeDrag.kind === 'list' &&
+                  activeDrag.id === list.id}
                 class:drag-drop-target={activeDrag?.started &&
                   activeDrag.kind === 'shopping' &&
                   activeDrag.parentId === list.id &&
                   activeDrag.originParentId !== list.id}
                 data-shopping-list-id={list.id}
                 aria-label={list.name}
+                animate:flip={{ duration: flipDuration, easing: cubicOut }}
               >
-                <div class="list-card-head">
+                <div class="list-card-head" class:reorderable={visibleLists.length > 1}>
                   <div class="list-card-title">
+                    {#if visibleLists.length > 1}
+                      <button
+                        type="button"
+                        class="drag-handle"
+                        aria-label={`Reorder ${list.name}`}
+                        title="Drag to reorder"
+                        onpointerdown={(event) =>
+                          startDrag(event, {
+                            kind: 'list',
+                            id: list.id,
+                            parentId: 'lists',
+                            done: false,
+                            label: list.name,
+                            meta: `${list.items.length} ${list.items.length === 1 ? 'item' : 'items'}`
+                          })}
+                        onkeydown={(event) => {
+                          if (event.key === 'ArrowUp') {
+                            event.preventDefault();
+                            void nudgeShoppingList(list, -1);
+                          } else if (event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            void nudgeShoppingList(list, 1);
+                          }
+                        }}
+                      >
+                        <GripVertical size={15} />
+                      </button>
+                    {/if}
                     <h3>{list.name}</h3>
                     <div class="list-head-actions">
                       <CopyLinkButton
