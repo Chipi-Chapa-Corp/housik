@@ -201,6 +201,9 @@
   }
 
   let activeDrag = $state<ActiveDrag | null>(null);
+  let listDragPaddingTop = $state(0);
+  let listDragMinHeight = $state(0);
+  const isDraggingLists = $derived(Boolean(activeDrag?.started && activeDrag.kind === 'list'));
   let showNewList = $state(false);
   let unassignedEverybody = $state(false);
   let unassignedCount = $state('');
@@ -735,6 +738,28 @@
     if (!activeDrag.started) {
       if (Math.hypot(event.clientX - activeDrag.startX, event.clientY - activeDrag.startY) < 4)
         return;
+      if (activeDrag.kind === 'list') {
+        const stackEl = document.querySelector<HTMLElement>('.list-stack');
+        const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-shopping-list-id]'));
+        const draggedIndex = cards.findIndex((el) => el.dataset.shoppingListId === activeDrag?.id);
+        if (stackEl && draggedIndex >= 0) {
+          const stackRect = stackEl.getBoundingClientRect();
+          const draggedRect = cards[draggedIndex].getBoundingClientRect();
+          const offsetBefore = draggedRect.top - stackRect.top;
+          let collapsedBefore = 0;
+          for (let i = 0; i < draggedIndex; i++) {
+            const head = cards[i].querySelector<HTMLElement>('.list-card-head');
+            collapsedBefore += (head ? head.getBoundingClientRect().height : 56) + 2 + 10;
+          }
+          listDragPaddingTop = Math.max(0, Math.round(offsetBefore - collapsedBefore));
+          listDragMinHeight = Math.ceil(stackRect.height);
+        }
+        activeDrag.started = true;
+        activeDrag.x = event.clientX - activeDrag.offsetX;
+        activeDrag.y = event.clientY - activeDrag.offsetY;
+        event.preventDefault();
+        return;
+      }
       activeDrag.started = true;
     }
     event.preventDefault();
@@ -843,6 +868,8 @@
   function cancelDrag() {
     if (!activeDrag) return;
     const drag = activeDrag;
+    listDragPaddingTop = 0;
+    listDragMinHeight = 0;
     activeDrag = null;
     if (!drag.changed) return;
     if (drag.snapshotLists) localLists = drag.snapshotLists;
@@ -908,7 +935,27 @@
   async function finishDrag(event: PointerEvent) {
     if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
     const drag = activeDrag;
+    const dropTop =
+      drag.kind === 'list' && drag.started
+        ? (document
+            .querySelector<HTMLElement>(`[data-shopping-list-id="${drag.id}"]`)
+            ?.getBoundingClientRect().top ?? null)
+        : null;
+    const hadListPadding = drag.kind === 'list' && listDragPaddingTop > 0;
+    listDragPaddingTop = 0;
+    listDragMinHeight = 0;
     activeDrag = null;
+    if (dropTop !== null) {
+      await tick();
+      const el = document.querySelector<HTMLElement>(`[data-shopping-list-id="${drag.id}"]`);
+      if (el) {
+        const afterTop = el.getBoundingClientRect().top;
+        if (hadListPadding || afterTop < 64 || afterTop > innerHeight - 120) {
+          const targetTop = Math.max(72, Math.min(dropTop, innerHeight - 140));
+          window.scrollBy(0, afterTop - targetTop);
+        }
+      }
+    }
     if (!drag.started || !drag.changed) return;
     error = '';
     if (drag.kind === 'list') {
@@ -2016,7 +2063,16 @@
         {/if}
 
         {#if visibleLists.length}
-          <div class="list-stack">
+          <div
+            class="list-stack"
+            class:dragging-lists={isDraggingLists}
+            style:min-height={isDraggingLists && listDragMinHeight
+              ? `${listDragMinHeight}px`
+              : undefined}
+            style:padding-top={isDraggingLists && listDragPaddingTop
+              ? `${listDragPaddingTop}px`
+              : undefined}
+          >
             {#each visibleLists as list (list.id)}
               {@const items = sortedShoppingItems(list)}
               {@const compoundItems = listCompoundItems(list)}
@@ -2091,7 +2147,12 @@
                       >
                     </div>
                   </div>
-                  {#if compoundItems.length > 0}
+                  {#if isDraggingLists}
+                    <span class="list-drag-count">
+                      {list.items.length}
+                      {list.items.length === 1 ? 'item' : 'items'}
+                    </span>
+                  {:else if compoundItems.length > 0}
                     <button
                       type="button"
                       class="text-btn list-collapse-btn"

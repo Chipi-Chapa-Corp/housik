@@ -3398,6 +3398,36 @@ dialog.flush .modal-header {
   gap: 18px;
 }
 
+.list-stack.dragging-lists {
+  gap: 10px;
+}
+
+.list-stack.dragging-lists .list-card {
+  border-radius: 16px;
+}
+
+.list-stack.dragging-lists .list-card > :not(.list-card-head) {
+  display: none;
+}
+
+.list-stack.dragging-lists .list-card-head {
+  padding-top: 16px;
+  padding-bottom: 16px;
+  border-bottom-color: transparent;
+}
+
+.list-stack.dragging-lists .list-head-actions {
+  display: none;
+}
+
+.list-drag-count {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .list-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -3588,8 +3618,8 @@ dialog.flush .modal-header {
   border-radius: 10px;
 }
 
-.list-card.drag-placeholder {
-  border-radius: 22px;
+.list-stack.dragging-lists .list-card.drag-placeholder {
+  border-radius: 16px;
 }
 
 .drag-drop-target {
@@ -4685,6 +4715,11 @@ dialog.flush .modal-header {
 
   .list-card-head.reorderable {
     padding-left: 8px;
+  }
+
+  .list-stack.dragging-lists .list-card-head {
+    padding-top: 13px;
+    padding-bottom: 13px;
   }
 
   .list-head-actions .icon-btn.sm {

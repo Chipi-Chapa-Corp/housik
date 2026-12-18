@@ -432,12 +432,33 @@ test('drag and drop reorders shopping items, cross-list items, ingredients, and 
   await expect(groceries.locator('.item-title')).toHaveText(['Salad', 'Bread']);
   await expect(drinks.locator('.item-title')).toHaveText(['Cheese', 'Water']);
 
-  // Reorder shopping lists: drag Snacks above Groceries
+  // Reorder shopping lists: drag Snacks above Groceries and verify lists collapse to headers mid-drag
   const groceriesHeadBox = (await groceries.locator('.list-card-head').boundingBox())!;
-  await dragHandleTo(
-    snacks.getByRole('button', { name: 'Reorder Snacks', exact: true }),
-    groceriesHeadBox.y + 8
+  const snacksHandle = snacks.getByRole('button', { name: 'Reorder Snacks', exact: true });
+  const snacksHandleBox = (await snacksHandle.boundingBox())!;
+  await page.mouse.move(
+    snacksHandleBox.x + snacksHandleBox.width / 2,
+    snacksHandleBox.y + snacksHandleBox.height / 2
   );
+  await page.mouse.down();
+  await page.mouse.move(snacksHandleBox.x + snacksHandleBox.width / 2, snacksHandleBox.y - 24, {
+    steps: 4
+  });
+  await expect(page.locator('.list-stack.dragging-lists')).toHaveCount(1);
+  await expect(groceries.locator('.buy-item').first()).toBeHidden();
+  await expect(groceries.locator('.write-row')).toBeHidden();
+  await expect(groceries.locator('.list-drag-count')).toHaveText('2 items');
+  const collapsedGroceriesBox = (await groceries.boundingBox())!;
+  expect(collapsedGroceriesBox.height).toBeLessThan(90);
+  await page.mouse.move(
+    snacksHandleBox.x + snacksHandleBox.width / 2,
+    Math.min(groceriesHeadBox.y + 8, collapsedGroceriesBox.y + 8),
+    { steps: 10 }
+  );
+  await page.mouse.up();
+  await expect(page.locator('.list-stack.dragging-lists')).toHaveCount(0);
+  await expect(groceries.locator('.buy-item').first()).toBeVisible();
+  await expect(groceries.locator('.write-row')).toBeVisible();
   await expect(page.locator('.list-card-head h3')).toHaveText(['Snacks', 'Groceries', 'Drinks']);
   await expect(page.locator('.lists-toolbar [aria-label="Shopping lists"] button')).toHaveText([
     'All',
