@@ -580,3 +580,61 @@ test('drag and drop reorders shopping items, cross-list items, ingredients, and 
   await page.getByRole('tab', { name: /To buy/i }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('mobile shopping list filter tabs stay single-line and scroll horizontally without page overflow', async ({
+  page
+}) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000019' });
+  await createFixtureTrip(page, { people: false });
+  await selectTripTab(page, 'Lists');
+
+  for (const name of ['Салаты 🥗', 'Горячее 🍗', 'Закуски 🧀', 'Сладкое/фрукты 🍊', 'Напитки 🥂']) {
+    await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
+    await page.getByLabel('List name').fill(name);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const layout = await page.evaluate(() => {
+    const filters = document.querySelector<HTMLElement>('.lists-toolbar .filters')!;
+    const buttons = [...filters.querySelectorAll<HTMLButtonElement>('button')];
+    const filtersRect = filters.getBoundingClientRect();
+    const firstCard = document.querySelector<HTMLElement>('.list-card')!;
+    const cardRect = firstCard.getBoundingClientRect();
+    return {
+      docOverflow: document.documentElement.scrollWidth - innerWidth,
+      filtersScrollable: filters.scrollWidth > filters.clientWidth,
+      filtersRight: filtersRect.right,
+      cardRight: cardRect.right,
+      innerWidth,
+      maxButtonHeight: Math.max(...buttons.map((b) => b.getBoundingClientRect().height))
+    };
+  });
+
+  expect(layout.docOverflow).toBeLessThanOrEqual(0);
+  expect(layout.filtersScrollable).toBe(true);
+  expect(layout.filtersRight).toBeLessThanOrEqual(layout.innerWidth);
+  expect(Math.abs(layout.filtersRight - layout.cardRight)).toBeLessThanOrEqual(2);
+  expect(layout.maxButtonHeight).toBeLessThanOrEqual(44);
+
+  const lastTab = page.locator('.lists-toolbar .filters button', { hasText: 'Напитки 🥂' });
+  await lastTab.click();
+  await expect(lastTab).toHaveClass(/active/);
+  await expect(page.getByRole('region', { name: 'Напитки 🥂' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Салаты 🥗' })).toHaveCount(0);
+
+  const scrolled = await page.evaluate(() => {
+    const filters = document.querySelector<HTMLElement>('.lists-toolbar .filters')!;
+    const active = filters.querySelector<HTMLElement>('button.active')!;
+    const fRect = filters.getBoundingClientRect();
+    const aRect = active.getBoundingClientRect();
+    return {
+      scrollLeft: filters.scrollLeft,
+      visibleInStrip: aRect.left >= fRect.left - 1 && aRect.right <= fRect.right + 1
+    };
+  });
+  expect(scrolled.scrollLeft).toBeGreaterThan(0);
+  expect(scrolled.visibleInStrip).toBe(true);
+});

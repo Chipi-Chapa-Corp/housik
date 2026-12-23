@@ -717,6 +717,35 @@ test('receipt cards, expense previews and modal padding use the simplified prese
   expect(presentation.previewCorners).toEqual(['0px', '0px']);
   expect(new Set(presentation.topCorners)).toEqual(new Set(['0px']));
   expect(new Set(presentation.backgrounds).size).toBe(1);
+  const footerLayout = await card.evaluate((el) => {
+    const paper = el.querySelector<HTMLElement>('.joined-receipt-paper')!;
+    const author = el.querySelector<HTMLElement>('.receipt-author')!;
+    const bubble = author.querySelector<HTMLElement>('.name-bubble')!;
+    const textRange = document.createRange();
+    textRange.selectNodeContents(author.firstChild!);
+    const textRect = textRange.getBoundingClientRect();
+    const bubbleRect = bubble.getBoundingClientRect();
+    const orig = el.querySelector<HTMLElement>('.receipt-card-bottom > a.text-btn')!;
+    const viewBtn = el.querySelector<HTMLElement>('.receipt-items-link')!;
+    const delBtn = el.querySelector<HTMLElement>('.receipt-card-icons .danger')!;
+    const paperRect = paper.getBoundingClientRect();
+    const origRect = orig.getBoundingClientRect();
+    const viewRect = viewBtn.getBoundingClientRect();
+    const delRect = delBtn.getBoundingClientRect();
+    const midY = (r: DOMRect) => r.top + r.height / 2;
+    return {
+      authorAlignmentDiff: Math.abs(midY(textRect) - midY(bubbleRect)),
+      viewHeight: viewRect.height,
+      rowMidYSpread:
+        Math.max(midY(origRect), midY(viewRect), midY(delRect)) -
+        Math.min(midY(origRect), midY(viewRect), midY(delRect)),
+      fitsPaperWidth: delRect.right <= paperRect.right + 1 && origRect.left >= paperRect.left - 1
+    };
+  });
+  expect(footerLayout.authorAlignmentDiff).toBeLessThanOrEqual(3);
+  expect(footerLayout.viewHeight).toBeLessThanOrEqual(36);
+  expect(footerLayout.rowMidYSpread).toBeLessThanOrEqual(3);
+  expect(footerLayout.fitsPaperWidth).toBe(true);
   await page.screenshot({
     path: '.test-data/receipt-work/receipt-card-desktop.png',
     fullPage: true

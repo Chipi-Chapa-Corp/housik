@@ -26,11 +26,27 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
     const parent = node.getBoundingClientRect();
     const box = target.getBoundingClientRect();
     return {
-      x: box.left - parent.left - node.clientLeft,
-      y: box.top - parent.top - node.clientTop,
+      x: box.left - parent.left - node.clientLeft + node.scrollLeft,
+      y: box.top - parent.top - node.clientTop + node.scrollTop,
       w: box.width,
       h: box.height
     };
+  }
+
+  function reveal(target: HTMLElement, smooth: boolean) {
+    if (node.scrollWidth <= node.clientWidth + 1) return;
+    const pad = 12;
+    const left = target.offsetLeft - pad;
+    const right = target.offsetLeft + target.offsetWidth + pad;
+    let nextLeft = node.scrollLeft;
+    if (left < node.scrollLeft) {
+      nextLeft = Math.max(0, left);
+    } else if (right > node.scrollLeft + node.clientWidth) {
+      nextLeft = Math.min(node.scrollWidth - node.clientWidth, right - node.clientWidth);
+    }
+    if (Math.abs(nextLeft - node.scrollLeft) > 1) {
+      node.scrollTo({ left: nextLeft, behavior: smooth ? 'smooth' : 'instant' });
+    }
   }
 
   function applyRect(el: HTMLSpanElement, rect: { x: number; y: number; w: number; h: number }) {
@@ -47,7 +63,7 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
     pill?.classList.remove('ready');
   }
 
-  function sync(animate: boolean) {
+  function sync(animate: boolean, shouldReveal = false) {
     const target = node.querySelector<HTMLElement>(':scope > button.active');
     if (!target || target.offsetWidth === 0 || target.offsetHeight === 0) {
       finish();
@@ -57,6 +73,9 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
     const next = measure(target);
     const reduced =
       typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (shouldReveal) {
+      reveal(target, animate && !reduced);
+    }
     if (
       !animate ||
       reduced ||
@@ -86,7 +105,7 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
     });
   }
 
-  sync(false);
+  sync(false, true);
 
   const observer = new ResizeObserver(() => sync(false));
   observer.observe(node);
@@ -94,7 +113,7 @@ export function slidePill(node: HTMLElement, _active?: unknown) {
   return {
     update(_next?: unknown) {
       queueMicrotask(() => {
-        if (alive) sync(true);
+        if (alive) sync(true, true);
       });
     },
     destroy() {

@@ -1452,8 +1452,17 @@ legend {
   align-items: center;
   gap: 4px;
   padding: 4px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   border-radius: 999px;
   background: var(--surface-sub);
+}
+
+.filters::-webkit-scrollbar {
+  display: none;
 }
 
 .filters button {
@@ -1464,6 +1473,8 @@ legend {
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color 0.16s var(--ease),
     color 0.16s var(--ease);
@@ -2061,14 +2072,40 @@ legend {
 .receipt-card-bottom {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   padding-top: 10px;
   border-top: 1px dashed var(--line-strong);
 }
 
+.receipt-card-bottom > a.text-btn {
+  margin-left: -6px;
+  padding: 5px 6px;
+  gap: 4px;
+  font-size: 0.875rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.receipt-card-bottom .receipt-card-icons {
+  margin-left: auto;
+  margin-right: -6px;
+  gap: 2px;
+}
+
+.receipt-card-bottom .receipt-card-icons .icon-btn.sm {
+  width: 30px;
+  height: 30px;
+}
+
 .receipt-author {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   min-width: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
 }
 
 .receipt-items-link {
@@ -2079,6 +2116,9 @@ legend {
   border-radius: 999px;
   font-size: 0.875rem;
   font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--ink);
   background: var(--surface-sub);
   transition: background-color 0.16s var(--ease);
@@ -3302,6 +3342,7 @@ dialog.flush .modal-header {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-width: 0;
 }
 
 .lists-heading {
@@ -3338,9 +3379,11 @@ dialog.flush .modal-header {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .lists-toggle {
+  margin-left: auto;
   border-radius: 999px;
   font-size: 0.875rem;
   color: var(--ink-3);
