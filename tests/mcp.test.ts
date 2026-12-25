@@ -566,3 +566,285 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     db.close();
   }
 });
+
+test('Housik MCP supports filtering, pagination, and budget-aware summaries across lists, notes, receipts, expenses, and payments', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  deps.maxResponseBytes = 900;
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'housik-budget-test', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(
+    new URL(`http://127.0.0.1:${httpServer.port}/mcp`)
+  );
+  const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+
+  try {
+    await client.connect(transport);
+
+    const saladsList = await callJson(client, 'save_shopping_list', {
+      ...chat,
+      name: 'Салаты 🥗'
+    });
+    const homeList = await callJson(client, 'save_shopping_list', {
+      ...chat,
+      name: 'Для дома 🧻'
+    });
+    const hygieneList = await callJson(client, 'save_shopping_list', {
+      ...chat,
+      name: 'Гигиена 🧼'
+    });
+    const saladsId = String(saladsList.data?.id);
+    const homeId = String(homeList.data?.id);
+    const hygieneId = String(hygieneList.data?.id);
+
+    const olivier = await callJson(client, 'save_shopping_item', {
+      ...chat,
+      listId: saladsId,
+      title: 'Оливье',
+      amount: 2,
+      unit: 'кг',
+      subItems: [
+        { title: 'Горошек', amount: 1, unit: 'банка' },
+        { title: 'Майонез', amount: 1, unit: 'пачка' }
+      ]
+    });
+    await callJson(client, 'set_shopping_item_portion', {
+      ...chat,
+      itemId: String(olivier.data?.id),
+      amount: 2
+    });
+    const napkins = await callJson(client, 'save_shopping_item', {
+      ...chat,
+      listId: homeId,
+      title: 'Салфетки бумажные',
+      amount: 2
+    });
+    const soap = await callJson(client, 'save_shopping_item', {
+      ...chat,
+      listId: hygieneId,
+      title: 'Жидкое мыло',
+      amount: 1
+    });
+    await callJson(client, 'toggle_shopping_item', {
+      ...chat,
+      itemId: String(soap.data?.id),
+      bought: true
+    });
+    await callJson(client, 'save_shopping_item', {
+      ...chat,
+      listId: hygieneId,
+      title: 'Зубная паста',
+      amount: 1
+    });
+    await callJson(client, 'save_bring_item', {
+      ...chat,
+      title: 'Полотенце',
+      quantity: '2 шт'
+    });
+    await callJson(client, 'save_bring_item', {
+      ...chat,
+      title: 'Фонарик'
+    });
+
+    const trip = await callJson(client, 'get_trip', chat);
+    assert.deepEqual(trip.data?.shopping_lists, [
+      { id: saladsId, name: 'Салаты 🥗', items_count: 1, unbought_count: 1 },
+      { id: homeId, name: 'Для дома 🧻', items_count: 1, unbought_count: 1 },
+      { id: hygieneId, name: 'Гигиена 🧼', items_count: 2, unbought_count: 1 }
+    ]);
+
+    const autoSummary = await callJson(client, 'get_lists', chat);
+    assert.equal(autoSummary.isError, false);
+    assert.equal(autoSummary.data?.summary_only, true);
+    assert.equal(autoSummary.data?.truncated, true);
+    assert.equal((autoSummary.data?.shopping_lists as Array<{ id: string }>).length, 3);
+    assert.deepEqual(autoSummary.data?.bring_summary, {
+      total_count: 2,
+      remaining_count: 2,
+      done_count: 0
+    });
+
+    const byName = await callJson(client, 'get_lists', { ...chat, listName: 'для дома' });
+    assert.equal(byName.data?.summary_only, undefined);
+    assert.equal(byName.data?.bring_items, undefined);
+    const byNameLists = byName.data?.shopping_lists as Array<{
+      id: string;
+      items: Array<Record<string, unknown>>;
+    }>;
+    assert.equal(byNameLists.length, 1);
+    assert.equal(byNameLists[0].id, homeId);
+    assert.equal(byNameLists[0].items[0].id, String(napkins.data?.id));
+    assert.equal('unit' in byNameLists[0].items[0], false);
+    assert.equal('portions' in byNameLists[0].items[0], false);
+    assert.equal('sub_items' in byNameLists[0].items[0], false);
+    assert.equal('portion_size' in byNameLists[0].items[0], false);
+
+    const byIds = await callJson(client, 'get_lists', {
+      ...chat,
+      listIds: [homeId, hygieneId],
+      bought: 'unbought'
+    });
+    const byIdsLists = byIds.data?.shopping_lists as Array<{
+      id: string;
+      items: Array<{ title: string }>;
+    }>;
+    assert.deepEqual(
+      byIdsLists.map((list) => [list.id, list.items.map((item) => item.title)]),
+      [
+        [homeId, ['Салфетки бумажные']],
+        [hygieneId, ['Зубная паста']]
+      ]
+    );
+
+    const compactSalad = await callJson(client, 'get_lists', {
+      ...chat,
+      listId: saladsId,
+      includeSubItems: false,
+      includePortions: false
+    });
+    const saladItem = (
+      compactSalad.data?.shopping_lists as Array<{ items: Array<Record<string, unknown>> }>
+    )[0].items[0];
+    assert.equal(saladItem.sub_items, undefined);
+    assert.equal(saladItem.portions, undefined);
+    assert.equal(saladItem.sub_items_count, 2);
+
+    const bySubQuery = await callJson(client, 'get_lists', { ...chat, query: 'горошек' });
+    assert.equal((bySubQuery.data?.shopping_lists as Array<{ id: string }>).length, 1);
+    assert.equal((bySubQuery.data?.bring_items as unknown[]).length, 0);
+
+    const bringOnly = await callJson(client, 'get_lists', {
+      ...chat,
+      section: 'bring',
+      limit: 1,
+      offset: 0
+    });
+    assert.equal(bringOnly.data?.shopping_lists, undefined);
+    assert.equal(bringOnly.data?.total_count, 2);
+    assert.equal(bringOnly.data?.returned_count, 1);
+    assert.equal(bringOnly.data?.has_more, true);
+    assert.equal(bringOnly.data?.next_offset, 1);
+    const bringPage2 = await callJson(client, 'get_lists', {
+      ...chat,
+      section: 'bring',
+      limit: 1,
+      offset: 1
+    });
+    const secondBring = (bringPage2.data?.bring_items as Array<Record<string, unknown>>)[0];
+    assert.equal(secondBring.title, 'Фонарик');
+    assert.equal('quantity' in secondBring, false);
+    assert.equal('member_id' in secondBring, false);
+    assert.equal(bringPage2.data?.has_more, false);
+
+    const unknownList = await callJson(client, 'get_lists', { ...chat, listId: 'missing-list' });
+    assert.equal(unknownList.isError, true);
+
+    for (let i = 0; i < 12; i++) {
+      await callJson(client, 'save_shopping_item', {
+        ...chat,
+        listId: homeId,
+        title: `Длинная позиция для проверки пагинации #${i}`
+      });
+    }
+    const collectedTitles: string[] = [];
+    let listOffset = 0;
+    while (true) {
+      const page = await callJson(client, 'get_lists', {
+        ...chat,
+        listId: homeId,
+        offset: listOffset
+      });
+      const items = (page.data?.shopping_lists as Array<{ items: Array<{ title: string }> }>)[0]
+        .items;
+      collectedTitles.push(...items.map((item) => item.title));
+      if (!page.data?.has_more) break;
+      assert.equal(page.data?.truncated, true);
+      listOffset = Number(page.data?.next_offset);
+    }
+    assert.equal(collectedTitles.length, 13);
+
+    const longBody = 'Подробные правила заселения и пользования сауной. '.repeat(30).trim();
+    const longNote = await callJson(client, 'create_note', {
+      ...chat,
+      authorId: 'm-artem',
+      type: 'text',
+      text: longBody
+    });
+    const codeNote = await callJson(client, 'create_note', {
+      ...chat,
+      authorId: 'm-artem',
+      type: 'code',
+      label: 'Дверь',
+      code: '4455'
+    });
+    const longNoteId = String((longNote.data?.note as { id: string }).id);
+    const codeNoteId = String((codeNote.data?.note as { id: string }).id);
+
+    const truncatedNotes = await callJson(client, 'list_notes', chat);
+    assert.equal(truncatedNotes.data?.summary_only, true);
+    assert.equal(truncatedNotes.data?.truncated, true);
+    const notesList = truncatedNotes.data?.notes as Array<Record<string, unknown>>;
+    const longSummary = notesList.find((entry) => entry.id === longNoteId)!;
+    assert.equal(longSummary.text, undefined);
+    assert.equal(longSummary.text_length, longBody.length);
+    assert.match(String(longSummary.text_preview), /…$/);
+
+    const singleNote = await callJson(client, 'list_notes', { ...chat, noteId: longNoteId });
+    assert.equal((singleNote.data?.note as { text: string }).text, longBody);
+
+    const codeNotes = await callJson(client, 'list_notes', { ...chat, type: 'code' });
+    assert.equal((codeNotes.data?.notes as Array<{ id: string }>).length, 1);
+    assert.equal((codeNotes.data?.notes as Array<{ id: string }>)[0].id, codeNoteId);
+
+    const receiptsAuto = await callJson(client, 'list_receipts', chat);
+    assert.equal(receiptsAuto.data?.items_omitted, true);
+    assert.equal(receiptsAuto.data?.truncated, true);
+    const receiptHeader = (receiptsAuto.data?.receipts as Array<Record<string, unknown>>)[0];
+    assert.equal(receiptHeader.id, 'rcpt-1');
+    assert.equal(receiptHeader.item_count, 2);
+    assert.equal('items' in receiptHeader, false);
+
+    const singleReceipt = await callJson(client, 'list_receipts', { ...chat, receiptId: 'rcpt-1' });
+    assert.equal((singleReceipt.data?.receipt as { items: unknown[] }).items.length, 2);
+
+    const expenseQuery = await callJson(client, 'list_expenses', { ...chat, query: 'bread' });
+    assert.equal((expenseQuery.data?.expenses as Array<{ id: string }>).length, 1);
+    assert.equal((expenseQuery.data?.expenses as Array<{ id: string }>)[0].id, 'exp-2');
+
+    const expensePage1 = await callJson(client, 'list_expenses', { ...chat });
+    assert.equal(expensePage1.data?.truncated, true);
+    assert.equal(expensePage1.data?.total_count, 2);
+    assert.equal(expensePage1.data?.returned_count, 1);
+    assert.equal(expensePage1.data?.has_more, true);
+    const expensePage2 = await callJson(client, 'list_expenses', {
+      ...chat,
+      offset: Number(expensePage1.data?.next_offset)
+    });
+    assert.equal(expensePage2.data?.returned_count, 1);
+    assert.equal(expensePage2.data?.has_more, false);
+
+    await callJson(client, 'record_payment', {
+      ...chat,
+      fromMemberId: 'm-zhenya',
+      toMemberId: 'm-artem',
+      amount: 100,
+      note: 'First'
+    });
+    await callJson(client, 'record_payment', {
+      ...chat,
+      fromMemberId: 'm-vadim',
+      toMemberId: 'm-artem',
+      amount: 200,
+      note: 'Second'
+    });
+    const payPage1 = await callJson(client, 'list_payments', { ...chat, limit: 1, offset: 0 });
+    assert.equal(payPage1.data?.total_count, 2);
+    assert.equal(payPage1.data?.returned_count, 1);
+    assert.equal(payPage1.data?.has_more, true);
+    assert.equal(payPage1.data?.next_offset, 1);
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});

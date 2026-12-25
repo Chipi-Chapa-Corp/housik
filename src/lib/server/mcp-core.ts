@@ -16,7 +16,16 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { departureDate, tripNights, validDate } from '#lib/dates.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
-import type { Expense, Member, Payment, Tag } from '#lib/types.ts';
+import type {
+  BringItem,
+  Expense,
+  Member,
+  NoteKind,
+  Payment,
+  ShoppingItem,
+  ShoppingList,
+  Tag
+} from '#lib/types.ts';
 import {
   addBringItems,
   claimBringItem,
@@ -73,6 +82,7 @@ export type HousikMcpDeps = {
   deleteReceipt: (tripId: string, receiptId: string) => Promise<void>;
   resolveMapLocationUrl: (raw: string) => Promise<string>;
   now?: () => Date;
+  maxResponseBytes?: number;
 };
 
 type UserRow = {
@@ -187,7 +197,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_trip',
     description:
-      'Get full trip overview: details, members, tags, current user identity, balances, unpaid transfers, and counts.',
+      'Get full trip overview: details, members, tags, shopping list summaries, current user identity, balances, unpaid transfers, and counts.',
     inputSchema: schema({})
   },
   {
@@ -248,8 +258,63 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_lists',
     description:
-      'Get all shopping lists (with items, quantities, portion sizes, per-member portions, compound sub-item ingredients, and bought state) and bring items.',
-    inputSchema: schema({})
+      'Get shopping lists (with items, quantities, portion sizes, per-member portions, compound sub-item ingredients, and bought state) and bring items. Supports filtering by listId, listIds, listName, section, query, bought state, or summaryOnly. Large unfiltered responses automatically return a summary of lists so you can fetch specific lists or sections without truncation.',
+    inputSchema: schema({
+      section: {
+        type: 'string',
+        enum: ['all', 'shopping', 'bring'],
+        description:
+          'Which section to return. Defaults to "shopping" when listId, listIds, or listName is set, otherwise "all".'
+      },
+      listId: {
+        type: 'string',
+        description: 'Optional shopping list ID to fetch a single list.'
+      },
+      listIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional shopping list IDs to fetch multiple specific lists in one call.'
+      },
+      listName: {
+        type: 'string',
+        description:
+          'Optional shopping list name filter (case-insensitive; exact match first, otherwise substring match).'
+      },
+      query: {
+        type: 'string',
+        description:
+          'Optional case-insensitive substring filter matching shopping item or sub-item titles and bring item titles or quantities.'
+      },
+      bought: {
+        type: 'string',
+        enum: ['all', 'bought', 'unbought'],
+        description:
+          'Filter shopping items by bought state and bring items by done state (default "all").'
+      },
+      summaryOnly: {
+        type: 'boolean',
+        description:
+          'When true, return only shopping list names, IDs, and item counts plus bring counts.'
+      },
+      includeSubItems: {
+        type: 'boolean',
+        description: 'Include compound sub-items on shopping items (default true).'
+      },
+      includePortions: {
+        type: 'boolean',
+        description: 'Include per-member portion breakdowns on shopping items (default true).'
+      },
+      offset: {
+        type: 'integer',
+        description:
+          'Optional pagination offset for bring items (section="bring") or a single shopping list.'
+      },
+      limit: {
+        type: 'integer',
+        description:
+          'Optional max items to return for bring items (section="bring") or a single shopping list (1-200).'
+      }
+    })
   },
   {
     name: 'save_shopping_list',
@@ -422,8 +487,26 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'list_notes',
     description:
-      'List the notes on the trip home page in display order, with their authors. Drawings are listed without text.',
-    inputSchema: schema({})
+      'List the notes on the trip home page in display order, with their authors, or fetch one note in full by noteId. Drawings are listed without text. Large unfiltered responses automatically return previews so you can fetch specific notes by noteId.',
+    inputSchema: schema({
+      noteId: {
+        type: 'string',
+        description: 'Optional note ID to inspect a single note in full.'
+      },
+      type: {
+        type: 'string',
+        enum: ['text', 'code', 'wifi', 'time', 'phone', 'link', 'drawing'],
+        description: 'Optional filter by note type.'
+      },
+      query: {
+        type: 'string',
+        description: 'Optional case-insensitive substring search in note text and card fields.'
+      },
+      summaryOnly: {
+        type: 'boolean',
+        description: 'When true, return short previews for long text notes instead of full bodies.'
+      }
+    })
   },
   {
     name: 'create_note',
@@ -466,7 +549,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'list_receipts',
     description:
-      'List receipts and all of their items/allocations, or inspect a single receipt by receiptId (optionally returning the receipt image).',
+      'List receipts (with items when small, or compact headers when large), or inspect a single receipt by receiptId (optionally returning the receipt image).',
     inputSchema: schema({
       receiptId: {
         type: 'string',
@@ -476,6 +559,11 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         type: 'boolean',
         description:
           'When receiptId is set, include the stored receipt image for visual inspection.'
+      },
+      includeItems: {
+        type: 'boolean',
+        description:
+          'Include itemized expenses when listing all receipts (set false for compact headers; automatically omitted if full output exceeds size budget).'
       }
     })
   },
@@ -559,11 +647,24 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'list_expenses',
-    description: 'List trip expenses with per-member shares, tags, and choices.',
+    description:
+      'List trip expenses with per-member shares, tags, and choices. Supports filtering and pagination.',
     inputSchema: schema({
       receiptId: { type: 'string', description: 'Optional filter by receipt ID.' },
       payerId: { type: 'string', description: 'Optional filter by payer member ID.' },
-      kind: { type: 'string', enum: ['rent', 'product', 'other'] }
+      kind: { type: 'string', enum: ['rent', 'product', 'other'] },
+      query: {
+        type: 'string',
+        description: 'Optional case-insensitive substring filter on expense title or note.'
+      },
+      limit: {
+        type: 'integer',
+        description: 'Optional max expenses to return (1-200).'
+      },
+      offset: {
+        type: 'integer',
+        description: 'Optional pagination offset (default 0).'
+      }
     })
   },
   {
@@ -639,6 +740,14 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         type: 'string',
         enum: ['all', 'incoming', 'outgoing', 'mine'],
         description: 'Filter payments relative to current user (default all).'
+      },
+      limit: {
+        type: 'integer',
+        description: 'Optional max payments to return (1-200).'
+      },
+      offset: {
+        type: 'integer',
+        description: 'Optional pagination offset (default 0).'
       }
     })
   },
@@ -1013,6 +1122,196 @@ function formatNotes(db: Database.Database, ctx: TripContext) {
   }));
 }
 
+const DEFAULT_MAX_RESPONSE_BYTES = 12_000;
+const NOTE_PREVIEW_CHARS = 160;
+const VALID_NOTE_TYPES = new Set<NoteKind>([
+  'text',
+  'code',
+  'wifi',
+  'time',
+  'phone',
+  'link',
+  'drawing'
+]);
+
+function utf8Bytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
+function parseOptionalStringArray(raw: unknown, field: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== 'string'))
+    throw new Error(`Invalid ${field}.`);
+  return [...new Set(raw.map((entry) => entry.trim()).filter(Boolean))];
+}
+
+function parsePagination(rawArgs: JsonObject): {
+  offset: number;
+  limit: number | undefined;
+  explicit: boolean;
+} {
+  let offset = 0;
+  if (rawArgs.offset !== undefined) {
+    if (
+      typeof rawArgs.offset !== 'number' ||
+      !Number.isSafeInteger(rawArgs.offset) ||
+      rawArgs.offset < 0
+    )
+      throw new Error('Invalid offset.');
+    offset = rawArgs.offset;
+  }
+  let limit: number | undefined;
+  if (rawArgs.limit !== undefined) {
+    if (
+      typeof rawArgs.limit !== 'number' ||
+      !Number.isInteger(rawArgs.limit) ||
+      rawArgs.limit < 1 ||
+      rawArgs.limit > 200
+    )
+      throw new Error('Invalid limit.');
+    limit = rawArgs.limit;
+  }
+  return {
+    offset,
+    limit,
+    explicit: rawArgs.offset !== undefined || rawArgs.limit !== undefined
+  };
+}
+
+function paginateToBudget<T>(
+  items: T[],
+  pagination: { offset: number; limit: number | undefined; explicit: boolean },
+  maxBytes: number,
+  buildPayload: (slice: T[], meta?: Record<string, unknown>) => Record<string, unknown>,
+  hint: string
+): Record<string, unknown> {
+  const { offset, limit, explicit } = pagination;
+  const window = limit !== undefined ? items.slice(offset, offset + limit) : items.slice(offset);
+  const makeMeta = (count: number, truncated: boolean): Record<string, unknown> => {
+    const hasMore = offset + count < items.length;
+    return {
+      total_count: items.length,
+      returned_count: count,
+      has_more: hasMore,
+      ...(hasMore ? { next_offset: offset + count } : {}),
+      ...(truncated ? { truncated: true, hint } : {})
+    };
+  };
+
+  const initial = buildPayload(window, explicit ? makeMeta(window.length, false) : undefined);
+  if (window.length <= 1 || utf8Bytes(initial) <= maxBytes) return initial;
+
+  let low = 1;
+  let high = window.length - 1;
+  let best = 1;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = buildPayload(window.slice(0, mid), makeMeta(mid, true));
+    if (utf8Bytes(candidate) <= maxBytes) {
+      best = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return buildPayload(window.slice(0, best), makeMeta(best, true));
+}
+
+function formatShoppingListSummary(list: ShoppingList) {
+  return {
+    id: list.id,
+    name: list.name,
+    items_count: list.items.length,
+    unbought_count: list.items.filter((item) => !item.bought).length
+  };
+}
+
+function formatBringSummary(items: BringItem[]) {
+  const doneCount = items.filter((item) => item.done).length;
+  return {
+    total_count: items.length,
+    remaining_count: items.length - doneCount,
+    done_count: doneCount
+  };
+}
+
+function formatShoppingItem(
+  item: ShoppingItem,
+  memberNames: Map<string, string>,
+  includeSubItems: boolean,
+  includePortions: boolean
+) {
+  return {
+    id: item.id,
+    title: item.title,
+    amount: item.amount,
+    ...(item.unit ? { unit: item.unit } : {}),
+    ...(item.portions.length > 0 || item.portion_size !== 1
+      ? { portion_size: item.portion_size }
+      : {}),
+    bought: item.bought,
+    ...(includePortions && item.portions.length > 0
+      ? {
+          portions: item.portions.map((portion) => ({
+            member_id: portion.member_id,
+            member_name: memberNames.get(portion.member_id) ?? portion.member_id,
+            portions: portion.amount,
+            total_amount: Math.round(portion.amount * item.portion_size * 1000) / 1000
+          }))
+        }
+      : {}),
+    ...(includeSubItems && item.sub_items.length > 0
+      ? {
+          sub_items: item.sub_items.map((sub) => ({
+            id: sub.id,
+            title: sub.title,
+            amount_per_parent: sub.amount,
+            total_amount: Math.round(sub.amount * item.amount * 1000) / 1000,
+            ...(sub.unit ? { unit: sub.unit } : {}),
+            bought: sub.bought
+          }))
+        }
+      : !includeSubItems && item.sub_items.length > 0
+        ? { sub_items_count: item.sub_items.length }
+        : {})
+  };
+}
+
+function formatBringItem(item: BringItem, memberNames: Map<string, string>) {
+  return {
+    id: item.id,
+    title: item.title,
+    ...(item.quantity ? { quantity: item.quantity } : {}),
+    done: item.done,
+    ...(item.member_id
+      ? {
+          member_id: item.member_id,
+          member_name: memberNames.get(item.member_id) ?? item.member_id
+        }
+      : {})
+  };
+}
+
+function summarizeNote(note: ReturnType<typeof formatNotes>[number]) {
+  if (typeof note.text === 'string' && note.text.length > NOTE_PREVIEW_CHARS) {
+    const { text, ...rest } = note;
+    return {
+      ...rest,
+      text_preview: `${text.slice(0, NOTE_PREVIEW_CHARS).trimEnd()}…`,
+      text_length: text.length
+    };
+  }
+  return note;
+}
+
+function noteMatchesQuery(note: ReturnType<typeof formatNotes>[number], needle: string): boolean {
+  for (const [key, value] of Object.entries(note)) {
+    if (key === 'id' || key === 'author_id' || key === 'type') continue;
+    if (typeof value === 'string' && value.toLowerCase().includes(needle)) return true;
+  }
+  return false;
+}
+
 function jsonResult(
   data: Record<string, unknown>,
   extraContent: CallToolResult['content'] = []
@@ -1099,6 +1398,7 @@ export async function executeHousikMcpTool(
 ): Promise<CallToolResult> {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
+  const maxBytes = deps.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 
   if (toolName === 'list_trips') {
     const telegramId = parseTelegramUserId(rawArgs.telegramUserId);
@@ -1150,6 +1450,7 @@ export async function executeHousikMcpTool(
           member_ids: tag.members,
           member_names: tag.members.map((mid) => memberNames.get(mid) ?? mid)
         })),
+        shopping_lists: snapshot.shoppingLists.map(formatShoppingListSummary),
         balances: ledger,
         unpaid_transfers,
         summary: {
@@ -1281,43 +1582,157 @@ export async function executeHousikMcpTool(
     case 'get_lists': {
       const snapshot = loadTripSnapshot(db, tripId);
       const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
-      return jsonResult({
+      const singleListId = typeof rawArgs.listId === 'string' ? rawArgs.listId.trim() : '';
+      const multiListIds = parseOptionalStringArray(rawArgs.listIds, 'listIds');
+      const requestedIds = [
+        ...new Set([...(singleListId ? [singleListId] : []), ...(multiListIds ?? [])])
+      ];
+      const knownListIds = new Set(snapshot.shoppingLists.map((list) => list.id));
+      for (const id of requestedIds) {
+        if (!knownListIds.has(id)) throw new Error('List not found.');
+      }
+
+      const listNameRaw = typeof rawArgs.listName === 'string' ? rawArgs.listName.trim() : '';
+      const listNameLower = listNameRaw.toLowerCase();
+      const queryRaw = typeof rawArgs.query === 'string' ? rawArgs.query.trim() : '';
+      const queryLower = queryRaw.toLowerCase();
+
+      const section =
+        rawArgs.section !== undefined
+          ? String(rawArgs.section)
+          : requestedIds.length > 0 || listNameRaw
+            ? 'shopping'
+            : 'all';
+      if (section !== 'all' && section !== 'shopping' && section !== 'bring')
+        throw new Error('Invalid section.');
+
+      const boughtFilter = rawArgs.bought !== undefined ? String(rawArgs.bought) : 'all';
+      if (boughtFilter !== 'all' && boughtFilter !== 'bought' && boughtFilter !== 'unbought')
+        throw new Error('Invalid bought filter.');
+
+      const summaryOnly = rawArgs.summaryOnly === true;
+      const includeSubItems = rawArgs.includeSubItems !== false;
+      const includePortions = rawArgs.includePortions !== false;
+      const pagination = parsePagination(rawArgs);
+
+      let matchedLists = snapshot.shoppingLists;
+      if (requestedIds.length > 0) {
+        const requestedSet = new Set(requestedIds);
+        matchedLists = matchedLists.filter((list) => requestedSet.has(list.id));
+      }
+      if (listNameLower) {
+        const exact = matchedLists.filter(
+          (list) => list.name.trim().toLowerCase() === listNameLower
+        );
+        matchedLists =
+          exact.length > 0
+            ? exact
+            : matchedLists.filter((list) => list.name.toLowerCase().includes(listNameLower));
+      }
+
+      let filteredLists = matchedLists.map((list) => ({
+        ...list,
+        items: list.items.filter((item) => {
+          if (boughtFilter === 'bought' && !item.bought) return false;
+          if (boughtFilter === 'unbought' && item.bought) return false;
+          if (queryLower) {
+            const matchesTitle = item.title.toLowerCase().includes(queryLower);
+            const matchesSub = item.sub_items.some((sub) =>
+              sub.title.toLowerCase().includes(queryLower)
+            );
+            if (!matchesTitle && !matchesSub) return false;
+          }
+          return true;
+        })
+      }));
+      if (queryLower && requestedIds.length === 0 && !listNameLower) {
+        filteredLists = filteredLists.filter((list) => list.items.length > 0);
+      }
+
+      const filteredBring = snapshot.bringItems.filter((item) => {
+        if (boughtFilter === 'bought' && !item.done) return false;
+        if (boughtFilter === 'unbought' && item.done) return false;
+        if (queryLower) {
+          const matchesTitle = item.title.toLowerCase().includes(queryLower);
+          const matchesQty = item.quantity.toLowerCase().includes(queryLower);
+          if (!matchesTitle && !matchesQty) return false;
+        }
+        return true;
+      });
+
+      const buildSummaryPayload = (truncated: boolean, hint?: string): Record<string, unknown> => ({
         trip_id: tripId,
-        shopping_lists: snapshot.shoppingLists.map((list) => ({
+        summary_only: true,
+        ...(truncated ? { truncated: true, hint } : {}),
+        ...(section !== 'bring'
+          ? { shopping_lists: filteredLists.map(formatShoppingListSummary) }
+          : {}),
+        ...(section !== 'shopping' ? { bring_summary: formatBringSummary(filteredBring) } : {})
+      });
+
+      if (summaryOnly) return jsonResult(buildSummaryPayload(false));
+
+      if (section === 'bring') {
+        const formattedBring = filteredBring.map((item) => formatBringItem(item, memberNames));
+        return jsonResult(
+          paginateToBudget(
+            formattedBring,
+            pagination,
+            maxBytes,
+            (slice, meta) => ({
+              trip_id: tripId,
+              bring_items: slice,
+              ...(meta ?? {})
+            }),
+            'Bring items output exceeded size budget. Pass offset/limit or filter by query or bought.'
+          )
+        );
+      }
+
+      if (section === 'shopping' && filteredLists.length === 1) {
+        const target = filteredLists[0];
+        const formattedItems = target.items.map((item) =>
+          formatShoppingItem(item, memberNames, includeSubItems, includePortions)
+        );
+        return jsonResult(
+          paginateToBudget(
+            formattedItems,
+            pagination,
+            maxBytes,
+            (slice, meta) => ({
+              trip_id: tripId,
+              shopping_lists: [{ id: target.id, name: target.name, items: slice }],
+              ...(meta ?? {})
+            }),
+            'Shopping list output exceeded size budget. Pass offset/limit, query, bought, or set includeSubItems: false / includePortions: false.'
+          )
+        );
+      }
+
+      const fullPayload: Record<string, unknown> = {
+        trip_id: tripId,
+        shopping_lists: filteredLists.map((list) => ({
           id: list.id,
           name: list.name,
-          items: list.items.map((item) => ({
-            id: item.id,
-            title: item.title,
-            amount: item.amount,
-            unit: item.unit,
-            portion_size: item.portion_size,
-            bought: item.bought,
-            portions: item.portions.map((portion) => ({
-              member_id: portion.member_id,
-              member_name: memberNames.get(portion.member_id) ?? portion.member_id,
-              portions: portion.amount,
-              total_amount: Math.round(portion.amount * item.portion_size * 1000) / 1000
-            })),
-            sub_items: item.sub_items.map((sub) => ({
-              id: sub.id,
-              title: sub.title,
-              amount_per_parent: sub.amount,
-              total_amount: Math.round(sub.amount * item.amount * 1000) / 1000,
-              unit: sub.unit,
-              bought: sub.bought
-            }))
-          }))
+          items: list.items.map((item) =>
+            formatShoppingItem(item, memberNames, includeSubItems, includePortions)
+          )
         })),
-        bring_items: snapshot.bringItems.map((item) => ({
-          id: item.id,
-          title: item.title,
-          quantity: item.quantity,
-          done: item.done,
-          member_id: item.member_id,
-          member_name: item.member_id ? (memberNames.get(item.member_id) ?? item.member_id) : null
-        }))
-      });
+        ...(section === 'all'
+          ? { bring_items: filteredBring.map((item) => formatBringItem(item, memberNames)) }
+          : {})
+      };
+
+      if (utf8Bytes(fullPayload) > maxBytes) {
+        return jsonResult(
+          buildSummaryPayload(
+            true,
+            'Lists output exceeded size budget. Call get_lists with listId, listIds, listName, section ("shopping" or "bring"), or query.'
+          )
+        );
+      }
+
+      return jsonResult(fullPayload);
     }
 
     case 'save_shopping_list': {
@@ -1553,8 +1968,43 @@ export async function executeHousikMcpTool(
       return jsonResult({ deleted: true, id: itemId });
     }
 
-    case 'list_notes':
-      return jsonResult({ trip_id: tripId, notes: formatNotes(db, ctx) });
+    case 'list_notes': {
+      const notes = formatNotes(db, ctx);
+      const noteId = typeof rawArgs.noteId === 'string' ? rawArgs.noteId.trim() : '';
+      if (noteId) {
+        const note = notes.find((entry) => entry.id === noteId);
+        if (!note) throw new Error('Note not found.');
+        return jsonResult({ trip_id: tripId, note });
+      }
+      const typeFilter = typeof rawArgs.type === 'string' ? rawArgs.type.trim() : '';
+      if (typeFilter && !VALID_NOTE_TYPES.has(typeFilter as NoteKind))
+        throw new Error('Invalid note type.');
+      const queryLower =
+        typeof rawArgs.query === 'string' ? rawArgs.query.trim().toLowerCase() : '';
+      const filtered = notes.filter((note) => {
+        if (typeFilter && note.type !== typeFilter) return false;
+        if (queryLower && !noteMatchesQuery(note, queryLower)) return false;
+        return true;
+      });
+      if (rawArgs.summaryOnly === true) {
+        return jsonResult({
+          trip_id: tripId,
+          summary_only: true,
+          notes: filtered.map(summarizeNote)
+        });
+      }
+      const fullPayload = { trip_id: tripId, notes: filtered };
+      if (utf8Bytes(fullPayload) > maxBytes) {
+        return jsonResult({
+          trip_id: tripId,
+          summary_only: true,
+          truncated: true,
+          hint: 'Notes output exceeded size budget. Call list_notes with noteId to read a specific note in full, or filter by type or query.',
+          notes: filtered.map(summarizeNote)
+        });
+      }
+      return jsonResult(fullPayload);
+    }
 
     case 'create_note': {
       const authorId = requireString(rawArgs.authorId, 'authorId', 100);
@@ -1633,12 +2083,33 @@ export async function executeHousikMcpTool(
         }
       }
 
-      return jsonResult(
-        receiptId
-          ? { receipt: formatted[0], image_included: imageIncluded }
-          : { receipts: formatted },
-        extraContent
-      );
+      const buildReceiptHeader = (receipt: (typeof formatted)[number]) => {
+        const { items: _items, ...header } = receipt;
+        return header;
+      };
+
+      if (receiptId) {
+        return jsonResult({ receipt: formatted[0], image_included: imageIncluded }, extraContent);
+      }
+
+      if (rawArgs.includeItems === false) {
+        return jsonResult({
+          receipts: formatted.map(buildReceiptHeader),
+          items_omitted: true
+        });
+      }
+
+      const fullReceiptsPayload = { receipts: formatted };
+      if (rawArgs.includeItems !== true && utf8Bytes(fullReceiptsPayload) > maxBytes) {
+        return jsonResult({
+          receipts: formatted.map(buildReceiptHeader),
+          items_omitted: true,
+          truncated: true,
+          hint: 'Receipts output exceeded size budget. Call list_receipts with receiptId to inspect items on a specific receipt.'
+        });
+      }
+
+      return jsonResult(fullReceiptsPayload);
     }
 
     case 'update_receipt': {
@@ -1910,19 +2381,38 @@ export async function executeHousikMcpTool(
       const filterReceiptId = typeof rawArgs.receiptId === 'string' ? rawArgs.receiptId.trim() : '';
       const filterPayerId = typeof rawArgs.payerId === 'string' ? rawArgs.payerId.trim() : '';
       const filterKind = typeof rawArgs.kind === 'string' ? rawArgs.kind.trim() : '';
+      const queryLower =
+        typeof rawArgs.query === 'string' ? rawArgs.query.trim().toLowerCase() : '';
+      const pagination = parsePagination(rawArgs);
 
       const filtered = snapshot.expenses.filter((expense) => {
         if (filterReceiptId && expense.receipt_id !== filterReceiptId) return false;
         if (filterPayerId && expense.payer_id !== filterPayerId) return false;
         if (filterKind && expense.kind !== filterKind) return false;
+        if (queryLower) {
+          const matchesTitle = expense.title.toLowerCase().includes(queryLower);
+          const matchesNote = expense.note.toLowerCase().includes(queryLower);
+          if (!matchesTitle && !matchesNote) return false;
+        }
         return true;
       });
 
-      return jsonResult({
-        expenses: filtered.map((expense) =>
-          formatExpense(expense, snapshot.members, snapshot.tags, memberNames, tagNames)
+      const formatted = filtered.map((expense) =>
+        formatExpense(expense, snapshot.members, snapshot.tags, memberNames, tagNames)
+      );
+
+      return jsonResult(
+        paginateToBudget(
+          formatted,
+          pagination,
+          maxBytes,
+          (slice, meta) => ({
+            expenses: slice,
+            ...(meta ?? {})
+          }),
+          'Expenses output exceeded size budget. Pass offset/limit or filter by receiptId, payerId, kind, or query.'
         )
-      });
+      );
     }
 
     case 'save_expense': {
@@ -2143,6 +2633,7 @@ export async function executeHousikMcpTool(
       } = formatBalancesAndTransfers(snapshot, ctx.memberId);
       const statusFilter = String(rawArgs.status ?? 'all');
       const directionFilter = String(rawArgs.direction ?? 'all');
+      const pagination = parsePagination(rawArgs);
       const formatted = snapshot.payments
         .map((payment) => formatPayment(payment, memberNames, ctx.memberId))
         .filter((payment) => {
@@ -2159,14 +2650,25 @@ export async function executeHousikMcpTool(
           return true;
         });
 
-      return jsonResult({
-        current_member: ctx.memberId
-          ? { id: ctx.memberId, name: memberNames.get(ctx.memberId) ?? ctx.user.name }
-          : null,
-        payments: formatted,
-        balances: ledger,
-        unpaid_transfers
-      });
+      const currentMember = ctx.memberId
+        ? { id: ctx.memberId, name: memberNames.get(ctx.memberId) ?? ctx.user.name }
+        : null;
+
+      return jsonResult(
+        paginateToBudget(
+          formatted,
+          pagination,
+          maxBytes,
+          (slice, meta) => ({
+            current_member: currentMember,
+            payments: slice,
+            balances: ledger,
+            unpaid_transfers,
+            ...(meta ?? {})
+          }),
+          'Payments output exceeded size budget. Pass offset/limit or filter by status or direction.'
+        )
+      );
     }
 
     case 'record_payment': {
