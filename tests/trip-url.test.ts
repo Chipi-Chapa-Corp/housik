@@ -25,10 +25,12 @@ test('home URL stays clean with no query parameters', () => {
   assert.deepEqual(parsed, DEFAULT_TRIP_ROUTE);
 });
 
-test('home photo and settings round-trip cleanly', () => {
+test('home photo, note and settings round-trip cleanly', () => {
   assert.equal(roundTrip({ photo: 'p1' }).href, '/trip/trip-1?photo=p1');
   assert.equal(roundTrip({ modal: 'settings' }).href, '/trip/trip-1?modal=settings');
   assert.equal(roundTrip({ photo: 'p1', modal: 'settings' }).href, '/trip/trip-1?photo=p1');
+  assert.equal(roundTrip({ note: 'n1' }).href, '/trip/trip-1?note=n1');
+  assert.equal(roundTrip({ note: 'n1', modal: 'settings' }).href, '/trip/trip-1?modal=settings');
 });
 
 test('lists, specific shopping lists, recipes/items, and views round-trip', () => {

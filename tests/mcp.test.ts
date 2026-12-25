@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { cents } from '../src/lib/money.ts';
 import { migrateLists } from '../src/lib/server/lists.ts';
+import { migrateNotes } from '../src/lib/server/notes.ts';
 import { migratePaymentStatus } from '../src/lib/server/payment-status.ts';
 import { migrateReceiptNames } from '../src/lib/server/receipt-names.ts';
 import { migrateTelegramAuth } from '../src/lib/server/telegram-auth.ts';
@@ -80,6 +81,7 @@ CREATE TABLE payments (
   migrateTripLocation(db);
   migrateTelegramAuth(db);
   migrateLists(db);
+  migrateNotes(db);
 
   db.exec(`
 INSERT INTO users(id,username,password,name,telegram_id) VALUES
@@ -224,6 +226,59 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     });
     assert.equal(overview.isError, false);
     assert.equal((overview.data?.trip as { id: string }).id, 'trip-alp');
+
+    // Notes are signed with an explicit author, and agents are told to verify that author.
+    const createNoteTool = listedTools.tools.find((tool) => tool.name === 'create_note')!;
+    assert.match(createNoteTool.description!, /author personally asked/);
+    assert.match(createNoteTool.description!, /separate card/);
+    assert.deepEqual(createNoteTool.inputSchema.required, ['telegramUserId', 'authorId', 'type']);
+    const { enum: noteTypes, description: typeGuide } = createNoteTool.inputSchema.properties!
+      .type as { enum: string[]; description: string };
+    assert.deepEqual(noteTypes, ['text', 'code', 'wifi', 'time', 'phone', 'link']);
+    for (const type of noteTypes) assert.ok(typeGuide.includes(`${type}: `));
+    const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+    const listedMembers = await callJson(client, 'list_members', chat);
+    assert.deepEqual(listedMembers.data?.members, [
+      { id: 'm-artem', name: 'Artem', is_current_user: true },
+      { id: 'm-zhenya', name: 'Zhenya', is_current_user: false },
+      { id: 'm-vadim', name: 'Vadim', is_current_user: false }
+    ]);
+    const unsigned = await callJson(client, 'create_note', { ...chat, type: 'text', text: 'Hi' });
+    assert.equal(unsigned.isError, true);
+    const foreignAuthor = await callJson(client, 'create_note', {
+      ...chat,
+      authorId: 'm-artem-priv',
+      type: 'text',
+      text: 'Hi'
+    });
+    assert.match(foreignAuthor.content[0]?.text ?? '', /Choose someone on this trip/);
+    const createdNote = await callJson(client, 'create_note', {
+      ...chat,
+      authorId: 'm-zhenya',
+      type: 'code',
+      code: '2607',
+      label: 'Key box',
+      text: 'Reset to `0000`'
+    });
+    const note = createdNote.data?.note as { id: string };
+    assert.deepEqual(note, {
+      id: note.id,
+      author_id: 'm-zhenya',
+      author_name: 'Zhenya',
+      type: 'code',
+      code: '2607',
+      label: 'Key box',
+      text: 'Reset to `0000`'
+    });
+    await callJson(client, 'update_note', { ...chat, noteId: note.id, code: '1111' });
+    const listedNotes = await callJson(client, 'list_notes', chat);
+    assert.deepEqual(listedNotes.data?.notes, [{ ...note, code: '1111' }]);
+    const outsiderNotes = await callJson(client, 'list_notes', { ...chat, telegramUserId: 400 });
+    assert.equal(outsiderNotes.isError, true);
+    const deletedNote = await callJson(client, 'delete_note', { ...chat, noteId: note.id });
+    assert.equal(deletedNote.data?.deleted, true);
+    const missingNote = await callJson(client, 'delete_note', { ...chat, noteId: note.id });
+    assert.equal(missingNote.isError, true);
 
     // Shopping lists & items & sub-items & bring items full lifecycle.
     const createdList = await callJson(client, 'save_shopping_list', {

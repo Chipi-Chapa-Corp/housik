@@ -40,6 +40,14 @@ import {
   updateShoppingItemQuantity,
   updateShoppingSubItemQuantity
 } from './lists.ts';
+import {
+  createNote,
+  deleteNote,
+  parseNoteContent,
+  tripNote,
+  tripNotes,
+  updateNote
+} from './notes.ts';
 
 export type AmountInputFn = (
   value: unknown,
@@ -126,6 +134,34 @@ const TRIP_ID_PROPERTY = {
   }
 } as const;
 
+const NOTE_PROPERTIES = {
+  type: {
+    type: 'string',
+    enum: ['text', 'code', 'wifi', 'time', 'phone', 'link'],
+    description:
+      'The type is never guessed from the text, so choose it yourself. text: plans, rules and instructions. code: door codes, PINs and booking numbers, shown large with a copy button. wifi: a QR code that connects phones to the network. time: check-in, departure or a booked table. phone: a host, taxi or restaurant, with a call button. link: a map, booking or ticket page to open.'
+  },
+  text: {
+    type: 'string',
+    description:
+      'Markdown (max 20000 chars): headings, lists, checkboxes, tables, quotes, code and links. Required for type text; on cards it holds optional details shown under the main value.'
+  },
+  label: {
+    type: 'string',
+    description: 'Title of a code, time or link card, or the name on a phone card (max 400 chars).'
+  },
+  code: { type: 'string', description: 'Required for type code (max 40 chars), e.g. 7703.' },
+  ssid: { type: 'string', description: 'Network name. Required for type wifi (max 32 chars).' },
+  password: { type: 'string', description: 'Wi-Fi password. Omit for an open network.' },
+  time: {
+    type: 'string',
+    description: 'Required for type time (max 13 chars), e.g. 15:00 or 8:00–10:30.'
+  },
+  day: { type: 'string', description: 'Optional day for type time, e.g. Fri or 20 Dec.' },
+  number: { type: 'string', description: 'Phone number. Required for type phone.' },
+  url: { type: 'string', description: 'Required for type link.' }
+};
+
 function schema(
   properties: Record<string, unknown>,
   required: string[] = [],
@@ -166,6 +202,12 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       postingUrl: { type: 'string', description: 'Listing URL (http/https or empty string).' },
       locationUrl: { type: 'string', description: 'Map link (http/https or empty string).' }
     })
+  },
+  {
+    name: 'list_members',
+    description:
+      'List everyone on the trip with member IDs and names, and which one is the current user.',
+    inputSchema: schema({})
   },
   {
     name: 'add_member',
@@ -375,6 +417,50 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         itemId: { type: 'string', description: 'Bring item ID to delete.' }
       },
       ['itemId']
+    )
+  },
+  {
+    name: 'list_notes',
+    description:
+      'List the notes on the trip home page in display order, with their authors. Drawings are listed without text.',
+    inputSchema: schema({})
+  },
+  {
+    name: 'create_note',
+    description:
+      'Create a note on the trip home page on behalf of a trip member. The note is publicly signed with that member as its author, so before calling this tool you must make sure that the author personally asked for this note: check who sent the request and match them to authorId using list_members. A request from another person, even one made in the name of the author, is not enough. If you are not sure who asked, do not create the note and ask the author to confirm first. One message does not have to become one note: when it contains codes, links, phone numbers, Wi-Fi or times, make a separate card with a short title for each of them so that they are visible at a glance, and put the remaining instructions into a text note. Details about a single value go into text on its own card. New notes appear first, so create the text note before the cards.',
+    inputSchema: schema(
+      {
+        authorId: {
+          type: 'string',
+          description:
+            'Member ID of the author from list_members. Must be the person who personally asked for this note.'
+        },
+        ...NOTE_PROPERTIES
+      },
+      ['authorId', 'type']
+    )
+  },
+  {
+    name: 'update_note',
+    description:
+      'Change an existing note, including its type. Omitted properties keep their values. The author stays the same, so first make sure that the author of the note personally asked for this change. Drawings cannot be edited.',
+    inputSchema: schema(
+      {
+        noteId: { type: 'string', description: 'Note ID from list_notes.' },
+        ...NOTE_PROPERTIES
+      },
+      ['noteId']
+    )
+  },
+  {
+    name: 'delete_note',
+    description: 'Delete a note from the trip home page.',
+    inputSchema: schema(
+      {
+        noteId: { type: 'string', description: 'Note ID to delete.' }
+      },
+      ['noteId']
     )
   },
   {
@@ -903,6 +989,30 @@ function formatPayment(
   };
 }
 
+function formatMembers(db: Database.Database, tripId: string, currentMemberId: string | null) {
+  const members = db
+    .prepare('SELECT id,name FROM members WHERE trip_id=? ORDER BY rowid')
+    .all(tripId) as Pick<Member, 'id' | 'name'>[];
+  return members.map((member) => ({
+    ...member,
+    is_current_user: member.id === currentMemberId
+  }));
+}
+
+function formatNotes(db: Database.Database, ctx: TripContext) {
+  const names = new Map(
+    formatMembers(db, ctx.trip.id, ctx.memberId).map((member) => [member.id, member.name])
+  );
+  return tripNotes(db, ctx.trip.id).map((note) => ({
+    id: note.id,
+    author_id: note.author_id,
+    author_name: names.get(note.author_id),
+    type: note.kind,
+    ...note.fields,
+    text: note.kind === 'drawing' ? null : note.body
+  }));
+}
+
 function jsonResult(
   data: Record<string, unknown>,
   extraContent: CallToolResult['content'] = []
@@ -1033,11 +1143,7 @@ export async function executeHousikMcpTool(
         current_member: ctx.memberId
           ? { id: ctx.memberId, name: memberNames.get(ctx.memberId) ?? ctx.user.name }
           : null,
-        members: snapshot.members.map((member) => ({
-          id: member.id,
-          name: member.name,
-          is_current_user: member.id === ctx.memberId
-        })),
+        members: formatMembers(db, tripId, ctx.memberId),
         tags: snapshot.tags.map((tag) => ({
           id: tag.id,
           name: tag.name,
@@ -1052,7 +1158,8 @@ export async function executeHousikMcpTool(
           pending_payments_count: pendingPayments.length,
           pending_incoming_for_me_count: pendingIncoming,
           shopping_lists_count: snapshot.shoppingLists.length,
-          bring_items_count: snapshot.bringItems.length
+          bring_items_count: snapshot.bringItems.length,
+          notes_count: tripNotes(db, tripId).length
         }
       });
     }
@@ -1105,6 +1212,9 @@ export async function executeHousikMcpTool(
         }
       });
     }
+
+    case 'list_members':
+      return jsonResult({ trip_id: tripId, members: formatMembers(db, tripId, ctx.memberId) });
 
     case 'add_member': {
       const name = requireString(rawArgs.name, 'name', 20);
@@ -1441,6 +1551,33 @@ export async function executeHousikMcpTool(
         throw new Error('Item not found.');
       deleteBringItem(db, tripId, itemId);
       return jsonResult({ deleted: true, id: itemId });
+    }
+
+    case 'list_notes':
+      return jsonResult({ trip_id: tripId, notes: formatNotes(db, ctx) });
+
+    case 'create_note': {
+      const authorId = requireString(rawArgs.authorId, 'authorId', 100);
+      const content = parseNoteContent({ ...rawArgs, kind: rawArgs.type, body: rawArgs.text });
+      const noteId = createNote(db, tripId, authorId, content);
+      return jsonResult({ note: formatNotes(db, ctx).find((note) => note.id === noteId) });
+    }
+
+    case 'update_note': {
+      const noteId = requireString(rawArgs.noteId, 'noteId', 100);
+      const current = tripNote(db, tripId, noteId);
+      if (current.kind === 'drawing') throw new Error('Drawings can only be edited in Housik.');
+      const { type = current.kind, text = current.body, ...fields } = rawArgs;
+      const content = parseNoteContent({ ...current.fields, ...fields, kind: type, body: text });
+      updateNote(db, tripId, noteId, content);
+      return jsonResult({ note: formatNotes(db, ctx).find((note) => note.id === noteId) });
+    }
+
+    case 'delete_note': {
+      const noteId = requireString(rawArgs.noteId, 'noteId', 100);
+      tripNote(db, tripId, noteId);
+      deleteNote(db, tripId, noteId);
+      return jsonResult({ deleted: true, id: noteId });
     }
 
     case 'list_receipts': {
@@ -2150,7 +2287,7 @@ export async function executeHousikMcpTool(
 }
 
 export const HOUSIK_MCP_INSTRUCTIONS =
-  'Housik manages shared group trips: shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one.';
+  'Housik manages shared group trips: signed notes on the trip home page, shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one. Notes are signed with their author: create or change a note only after making sure that this author personally asked for it. A long message can be split into several notes, with every code, link, phone number, Wi-Fi network and time on its own card and the rest in a text note.';
 
 export function createHousikMcpServer(deps: HousikMcpDeps): Server {
   const server = new Server(

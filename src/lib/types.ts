@@ -104,3 +104,16 @@ export type BringItem = {
   quantity: string;
   done: boolean;
 };
+export type NoteCardFields = {
+  code: { code: string; label: string };
+  wifi: { ssid: string; password: string };
+  time: { time: string; day: string; label: string };
+  phone: { number: string; label: string };
+  link: { url: string; label: string };
+};
+export type NoteFields = NoteCardFields & Record<'text' | 'drawing', Record<string, never>>;
+export type NoteKind = keyof NoteFields;
+export type NoteContent = {
+  [Kind in NoteKind]: { kind: Kind; fields: NoteFields[Kind]; body: string };
+}[NoteKind];
+export type Note = NoteContent & { id: string; author_id: string };

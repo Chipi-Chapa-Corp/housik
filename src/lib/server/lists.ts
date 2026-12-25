@@ -236,7 +236,7 @@ function nextBringItemPosition(
   return (row.pos ?? -1) + 1;
 }
 
-function assertMember(db: Database.Database, tripId: string, memberId: string) {
+export function assertMember(db: Database.Database, tripId: string, memberId: string) {
   if (!db.prepare('SELECT 1 FROM members WHERE trip_id=? AND id=?').get(tripId, memberId))
     throw new Error('Choose someone on this trip.');
 }
@@ -391,25 +391,32 @@ export function saveShoppingList(
   return listId;
 }
 
-export function reorderShoppingLists(db: Database.Database, tripId: string, listIds: string[]) {
+export function reorderTripRows(
+  db: Database.Database,
+  table: 'shopping_lists' | 'notes',
+  tripId: string,
+  currentIds: string[],
+  requestedIds: string[]
+) {
+  const known = new Set(currentIds);
+  const ordered = new Set([...requestedIds.filter((id) => known.has(id)), ...currentIds]);
+  const update = db.prepare(`UPDATE ${table} SET position=? WHERE id=? AND trip_id=?`);
   db.transaction(() => {
-    const existing = db
-      .prepare('SELECT id FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC')
-      .all(tripId) as { id: string }[];
-    const valid = new Set(existing.map((row) => row.id));
-    const ordered: string[] = [];
-    const seen = new Set<string>();
-    for (const id of listIds) {
-      if (!valid.has(id) || seen.has(id)) continue;
-      seen.add(id);
-      ordered.push(id);
-    }
-    for (const row of existing) {
-      if (!seen.has(row.id)) ordered.push(row.id);
-    }
-    const update = db.prepare('UPDATE shopping_lists SET position=? WHERE id=? AND trip_id=?');
-    ordered.forEach((id, index) => update.run(index, id, tripId));
+    [...ordered].forEach((id, index) => update.run(index, id, tripId));
   })();
+}
+
+export function reorderShoppingLists(db: Database.Database, tripId: string, listIds: string[]) {
+  const existing = db
+    .prepare('SELECT id FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC')
+    .all(tripId) as { id: string }[];
+  reorderTripRows(
+    db,
+    'shopping_lists',
+    tripId,
+    existing.map((row) => row.id),
+    listIds
+  );
 }
 
 export function deleteShoppingList(db: Database.Database, tripId: string, listId: string) {

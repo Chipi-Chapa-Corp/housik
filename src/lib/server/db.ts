@@ -12,6 +12,7 @@ import { migrateTripLocation } from './trip-location';
 import { migrateTelegramAuth } from './telegram-auth';
 import { avatarUrl, migrateAvatars } from './avatars';
 import { migrateLists, tripLists } from './lists';
+import { migrateNotes, tripNotes } from './notes';
 import type { Expense, Member, Tag, Payment } from '#lib/types.ts';
 
 const path = resolve(env.DATABASE_PATH || './data/housik.sqlite');
@@ -119,6 +120,7 @@ migrateTripLocation(db);
 migrateTelegramAuth(db);
 migrateAvatars(db);
 migrateLists(db);
+migrateNotes(db);
 export const id = () => randomUUID();
 export const today = () => new Date().toISOString().slice(0, 10);
 export type Trip = {
@@ -219,6 +221,7 @@ export function tripData(tripId: string) {
     receipts,
     placePhotos,
     shoppingLists,
-    bringItems
+    bringItems,
+    notes: tripNotes(db, tripId)
   };
 }

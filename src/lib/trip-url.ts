@@ -18,6 +18,7 @@ export type ShoppingItemView = '' | 'portions' | 'edit';
 export type TripRouteState = {
   tab: TripTab;
   photo: string;
+  note: string;
   mode: ListMode;
   list: string;
   hideBought: boolean;
@@ -48,6 +49,7 @@ const MODAL_SET = new Set<string>(TRIP_MODALS);
 export const DEFAULT_TRIP_ROUTE: TripRouteState = {
   tab: 'home',
   photo: '',
+  note: '',
   mode: 'buy',
   list: 'all',
   hideBought: false,
@@ -99,11 +101,13 @@ export function normalizeTripRoute(input: Partial<TripRouteState>): TripRouteSta
     input.modal && MODAL_SET.has(input.modal) ? (input.modal as TripModal) : '';
 
   if (tab === 'home') {
+    const homeModal = !photo && modal === 'settings' ? 'settings' : '';
     return {
       ...DEFAULT_TRIP_ROUTE,
       tab,
       photo,
-      modal: !photo && modal === 'settings' ? 'settings' : ''
+      note: photo || homeModal ? '' : cleanId(input.note),
+      modal: homeModal
     };
   }
 
@@ -204,6 +208,7 @@ export function parseTripUrl(params: SearchParamsLike): TripRouteState {
   return normalizeTripRoute({
     tab: TAB_SET.has(rawTab) ? (rawTab as TripTab) : undefined,
     photo: cleanId(params.get('photo')),
+    note: cleanId(params.get('note')),
     mode: LIST_MODE_SET.has(rawMode) ? (rawMode as ListMode) : 'buy',
     list: rawList || 'all',
     hideBought: params.get('bought') === 'hide',
@@ -233,6 +238,7 @@ export function buildTripUrl(tripId: string, state: Partial<TripRouteState> = {}
   if (normalized.tab === 'home') {
     if (normalized.photo) params.set('photo', normalized.photo);
     else if (normalized.modal === 'settings') params.set('modal', 'settings');
+    else if (normalized.note) params.set('note', normalized.note);
   } else if (normalized.tab === 'lists') {
     if (normalized.mode === 'bring') {
       params.set('mode', 'bring');

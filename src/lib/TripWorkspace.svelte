@@ -51,6 +51,7 @@
   import ReceiptViewer from '#lib/ReceiptViewer.svelte';
   import ThemeToggle from '#lib/ThemeToggle.svelte';
   import TripLists from '#lib/TripLists.svelte';
+  import TripNotes from '#lib/TripNotes.svelte';
   import { slidePill } from '#lib/slide-pill.ts';
   import { cents } from '#lib/money.ts';
   import { inputCurrency, toCzk } from '#lib/currency.ts';
@@ -346,6 +347,9 @@
     } else if (route.tab === 'settle' && route.payment) {
       key = `payment:${route.payment}`;
       selector = `[data-payment-id="${route.payment}"]`;
+    } else if (route.tab === 'home' && route.note) {
+      key = `note:${route.note}`;
+      selector = `[data-note-id="${route.note}"]`;
     }
     if (!key) {
       lastWorkspaceTarget = '';
@@ -579,16 +583,19 @@
       return 0;
     }
   }
-  async function copyUrl(pathOrUrl: string, toastText = 'Link copied'): Promise<boolean> {
-    const href = pathOrUrl.startsWith('http') ? pathOrUrl : `${window.location.origin}${pathOrUrl}`;
+  async function copyText(text: string, copied: string, failed: string): Promise<boolean> {
     try {
-      await navigator.clipboard.writeText(href);
-      showNotice(toastText, 2500);
+      await navigator.clipboard.writeText(text);
+      showNotice(copied, 2500);
       return true;
     } catch {
-      showNotice('Copy the URL from your address bar.', 3000);
+      showNotice(failed, 3000);
       return false;
     }
+  }
+  function copyUrl(pathOrUrl: string, toastText = 'Link copied'): Promise<boolean> {
+    const href = pathOrUrl.startsWith('http') ? pathOrUrl : `${window.location.origin}${pathOrUrl}`;
+    return copyText(href, toastText, 'Copy the URL from your address bar.');
   }
   async function copyLink() {
     await copyUrl(buildTripUrl(data.trip.id), 'Trip link copied');
@@ -883,6 +890,16 @@
               onLocation={() => open('settings')}
             />
           </div>
+
+          <TripNotes
+            tripId={data.trip.id}
+            members={data.members}
+            currentMemberId={data.session.member_id}
+            notes={data.notes}
+            {highlightedTarget}
+            onCopyUrl={copyUrl}
+            onCopyText={(text) => copyText(text, 'Copied', 'Could not copy.')}
+          />
 
           {#if data.placePhotos.length}
             <PlacePhotos

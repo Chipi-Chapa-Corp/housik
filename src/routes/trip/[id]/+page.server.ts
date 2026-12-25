@@ -55,6 +55,13 @@ import {
   updateShoppingItemQuantity,
   updateShoppingSubItemQuantity
 } from '#lib/server/lists.ts';
+import {
+  createNote,
+  deleteNote,
+  parseNoteContent,
+  reorderNotes,
+  updateNote
+} from '#lib/server/notes.ts';
 
 const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
 
@@ -172,6 +179,9 @@ export const actions: Actions = {
             .get(s.trip_id, s.member_id) ||
           db
             .prepare('SELECT 1 FROM receipt_drafts WHERE trip_id=? AND uploader_id=? LIMIT 1')
+            .get(s.trip_id, s.member_id) ||
+          db
+            .prepare('SELECT 1 FROM notes WHERE trip_id=? AND author_id=? LIMIT 1')
             .get(s.trip_id, s.member_id)
         );
         const detach = () =>
@@ -658,5 +668,22 @@ export const actions: Actions = {
     const s = requireSession(event);
     const memberId = String(f.get('member_id') || '').trim() || null;
     reorderBringItems(db, s.trip_id, memberId, parseReorderIds(f.get('ids')));
+  }),
+  createNote: wrap((event, f) => {
+    const s = requireSession(event);
+    if (!s.member_id) error(403, 'Join this trip first.');
+    createNote(db, s.trip_id, s.member_id, parseNoteContent(Object.fromEntries(f)));
+  }),
+  updateNote: wrap((event, f) => {
+    const s = requireSession(event);
+    updateNote(db, s.trip_id, text(f, 'id'), parseNoteContent(Object.fromEntries(f)));
+  }),
+  deleteNote: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteNote(db, s.trip_id, text(f, 'id'));
+  }),
+  reorderNotes: wrap((event, f) => {
+    const s = requireSession(event);
+    reorderNotes(db, s.trip_id, parseReorderIds(f.get('ids')));
   })
 };

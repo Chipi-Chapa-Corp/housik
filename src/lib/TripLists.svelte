@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { deserialize } from '$app/forms';
   import { refreshAll } from '$app/navigation';
   import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -25,6 +24,7 @@
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
+  import { postAction as sendAction } from '#lib/post-action.ts';
   import { slidePill } from '#lib/slide-pill.ts';
   import {
     buildTripUrl,
@@ -1019,29 +1019,10 @@
     }
   }
 
-  async function postAction(
-    action: string,
-    fields: Record<string, string>
-  ): Promise<{ ok: true; data?: Record<string, unknown> } | { ok: false; error: string }> {
-    const body = new FormData();
-    for (const [key, value] of Object.entries(fields)) body.set(key, value);
+  async function postAction(action: string, fields: Record<string, string>) {
     inFlight++;
     try {
-      const response = await fetch(`?/${action}`, {
-        method: 'POST',
-        body,
-        headers: { accept: 'application/json' }
-      });
-      const result = deserialize(await response.text());
-      if (result.type === 'success') {
-        return { ok: true, data: result.data as Record<string, unknown> | undefined };
-      }
-      if (result.type === 'failure') {
-        return { ok: false, error: String(result.data?.error || 'Could not save.') };
-      }
-      return { ok: false, error: 'Could not save.' };
-    } catch {
-      return { ok: false, error: 'Connection failed. Try again.' };
+      return await sendAction(action, fields);
     } finally {
       inFlight--;
     }
