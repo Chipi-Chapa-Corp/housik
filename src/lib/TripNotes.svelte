@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { refreshAll } from '$app/navigation';
+  import { Pencil, Plus } from '@lucide/svelte';
   import NoteCard from '#lib/NoteCard.svelte';
   import NoteEditor from '#lib/NoteEditor.svelte';
   import { postAction, type ActionOutcome } from '#lib/post-action.ts';
@@ -8,7 +9,6 @@
   import type { Member, Note } from '#lib/types.ts';
 
   const GRID_ROW = 4;
-  const TOUCH_HOLD_MS = 280;
 
   type Drag = {
     note: Note;
@@ -22,7 +22,6 @@
     width: number;
     started: boolean;
     targetId: string;
-    hold?: ReturnType<typeof setTimeout>;
   };
 
   let {
@@ -45,9 +44,9 @@
 
   let ordered = $derived(notes);
   let editingIds = $state<string[]>([]);
+  let adding = $state(false);
   let measured = $state(false);
   let drag = $state<Drag | null>(null);
-  let suppressClick = false;
   let error = $state('');
 
   const memberById = $derived(new Map(members.map((member) => [member.id, member])));
@@ -67,14 +66,6 @@
     const observer = new ResizeObserver(update);
     observer.observe(content);
     return () => observer.disconnect();
-  }
-
-  function holdScroll(node: HTMLElement) {
-    const prevent = (event: TouchEvent) => {
-      if (drag?.started) event.preventDefault();
-    };
-    node.addEventListener('touchmove', prevent, { passive: false });
-    return () => node.removeEventListener('touchmove', prevent);
   }
 
   async function submit(action: string, fields: Record<string, string>): Promise<ActionOutcome> {
@@ -119,9 +110,8 @@
   }
 
   function startDrag(event: PointerEvent & { currentTarget: HTMLElement }, note: Note) {
-    suppressClick = false;
     if (event.button !== 0 || !event.isPrimary) return;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = event.currentTarget.parentElement!.getBoundingClientRect();
     drag = {
       note,
       pointerId: event.pointerId,
@@ -133,13 +123,7 @@
       offsetY: event.clientY - rect.top,
       width: rect.width,
       started: false,
-      targetId: '',
-      hold:
-        event.pointerType === 'mouse'
-          ? undefined
-          : setTimeout(() => {
-              if (drag) drag.started = true;
-            }, TOUCH_HOLD_MS)
+      targetId: ''
     };
   }
 
@@ -147,7 +131,6 @@
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!drag.started) {
       if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
-      if (drag.hold) return cancelDrag();
       drag.started = true;
     }
     drag.x = event.clientX - drag.offsetX;
@@ -161,9 +144,6 @@
   }
 
   function cancelDrag() {
-    if (!drag) return;
-    clearTimeout(drag.hold);
-    suppressClick = drag.started;
     drag = null;
   }
 
@@ -190,11 +170,24 @@
 
 {#if me || notes.length}
   <section class="board" aria-label="Notes">
+    {#if me}
+      <button
+        type="button"
+        class="add"
+        aria-label={adding ? 'Close new note' : 'Add note'}
+        aria-expanded={adding}
+        onclick={() => (adding = !adding)}><Plus size={20} /></button
+      >
+    {/if}
     <div class="grid" class:measured>
-      {#if me}
+      {#if me && adding}
         <div class="cell wide">
           <div class="content" {@attach measure}>
-            <NoteEditor author={me} onSave={(content) => submit('createNote', content)} />
+            <NoteEditor
+              author={me}
+              onSave={(content) => submit('createNote', content)}
+              onClose={() => (adding = false)}
+            />
           </div>
         </div>
       {/if}
@@ -217,39 +210,28 @@
                   note,
                   url: buildTripUrl(tripId, { note: note.id }),
                   onCopyUrl,
-                  onClose: () => closeEditor(note.id),
                   onRemove: () => submit('deleteNote', { id: note.id })
                 }}
                 onSave={(content) => submit('updateNote', { ...content, id: note.id })}
+                onClose={() => closeEditor(note.id)}
               />
             {:else}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div
-                class="card"
-                onpointerdown={(event) => startDrag(event, note)}
-                onclickcapture={(event) => {
-                  if (!suppressClick) return;
-                  suppressClick = false;
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                oncontextmenu={(event) => {
-                  if (drag) event.preventDefault();
-                }}
-                {@attach holdScroll}
-              >
-                <NoteCard {note} {author} onCopy={onCopyText}>
-                  {#snippet overlay()}
-                    <button
-                      type="button"
-                      class="open"
-                      aria-label="Edit note: {summary(note)}"
-                      aria-keyshortcuts="ArrowUp ArrowDown"
-                      onclick={() => editingIds.push(note.id)}
-                      onkeydown={(event) => nudge(event, note.id)}
-                    ></button>
-                  {/snippet}
-                </NoteCard>
+              <div class="card">
+                <NoteCard {note} {author} onCopy={onCopyText} />
+                <button
+                  type="button"
+                  class="handle"
+                  aria-label="Move note: {summary(note)}"
+                  aria-keyshortcuts="ArrowUp ArrowDown"
+                  onpointerdown={(event) => startDrag(event, note)}
+                  onkeydown={(event) => nudge(event, note.id)}
+                ></button>
+                <button
+                  type="button"
+                  class="edit"
+                  aria-label="Edit note: {summary(note)}"
+                  onclick={() => editingIds.push(note.id)}><Pencil size={15} /></button
+                >
               </div>
             {/if}
           </div>
@@ -288,11 +270,38 @@
       0 0 / 100% 26px;
   }
 
+  .add {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin: -18px 0 2px auto;
+    border-radius: 50%;
+    color: var(--ink-3);
+  }
+
+  .add:hover {
+    background: var(--surface-sub);
+    color: var(--ink);
+  }
+
+  .add :global(svg) {
+    transition: transform 0.2s var(--ease);
+  }
+
+  .add[aria-expanded='true'] :global(svg) {
+    transform: rotate(45deg);
+  }
+
   .grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 14px;
     margin-bottom: calc(-1 * var(--note-gap));
+  }
+
+  .grid:empty {
+    display: none;
   }
 
   .grid.measured {
@@ -314,22 +323,33 @@
   }
 
   .card {
-    cursor: grab;
-    user-select: none;
-    -webkit-touch-callout: none;
-    touch-action: pan-y;
+    position: relative;
   }
 
-  .open {
+  .handle {
     position: absolute;
-    inset: 0;
-    z-index: 1;
-    width: 100%;
-    cursor: inherit;
+    z-index: 4;
+    top: -18px;
+    left: 20%;
+    width: 60%;
+    height: 38px;
+    cursor: grab;
+    touch-action: none;
   }
 
-  .open:focus-visible {
-    outline-offset: -6px;
+  .edit {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 32px;
+    color: var(--ink-3);
+  }
+
+  .edit:hover {
+    color: var(--ink);
   }
 
   .placeholder {
@@ -349,14 +369,16 @@
     pointer-events: none;
   }
 
+  @container board (max-width: 599px) {
+    .cell:has(:global(.details)) {
+      grid-column: span 2;
+    }
+  }
+
   @container board (min-width: 600px) {
     .grid {
       grid-template-columns: repeat(3, minmax(0, 1fr));
       column-gap: 24px;
-    }
-
-    .cell.wide:not(:has(:global([data-long]))) {
-      grid-column: auto;
     }
   }
 

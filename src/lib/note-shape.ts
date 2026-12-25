@@ -59,8 +59,16 @@ export const NOTE_TYPES: { [Kind in NoteKind]: NoteType<Kind> } = {
 
 export const MAX_NOTE_LENGTH = 20_000;
 
+const COLUMN_CHARACTERS = 22;
+const MAX_COLUMN_LINES = 8;
+
 export function isLongText(text: string) {
-  return text.length > 400 || text.split('\n').length > 12 || /^\s*(?:\||```)/m.test(text);
+  if (/^\s*(?:\||```)/m.test(text)) return true;
+  const lines = text
+    .replace(/\]\([^)]*\)/g, ']')
+    .split('\n')
+    .map((line) => Math.max(1, Math.ceil(line.length / COLUMN_CHARACTERS)));
+  return lines.reduce((total, count) => total + count, 0) > MAX_COLUMN_LINES;
 }
 
 export function wifiQrPayload(ssid: string, password: string) {

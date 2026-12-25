@@ -16,16 +16,21 @@ async function reload(page: Page) {
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
 }
 
+const openEditor = (page: Page) =>
+  board(page).getByRole('button', { name: 'Add note', exact: true }).click();
+
 async function addNote(page: Page, text: string) {
   const count = await cards(page).count();
+  await openEditor(page);
   await board(page).getByPlaceholder('Write a note').fill(text);
   await board(page).getByRole('button', { name: 'Add', exact: true }).click();
   await expect(cards(page)).toHaveCount(count + 1);
-  await expect(board(page).getByPlaceholder('Write a note')).toHaveValue('');
+  await expect(board(page).getByPlaceholder('Write a note')).toHaveCount(0);
 }
 
 async function addCard(page: Page, type: string, values: Record<string, string>) {
   const count = await cards(page).count();
+  await openEditor(page);
   await board(page).getByRole('button', { name: type, exact: true }).click();
   for (const [name, value] of Object.entries(values))
     await board(page).getByRole('textbox', { name, exact: true }).fill(value);
@@ -84,7 +89,15 @@ test('notes become cards, are shared with other members and can be edited, linke
     'https://example.com/passes'
   );
 
+  // Note text can be selected, and only the pencil opens the editor.
+  await card(page, 'Bring slippers').getByText('Bring slippers').click({ clickCount: 3 });
+  expect(await page.evaluate(() => getSelection()!.toString().trim())).toContain(
+    'Bring slippers, the floor is freezing'
+  );
+  await expect(board(page).getByRole('textbox')).toHaveCount(0);
+
   // Text that looks like a card stays text until a type is chosen.
+  await openEditor(page);
   await board(page).getByPlaceholder('Write a note').fill('Locker pin 1234');
   await page.keyboard.press('Control+Enter');
   await expect(card(page, 'Locker pin 1234')).toBeVisible();
@@ -124,14 +137,14 @@ test('notes become cards, are shared with other members and can be edited, linke
   const before = await noteOrder(page);
   const from = (await card(page, 'Petra').boundingBox())!;
   const to = (await card(page, 'Who has the speaker?').boundingBox())!;
-  await page.mouse.move(from.x + 60, from.y + 24);
+  await page.mouse.move(from.x + from.width / 2, from.y + 4);
   await page.mouse.down();
   await page.mouse.move(to.x + 60, to.y + 40, { steps: 10 });
   await page.mouse.up();
   const moved = 'Petra, host';
   const expected = [moved, ...before.filter((label) => label !== moved)];
   await expect.poll(() => noteOrder(page)).toEqual(expected);
-  const moveButton = page.getByRole('button', { name: `Edit note: ${moved}` });
+  const moveButton = page.getByRole('button', { name: `Move note: ${moved}` });
   await moveButton.focus();
   await moveButton.press('ArrowDown');
   await expect(moveButton).toBeFocused();
@@ -155,6 +168,7 @@ test('notes become cards, are shared with other members and can be edited, linke
 test('drawings are saved, reopened and corrected stroke by stroke', async ({ page }) => {
   await loginWithTelegram(page, 'Mika', { telegramId: '730000003' });
   await createFixtureTrip(page, { people: false });
+  await openEditor(page);
   await board(page).getByRole('button', { name: 'Draw', exact: true }).click();
   const area = (await page.getByRole('img', { name: 'Drawing area' }).boundingBox())!;
   for (const offset of [30, 70]) {
@@ -175,7 +189,7 @@ test('drawings are saved, reopened and corrected stroke by stroke', async ({ pag
   await expect(drawing.locator('path')).toHaveCount(1);
 });
 
-test('on a phone notes scroll with a swipe and move after a long press', async ({ browser }) => {
+test('on a phone notes scroll with a swipe and move by the tape', async ({ browser }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 800 },
     hasTouch: true,
@@ -198,15 +212,14 @@ test('on a phone notes scroll with a swipe and move after a long press', async (
       type,
       touchPoints: type === 'touchEnd' ? [] : [{ x, y }]
     });
-  const center = async (text: string) => {
+  const pointOn = async (text: string, offsetY: number) => {
     const box = (await card(page, text).boundingBox())!;
-    return { x: box.x + box.width / 2, y: box.y + 50 };
+    return { x: box.x + box.width / 2, y: box.y + offsetY };
   };
-  async function drag(from: string, to: string, hold: number) {
-    const start = await center(from);
-    const end = await center(to);
+  async function drag(from: string, to: string, grabY: number) {
+    const start = await pointOn(from, grabY);
+    const end = await pointOn(to, 50);
     await send('touchStart', start.x, start.y);
-    await page.waitForTimeout(hold);
     for (let step = 1; step <= 8; step++)
       await send(
         'touchMove',
@@ -216,13 +229,13 @@ test('on a phone notes scroll with a swipe and move after a long press', async (
     await send('touchEnd');
   }
 
-  await drag('Third', 'First', 0);
+  await drag('Third', 'First', 50);
   await page.waitForTimeout(300);
   expect((await noteOrder(page))[3]).toBe('Third');
   await expect(board(page).getByRole('button', { name: 'Save' })).toHaveCount(0);
 
   await card(page, 'Third').scrollIntoViewIfNeeded();
-  await drag('Third', 'First', 400);
+  await drag('Third', 'First', 4);
   await expect.poll(() => noteOrder(page)).toEqual(['Gate code', 'Third', 'First', 'Second']);
   await context.close();
 });
@@ -309,6 +322,9 @@ test('a card type is picked by hand and keeps instructions on the same card', as
   await loginWithTelegram(page, 'Mika', { telegramId: '730000006' });
   await createFixtureTrip(page, { people: false });
   const pad = board(page);
+  await expect(pad.getByRole('textbox')).toHaveCount(0);
+  await openEditor(page);
+  await expect(pad.getByPlaceholder('Write a note')).toBeFocused();
   await pad.getByRole('button', { name: 'Code', exact: true }).click();
   await expect(pad.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
   await expect(pad.getByRole('textbox', { name: 'Code', exact: true })).toBeFocused();
@@ -323,12 +339,10 @@ test('a card type is picked by hand and keeps instructions on the same card', as
   await expect(note.getByRole('listitem')).toHaveText(['Press the lever', 'Reset to 0000']);
   await note.getByRole('button', { name: 'Copy 2607' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('2607');
-  await expect(pad.getByPlaceholder('Write a note')).toHaveValue('');
+  await expect(pad.getByRole('textbox')).toHaveCount(0);
 
   // Another type keeps the title and details, and a failed save keeps the form.
-  await page
-    .getByRole('button', { name: 'Edit note: Key box' })
-    .click({ position: { x: 16, y: 16 } });
+  await page.getByRole('button', { name: 'Edit note: Key box' }).click();
   await note.getByRole('button', { name: 'Link', exact: true }).click();
   await note.getByRole('textbox', { name: 'Link', exact: true }).fill('javascript:alert(1)');
   await note.getByRole('button', { name: 'Save', exact: true }).click();
@@ -339,10 +353,13 @@ test('a card type is picked by hand and keeps instructions on the same card', as
   await expect(note).toContainText('Press the lever');
 
   // Written text survives switching between types.
+  await openEditor(page);
   await pad.getByPlaceholder('Write a note').fill('Fri 15:00 Check-in');
   await pad.getByRole('button', { name: 'Time', exact: true }).click();
   await expect(pad.getByRole('textbox', { name: 'Time', exact: true })).toHaveValue('');
   await expect(pad.getByPlaceholder('Details')).toHaveValue('Fri 15:00 Check-in');
   await pad.getByRole('button', { name: 'Text', exact: true }).click();
   await expect(pad.getByPlaceholder('Write a note')).toHaveValue('Fri 15:00 Check-in');
+  await pad.getByRole('button', { name: 'Close new note' }).click();
+  await expect(pad.getByRole('textbox')).toHaveCount(0);
 });

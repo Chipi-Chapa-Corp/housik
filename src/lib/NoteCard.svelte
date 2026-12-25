@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { ArrowUpRight, Check, Copy, Phone } from '@lucide/svelte';
   import { encode } from 'uqr';
   import NoteTape from '#lib/NoteTape.svelte';
@@ -10,13 +9,11 @@
   let {
     note,
     author,
-    onCopy,
-    overlay
+    onCopy
   }: {
     note: NoteContent;
     author: Member;
     onCopy: (text: string) => Promise<boolean>;
-    overlay?: Snippet;
   } = $props();
 
   let copied = $state(false);
@@ -89,22 +86,19 @@
         <strong>{label || number}</strong>
         {#if label}<span class="label">{number}</span>{/if}
         <div class="row">
-          <a class="action" href="tel:{number.replace(/[^\d+]/g, '')}" draggable="false"
-            ><Phone size={16} />Call</a
-          >
+          <a class="action" href="tel:{number.replace(/[^\d+]/g, '')}"><Phone size={16} />Call</a>
           {@render copyButton(number, '')}
         </div>
       {:else}
         {@const { url, label } = note.fields}
         {@const host = new URL(url).hostname.replace(/^www\./, '')}
-        <a class="stamp" href={url} target="_blank" rel="noopener noreferrer" draggable="false">
+        <a class="stamp" href={url} target="_blank" rel="noopener noreferrer">
           <strong>{label || host}</strong>
           <span class="host"><span>{host}</span><ArrowUpRight size={18} /></span>
         </a>
       {/if}
       {#if note.body}<div class="details"><NoteText text={note.body} /></div>{/if}
     {/if}
-    {@render overlay?.()}
   </div>
   <NoteTape {author} />
 </div>
@@ -121,12 +115,6 @@
     background: var(--paper);
     color: var(--ink);
     overflow-wrap: anywhere;
-  }
-
-  .skin a,
-  .action {
-    position: relative;
-    z-index: 2;
   }
 
   strong {

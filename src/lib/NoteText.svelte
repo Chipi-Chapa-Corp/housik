@@ -13,19 +13,11 @@
   const foldable = $derived(height > FOLD_ABOVE_HEIGHT);
 
   const typed = (list: Token[]) => list as MarkedToken[];
-  function raiseWhenScrollable(table: HTMLElement) {
-    const observer = new ResizeObserver(() => {
-      table.style.zIndex = table.scrollWidth > table.clientWidth ? '2' : 'auto';
-    });
-    observer.observe(table);
-    return () => observer.disconnect();
-  }
-
   const isSafeLink = (href: string) => /^(?:https?|mailto|tel):/i.test(href);
 </script>
 
 {#snippet link(href: string, label: Token[], fallback: string)}
-  {#if isSafeLink(href)}<a {href} target="_blank" rel="noopener noreferrer" draggable="false"
+  {#if isSafeLink(href)}<a {href} target="_blank" rel="noopener noreferrer"
       >{#if label.length}{@render content(label)}{:else}{fallback}{/if}</a
     >{:else}{fallback}{/if}
 {/snippet}
@@ -50,7 +42,7 @@
         {@render content(token.tokens)}
       </blockquote>
     {:else if token.type === 'code'}<pre><code>{token.text}</code></pre>
-    {:else if token.type === 'table'}<div class="table" {@attach raiseWhenScrollable}>
+    {:else if token.type === 'table'}<div class="table">
         <table>
           <thead
             ><tr
@@ -140,8 +132,6 @@
   }
 
   a {
-    position: relative;
-    z-index: 2;
     color: var(--link);
   }
 
@@ -195,7 +185,6 @@
   }
 
   .table {
-    position: relative;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -223,8 +212,6 @@
   }
 
   button {
-    position: relative;
-    z-index: 2;
     display: block;
     height: 26px;
     font-size: 0.875rem;

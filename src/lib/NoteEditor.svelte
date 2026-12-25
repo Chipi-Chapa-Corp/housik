@@ -11,18 +11,19 @@
     note: Note;
     url: string;
     onCopyUrl: (href: string) => Promise<boolean>;
-    onClose: () => void;
     onRemove: () => Promise<ActionOutcome>;
   };
 
   let {
     author,
     existing,
-    onSave
+    onSave,
+    onClose
   }: {
     author: Member;
     existing?: Existing;
     onSave: (content: Record<string, string>) => Promise<ActionOutcome>;
+    onClose: () => void;
   } = $props();
 
   const initial = untrack(() => existing?.note);
@@ -109,17 +110,12 @@
 
   async function save() {
     if (busy || !ready) return;
-    if (!(await run(() => onSave({ ...fields, kind, body })))) return;
-    if (existing) return existing.onClose();
-    text = '';
-    strokes = [];
-    fields = { ...emptyFields };
-    kind = 'text';
+    if (await run(() => onSave({ ...fields, kind, body }))) onClose();
   }
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) void save();
-    if (event.key === 'Escape') existing?.onClose();
+    if (event.key === 'Escape') onClose();
   }
 </script>
 
@@ -173,7 +169,7 @@
         placeholder={type.fields.length ? 'Details' : 'Write a note'}
         maxlength={MAX_NOTE_LENGTH}
         rows={type.fields.length ? 2 : 3}
-        {@attach initial?.kind === 'text' && focusField}></textarea>
+        {@attach kind === 'text' && focusField}></textarea>
     {/if}
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     <div class="bar">
@@ -335,6 +331,12 @@
     border-color: var(--cta-bg);
     background: var(--cta-bg);
     color: var(--cta-fg);
+  }
+
+  @container board (min-width: 700px) {
+    .types button {
+      flex-basis: auto;
+    }
   }
 
   .bar {
