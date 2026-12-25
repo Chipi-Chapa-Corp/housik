@@ -57,6 +57,7 @@ import {
   tripNotes,
   updateNote
 } from './notes.ts';
+import { resolveShortIds, shortIdFormatter } from './short-ids.ts';
 
 export type AmountInputFn = (
   value: unknown,
@@ -140,7 +141,8 @@ const AUTH_PROPERTIES = {
 const TRIP_ID_PROPERTY = {
   tripId: {
     type: 'string',
-    description: 'Trip ID. Optional when only one enabled trip is accessible.'
+    description:
+      'Trip ID, such as trip1 (trip_id in list_trips). Optional when only one enabled trip is accessible.'
   }
 } as const;
 
@@ -996,10 +998,12 @@ function requireTripContext(db: Database.Database, args: JsonObject): TripContex
         throw new Error(
           'No enabled Housik trips are accessible to your Telegram account in this chat.'
         );
-      else
+      else {
+        const { shortId } = shortIdFormatter(db);
         throw new Error(
-          `Multiple trips are enabled in this chat (${accessible.map((t) => `${t.name}: ${t.id}`).join(', ')}). Specify tripId.`
+          `Multiple trips are enabled in this chat (${accessible.map((t) => `${t.name}: ${shortId(t.id)}`).join(', ')}). Specify tripId.`
         );
+      }
     }
   } else if (!tripId) {
     throw new Error('tripId is required.');
@@ -1181,7 +1185,7 @@ function parsePagination(rawArgs: JsonObject): {
 function paginateToBudget<T>(
   items: T[],
   pagination: { offset: number; limit: number | undefined; explicit: boolean },
-  maxBytes: number,
+  fits: (payload: Record<string, unknown>) => boolean,
   buildPayload: (slice: T[], meta?: Record<string, unknown>) => Record<string, unknown>,
   hint: string
 ): Record<string, unknown> {
@@ -1199,7 +1203,7 @@ function paginateToBudget<T>(
   };
 
   const initial = buildPayload(window, explicit ? makeMeta(window.length, false) : undefined);
-  if (window.length <= 1 || utf8Bytes(initial) <= maxBytes) return initial;
+  if (window.length <= 1 || fits(initial)) return initial;
 
   let low = 1;
   let high = window.length - 1;
@@ -1207,7 +1211,7 @@ function paginateToBudget<T>(
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
     const candidate = buildPayload(window.slice(0, mid), makeMeta(mid, true));
-    if (utf8Bytes(candidate) <= maxBytes) {
+    if (fits(candidate)) {
       best = mid;
       low = mid + 1;
     } else {
@@ -1397,8 +1401,7 @@ export async function executeHousikMcpTool(
   rawArgs: JsonObject
 ): Promise<CallToolResult> {
   const { db } = deps;
-  const now = deps.now ?? (() => new Date());
-  const maxBytes = deps.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const { shorten } = shortIdFormatter(db);
 
   if (toolName === 'list_trips') {
     const telegramId = parseTelegramUserId(rawArgs.telegramUserId);
@@ -1408,9 +1411,31 @@ export async function executeHousikMcpTool(
     return jsonResult({
       linked: true,
       user: { id: user.id, name: user.name, telegram_id: user.telegram_id },
-      trips: listAccessibleTrips(db, user, allowedTripIds)
+      trips: listAccessibleTrips(db, user, allowedTripIds).map(({ id, ...trip }) => ({
+        id,
+        ...shorten({ trip_id: id, ...trip })
+      }))
     });
   }
+
+  const { structuredContent, content } = await executeTripTool(
+    deps,
+    toolName,
+    resolveShortIds(db, rawArgs)
+  );
+  return jsonResult(shorten(structuredContent!), content.slice(1));
+}
+
+async function executeTripTool(
+  deps: HousikMcpDeps,
+  toolName: string,
+  rawArgs: JsonObject
+): Promise<CallToolResult> {
+  const { db } = deps;
+  const now = deps.now ?? (() => new Date());
+  const maxBytes = deps.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const { shortId, shorten } = shortIdFormatter(db);
+  const fits = (payload: Record<string, unknown>) => utf8Bytes(shorten(payload)) <= maxBytes;
 
   const ctx = requireTripContext(db, rawArgs);
   const tripId = ctx.trip.id;
@@ -1678,7 +1703,7 @@ export async function executeHousikMcpTool(
           paginateToBudget(
             formattedBring,
             pagination,
-            maxBytes,
+            fits,
             (slice, meta) => ({
               trip_id: tripId,
               bring_items: slice,
@@ -1698,7 +1723,7 @@ export async function executeHousikMcpTool(
           paginateToBudget(
             formattedItems,
             pagination,
-            maxBytes,
+            fits,
             (slice, meta) => ({
               trip_id: tripId,
               shopping_lists: [{ id: target.id, name: target.name, items: slice }],
@@ -1723,7 +1748,7 @@ export async function executeHousikMcpTool(
           : {})
       };
 
-      if (utf8Bytes(fullPayload) > maxBytes) {
+      if (!fits(fullPayload)) {
         return jsonResult(
           buildSummaryPayload(
             true,
@@ -1994,7 +2019,7 @@ export async function executeHousikMcpTool(
         });
       }
       const fullPayload = { trip_id: tripId, notes: filtered };
-      if (utf8Bytes(fullPayload) > maxBytes) {
+      if (!fits(fullPayload)) {
         return jsonResult({
           trip_id: tripId,
           summary_only: true,
@@ -2100,7 +2125,7 @@ export async function executeHousikMcpTool(
       }
 
       const fullReceiptsPayload = { receipts: formatted };
-      if (rawArgs.includeItems !== true && utf8Bytes(fullReceiptsPayload) > maxBytes) {
+      if (rawArgs.includeItems !== true && !fits(fullReceiptsPayload)) {
         return jsonResult({
           receipts: formatted.map(buildReceiptHeader),
           items_omitted: true,
@@ -2152,7 +2177,7 @@ export async function executeHousikMcpTool(
           const existing = db
             .prepare('SELECT * FROM expenses WHERE id=? AND receipt_id=? AND trip_id=?')
             .get(expenseId, receiptId, tripId) as Expense | undefined;
-          if (!existing) throw new Error(`Receipt item ${expenseId} not found.`);
+          if (!existing) throw new Error(`Receipt item ${shortId(expenseId)} not found.`);
 
           const title =
             record.title !== undefined ? requireString(record.title, 'title', 100) : existing.title;
@@ -2301,7 +2326,7 @@ export async function executeHousikMcpTool(
           const result = db
             .prepare('DELETE FROM expenses WHERE id=? AND receipt_id=? AND trip_id=?')
             .run(expenseId, receiptId, tripId);
-          if (!result.changes) throw new Error(`Receipt item ${expenseId} not found.`);
+          if (!result.changes) throw new Error(`Receipt item ${shortId(expenseId)} not found.`);
         }
         for (const item of preparedUpdates) {
           db.prepare(
@@ -2360,7 +2385,7 @@ export async function executeHousikMcpTool(
         assertAllocations(db, tripId);
       })();
 
-      return executeHousikMcpTool(deps, 'list_receipts', {
+      return executeTripTool(deps, 'list_receipts', {
         telegramUserId: rawArgs.telegramUserId,
         allowedTripIds: rawArgs.allowedTripIds,
         tripId,
@@ -2405,7 +2430,7 @@ export async function executeHousikMcpTool(
         paginateToBudget(
           formatted,
           pagination,
-          maxBytes,
+          fits,
           (slice, meta) => ({
             expenses: slice,
             ...(meta ?? {})
@@ -2658,7 +2683,7 @@ export async function executeHousikMcpTool(
         paginateToBudget(
           formatted,
           pagination,
-          maxBytes,
+          fits,
           (slice, meta) => ({
             current_member: currentMember,
             payments: slice,
@@ -2789,7 +2814,7 @@ export async function executeHousikMcpTool(
 }
 
 export const HOUSIK_MCP_INSTRUCTIONS =
-  'Housik manages shared group trips: signed notes on the trip home page, shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one. Notes are signed with their author: create or change a note only after making sure that this author personally asked for it. A long message can be split into several notes, with every code, link, phone number, Wi-Fi network and time on its own card and the rest in a text note.';
+  'IDs are short: a letter for the kind and a number, such as m2 for a member, e14 for an expense or n3 for a note. Pass them exactly as Housik returned them. Housik manages shared group trips: signed notes on the trip home page, shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one. Notes are signed with their author: create or change a note only after making sure that this author personally asked for it. A long message can be split into several notes, with every code, link, phone number, Wi-Fi network and time on its own card and the rest in a text note.';
 
 export function createHousikMcpServer(deps: HousikMcpDeps): Server {
   const server = new Server(

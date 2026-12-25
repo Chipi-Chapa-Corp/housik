@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { cents } from '../src/lib/money.ts';
 import { migrateLists } from '../src/lib/server/lists.ts';
 import { migrateNotes } from '../src/lib/server/notes.ts';
+import { migrateShortIds } from '../src/lib/server/short-ids.ts';
 import { migratePaymentStatus } from '../src/lib/server/payment-status.ts';
 import { migrateReceiptNames } from '../src/lib/server/receipt-names.ts';
 import { migrateTelegramAuth } from '../src/lib/server/telegram-auth.ts';
@@ -82,6 +83,7 @@ CREATE TABLE payments (
   migrateTelegramAuth(db);
   migrateLists(db);
   migrateNotes(db);
+  migrateShortIds(db);
 
   db.exec(`
 INSERT INTO users(id,username,password,name,telegram_id) VALUES
@@ -147,8 +149,12 @@ function createDeps(db: Database.Database): { deps: HousikMcpDeps; deletedReceip
   };
 }
 
+const STORED_ID =
+  /[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}|"(trip-(alp|private)|m-[a-z-]+|tag-r1|rcpt-1|exp-\d)"/;
+
 async function callJson(client: Client, name: string, args: Record<string, unknown>) {
   const result = await client.callTool({ name, arguments: args });
+  if (name !== 'list_trips') assert.doesNotMatch(JSON.stringify(result), STORED_ID);
   return {
     isError: Boolean(result.isError),
     data: result.structuredContent as Record<string, unknown> | undefined,
@@ -188,7 +194,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
 
     const unlinkedOverview = await callJson(client, 'get_trip', {
       telegramUserId: 999999,
-      tripId: 'trip-alp'
+      tripId: 'trip1'
     });
     assert.equal(unlinkedOverview.isError, true);
     assert.match(unlinkedOverview.content[0]?.text ?? '', /Sign in to Housik/);
@@ -201,13 +207,17 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       telegramUserId: 100,
       allowedTripIds: ['trip-alp']
     });
+    const [alps] = allowedArtemTrips.data?.trips as Record<string, unknown>[];
     assert.equal((allowedArtemTrips.data?.trips as unknown[]).length, 1);
+    assert.equal(alps.id, 'trip-alp');
+    assert.equal(alps.trip_id, 'trip1');
+    assert.equal(alps.my_member_id, 'm1');
 
     // Accessing a non-enabled trip is blocked by allowedTripIds.
     const blockedPrivate = await callJson(client, 'get_trip', {
       telegramUserId: 100,
       allowedTripIds: ['trip-alp'],
-      tripId: 'trip-private'
+      tripId: 'trip2'
     });
     assert.equal(blockedPrivate.isError, true);
     assert.match(blockedPrivate.content[0]?.text ?? '', /not enabled/);
@@ -225,7 +235,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       allowedTripIds: ['trip-alp']
     });
     assert.equal(overview.isError, false);
-    assert.equal((overview.data?.trip as { id: string }).id, 'trip-alp');
+    assert.equal((overview.data?.trip as { id: string }).id, 'trip1');
 
     // Notes are signed with an explicit author, and agents are told to verify that author.
     const createNoteTool = listedTools.tools.find((tool) => tool.name === 'create_note')!;
@@ -239,22 +249,22 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
     const listedMembers = await callJson(client, 'list_members', chat);
     assert.deepEqual(listedMembers.data?.members, [
-      { id: 'm-artem', name: 'Artem', is_current_user: true },
-      { id: 'm-zhenya', name: 'Zhenya', is_current_user: false },
-      { id: 'm-vadim', name: 'Vadim', is_current_user: false }
+      { id: 'm1', name: 'Artem', is_current_user: true },
+      { id: 'm2', name: 'Zhenya', is_current_user: false },
+      { id: 'm3', name: 'Vadim', is_current_user: false }
     ]);
     const unsigned = await callJson(client, 'create_note', { ...chat, type: 'text', text: 'Hi' });
     assert.equal(unsigned.isError, true);
     const foreignAuthor = await callJson(client, 'create_note', {
       ...chat,
-      authorId: 'm-artem-priv',
+      authorId: 'm4',
       type: 'text',
       text: 'Hi'
     });
     assert.match(foreignAuthor.content[0]?.text ?? '', /Choose someone on this trip/);
     const createdNote = await callJson(client, 'create_note', {
       ...chat,
-      authorId: 'm-zhenya',
+      authorId: 'm2',
       type: 'code',
       code: '2607',
       label: 'Key box',
@@ -263,7 +273,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const note = createdNote.data?.note as { id: string };
     assert.deepEqual(note, {
       id: note.id,
-      author_id: 'm-zhenya',
+      author_id: 'm2',
       author_name: 'Zhenya',
       type: 'code',
       code: '2607',
@@ -279,6 +289,21 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     assert.equal(deletedNote.data?.deleted, true);
     const missingNote = await callJson(client, 'delete_note', { ...chat, noteId: note.id });
     assert.equal(missingNote.isError, true);
+
+    // An ID of another kind or a mistyped one never reaches a record.
+    for (const noteId of ['m1', 'e1', 'n99']) {
+      const wrongNote = await callJson(client, 'delete_note', { ...chat, noteId });
+      assert.match(wrongNote.content[0]?.text ?? '', /Unknown noteId .* like n1 /);
+    }
+
+    // A chat with several trips picks one by its short ID.
+    const bothTrips = { telegramUserId: 100, allowedTripIds: ['trip-alp', 'trip-private'] };
+    const ambiguous = await callJson(client, 'list_members', bothTrips);
+    assert.match(ambiguous.content[0]?.text ?? '', /Alps 2026: trip1/);
+    const secondTrip = await callJson(client, 'list_members', { ...bothTrips, tripId: 'trip2' });
+    assert.deepEqual(secondTrip.data?.members, [
+      { id: 'm4', name: 'Artem', is_current_user: true }
+    ]);
 
     // Shopping lists & items & sub-items & bring items full lifecycle.
     const createdList = await callJson(client, 'save_shopping_list', {
@@ -401,7 +426,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const receiptView = await callJson(client, 'list_receipts', {
       telegramUserId: 100,
       allowedTripIds: ['trip-alp'],
-      receiptId: 'rcpt-1',
+      receiptId: 'r1',
       includeImage: true
     });
     assert.equal(receiptView.isError, false);
@@ -412,11 +437,11 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const receiptUpdated = await callJson(client, 'update_receipt', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
-      receiptId: 'rcpt-1',
+      receiptId: 'r1',
       merchant: 'Lidl Alpine',
-      updateItems: [{ expenseId: 'exp-1', title: 'Cheddar', amount: 350 }],
+      updateItems: [{ expenseId: 'e1', title: 'Cheddar', amount: 350 }],
       addItems: [{ title: 'Butter', amount: 100 }],
-      removeItemIds: ['exp-2']
+      removeItemIds: ['e2']
     });
     assert.equal(receiptUpdated.isError, false);
     const updatedReceipt = receiptUpdated.data?.receipt as {
@@ -433,8 +458,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const thirdPartyRecord = await callJson(client, 'record_payment', {
       telegramUserId: 300,
       allowedTripIds: ['trip-alp'],
-      fromMemberId: 'm-zhenya',
-      toMemberId: 'm-artem',
+      fromMemberId: 'm2',
+      toMemberId: 'm1',
       amount: 150
     });
     assert.equal(thirdPartyRecord.isError, true);
@@ -447,8 +472,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const zhenyaDeclares = await callJson(client, 'record_payment', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
-      fromMemberId: 'm-zhenya',
-      toMemberId: 'm-artem',
+      fromMemberId: 'm2',
+      toMemberId: 'm1',
       amount: 150,
       note: 'Revolut'
     });
@@ -466,8 +491,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const duplicateWarn = await callJson(client, 'record_payment', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
-      fromMemberId: 'm-zhenya',
-      toMemberId: 'm-artem',
+      fromMemberId: 'm2',
+      toMemberId: 'm1',
       amount: 150
     });
     assert.equal(duplicateWarn.data?.saved, false);
@@ -546,8 +571,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const receiverRecorded = await callJson(client, 'record_payment', {
       telegramUserId: 100,
       allowedTripIds: ['trip-alp'],
-      fromMemberId: 'm-vadim',
-      toMemberId: 'm-artem',
+      fromMemberId: 'm3',
+      toMemberId: 'm1',
       amount: 150
     });
     assert.equal((receiverRecorded.data?.payment as { status: string }).status, 'paid');
@@ -556,7 +581,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     const delReceipt = await callJson(client, 'delete_receipt', {
       telegramUserId: 100,
       allowedTripIds: ['trip-alp'],
-      receiptId: 'rcpt-1'
+      receiptId: 'r1'
     });
     assert.equal(delReceipt.data?.deleted, true);
     assert.deepEqual(deletedReceipts, ['rcpt-1']);
@@ -800,7 +825,7 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(receiptsAuto.data?.items_omitted, true);
     assert.equal(receiptsAuto.data?.truncated, true);
     const receiptHeader = (receiptsAuto.data?.receipts as Array<Record<string, unknown>>)[0];
-    assert.equal(receiptHeader.id, 'rcpt-1');
+    assert.equal(receiptHeader.id, 'r1');
     assert.equal(receiptHeader.item_count, 2);
     assert.equal('items' in receiptHeader, false);
 
@@ -809,7 +834,7 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
 
     const expenseQuery = await callJson(client, 'list_expenses', { ...chat, query: 'bread' });
     assert.equal((expenseQuery.data?.expenses as Array<{ id: string }>).length, 1);
-    assert.equal((expenseQuery.data?.expenses as Array<{ id: string }>)[0].id, 'exp-2');
+    assert.equal((expenseQuery.data?.expenses as Array<{ id: string }>)[0].id, 'e2');
 
     const expensePage1 = await callJson(client, 'list_expenses', { ...chat });
     assert.equal(expensePage1.data?.truncated, true);
