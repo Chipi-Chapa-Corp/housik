@@ -206,7 +206,7 @@
 {#if votesPoll}
   <Modal open title={votesPoll.question} onClose={() => (votesId = '')}>
     <dl>
-      {#each [...votesPoll.options].sort((a, b) => b.votes.length - a.votes.length) as option (option.id)}
+      {#each votesPoll.options as option (option.id)}
         <dt>{option.title}<span>{option.votes.length}</span></dt>
         <dd>
           {#each people(option.votes) as member (member.id)}<NameBubble {...member} />{/each}
