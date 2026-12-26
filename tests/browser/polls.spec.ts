@@ -60,9 +60,9 @@ test('friends vote, see who voted and close a poll', async ({ page, browser }) =
   // Options left empty are dropped.
   await page.getByRole('button', { name: 'New poll', exact: true }).click();
   await dialog(page).getByLabel('Question', { exact: true }).fill('First dinner?');
-  await dialog(page).getByLabel('Option 1', { exact: true }).fill('Salmon soup');
+  await dialog(page).getByLabel('Option 1', { exact: true }).fill('Karelian pasties');
   await dialog(page).getByLabel('Option 1', { exact: true }).press('Enter');
-  await page.keyboard.type('Karelian pasties');
+  await page.keyboard.type('Salmon soup');
   await page.keyboard.press('Enter');
   await expect(dialog(page).getByLabel('Option 3', { exact: true })).toBeFocused();
   await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
@@ -101,8 +101,9 @@ test('friends vote, see who voted and close a poll', async ({ page, browser }) =
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(option(page, 'First dinner?', 'Salmon soup').getByAltText('Anna')).toBeVisible();
   await viewVotes(page, 'First dinner?', 2).click();
-  await expect(dialog(page).locator('dt').first()).toHaveText('Salmon soup2');
-  await expect(dialog(page).locator('dd').first()).toHaveText(/Mika\s*Anna/);
+  // Options keep the order of the card, whatever their votes.
+  await expect(dialog(page).locator('dt')).toHaveText(['Karelian pasties1', 'Salmon soup2']);
+  await expect(dialog(page).locator('dd').last()).toHaveText(/Mika\s*Anna/);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
 
