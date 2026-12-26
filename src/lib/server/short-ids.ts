@@ -11,7 +11,9 @@ const PREFIXES = {
   notes: 'n',
   receipts: 'r',
   expenses: 'e',
-  payments: 'p'
+  payments: 'p',
+  polls: 'q',
+  poll_options: 'o'
 } as const;
 
 type Prefix = (typeof PREFIXES)[keyof typeof PREFIXES];
@@ -38,7 +40,11 @@ const ARGUMENT_PREFIXES = new Map<string, readonly Prefix[]>([
   ['receiptId', ['r']],
   ['expenseId', ['e']],
   ['removeItemIds', ['e']],
-  ['paymentId', ['p']]
+  ['paymentId', ['p']],
+  ['pollId', ['q']],
+  ['optionId', ['o']],
+  ['optionIds', ['o']],
+  ['removeOptionIds', ['o']]
 ]);
 
 export function migrateShortIds(db: Database.Database) {

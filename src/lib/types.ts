@@ -114,3 +114,17 @@ export type NoteContent = {
   [Kind in NoteKind]: { kind: Kind; fields: NoteFields[Kind]; body: string };
 }[NoteKind];
 export type Note = NoteContent & { id: string; author_id: string };
+export type PollOption = {
+  id: string;
+  title: string;
+  votes: string[];
+};
+export type Poll = {
+  id: string;
+  question: string;
+  multiple: boolean;
+  closed: boolean;
+  options: PollOption[];
+  /** Members with an account who have not voted. */
+  waiting: string[];
+};

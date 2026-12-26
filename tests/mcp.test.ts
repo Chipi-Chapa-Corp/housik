@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { cents } from '../src/lib/money.ts';
 import { migrateLists } from '../src/lib/server/lists.ts';
 import { migrateNotes } from '../src/lib/server/notes.ts';
+import { migratePolls } from '../src/lib/server/polls.ts';
 import { migrateShortIds } from '../src/lib/server/short-ids.ts';
 import { migratePaymentStatus } from '../src/lib/server/payment-status.ts';
 import { migrateReceiptNames } from '../src/lib/server/receipt-names.ts';
@@ -83,6 +84,7 @@ CREATE TABLE payments (
   migrateTelegramAuth(db);
   migrateLists(db);
   migrateNotes(db);
+  migratePolls(db);
   migrateShortIds(db);
 
   db.exec(`
@@ -868,6 +870,269 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(payPage1.data?.returned_count, 1);
     assert.equal(payPage1.data?.has_more, true);
     assert.equal(payPage1.data?.next_offset, 1);
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});
+
+type PollResult = {
+  id: string;
+  question: string;
+  multiple: boolean;
+  closed: boolean;
+  options: {
+    id: string;
+    title: string;
+    votes: number;
+    voter_names: string[];
+  }[];
+  waiting_ids: string[];
+  waiting_names: string[];
+};
+
+test('Housik MCP adds, edits, answers, closes and removes polls and their options', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'housik-polls-test', version: '1.0.0' });
+  const artem = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+  const zhenya = { ...artem, telegramUserId: 200 };
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const { isError, data, content } = await callJson(client, name, args);
+    assert.equal(isError, false, content[0]?.text);
+    return data!;
+  };
+  const poll = async (name: string, args: Record<string, unknown>) =>
+    (await call(name, args)).poll as PollResult;
+  const fails = async (name: string, args: Record<string, unknown>, message: RegExp) => {
+    const { isError, content } = await callJson(client, name, args);
+    assert.equal(isError, true);
+    assert.match(content[0]?.text ?? '', message);
+  };
+
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
+    );
+
+    const created = await poll('save_poll', {
+      ...artem,
+      question: 'Dinner?',
+      addOptions: ['Soup', 'Pasta', 'Pizza']
+    });
+    assert.equal(created.id, 'q1');
+    assert.equal(created.multiple, true);
+    assert.deepEqual(
+      created.options.map(({ id, title }) => [id, title]),
+      [
+        ['o1', 'Soup'],
+        ['o2', 'Pasta'],
+        ['o3', 'Pizza']
+      ]
+    );
+    assert.deepEqual(created.waiting_ids, ['m1', 'm2', 'm3']);
+    const pollId = created.id;
+
+    // Everyone votes only as themselves, and a new answer replaces the old one.
+    await call('answer_poll', { ...artem, pollId, optionIds: ['o1', 'o2'] });
+    const answered = await poll('answer_poll', { ...zhenya, pollId, optionIds: ['o3'] });
+    assert.deepEqual(
+      answered.options.map((option) => option.voter_names),
+      [['Artem'], ['Artem'], ['Zhenya']]
+    );
+    assert.deepEqual(answered.waiting_names, ['Vadim']);
+    const cleared = await poll('answer_poll', { ...zhenya, pollId, optionIds: [] });
+    assert.deepEqual(cleared.waiting_names, ['Zhenya', 'Vadim']);
+
+    const overview = await call('get_trip', { ...artem, telegramUserId: 300 });
+    const summary = overview.summary as Record<string, number>;
+    assert.deepEqual([summary.polls_count, summary.polls_waiting_for_me_count], [1, 1]);
+
+    // One edit can add, rename and remove options; the rest of the poll stays as it was.
+    const edited = await poll('save_poll', {
+      ...zhenya,
+      pollId,
+      addOptions: ['Sushi'],
+      updateOptions: [{ optionId: 'o1', title: 'Fish soup' }],
+      removeOptionIds: ['o3']
+    });
+    assert.equal(edited.question, 'Dinner?');
+    assert.deepEqual(
+      edited.options.map(({ title, votes }) => [title, votes]),
+      [
+        ['Fish soup', 1],
+        ['Pasta', 1],
+        ['Sushi', 0]
+      ]
+    );
+
+    const renamed = await poll('save_poll', { ...artem, pollId, question: 'Friday dinner?' });
+    assert.equal(renamed.question, 'Friday dinner?');
+    assert.deepEqual(renamed.options, edited.options);
+
+    const single = await poll('save_poll', { ...artem, pollId, multiple: false });
+    assert.equal(single.options[0].votes, 0);
+    await fails('answer_poll', { ...artem, pollId, optionIds: ['o1', 'o2'] }, /Choose one/);
+
+    // Rejected edits leave the poll alone.
+    const other = await poll('save_poll', {
+      ...artem,
+      question: 'Drinks?',
+      addOptions: ['Tea']
+    });
+    const foreign = other.options[0].id;
+    await fails('save_poll', { ...artem, question: 'Empty?' }, /at least one option/);
+    await fails('save_poll', { ...artem, addOptions: ['Tea'] }, /Write a question/);
+    await fails('save_poll', { ...artem, pollId, addOptions: ['x'.repeat(81)] }, /80 characters/);
+    await fails(
+      'save_poll',
+      { ...artem, pollId, removeOptionIds: single.options.map((option) => option.id) },
+      /at least one option/
+    );
+    await fails('save_poll', { ...artem, pollId, removeOptionIds: [foreign] }, /Option not found/);
+    await fails(
+      'save_poll',
+      { ...artem, pollId, updateOptions: [{ optionId: foreign, title: 'Mine' }] },
+      /Option not found/
+    );
+    await fails('answer_poll', { ...artem, pollId, optionIds: [foreign] }, /option was removed/);
+    assert.deepEqual(await poll('list_polls', { ...artem, pollId }), single);
+
+    assert.deepEqual(await call('close_poll', { ...artem, pollId }), { id: pollId, closed: true });
+    await fails('answer_poll', { ...artem, pollId, optionIds: ['o1'] }, /Voting is closed/);
+    await call('close_poll', { ...artem, pollId, closed: false });
+    await call('answer_poll', { ...artem, pollId, optionIds: ['o1'] });
+
+    // Outsiders, other trips and owners who are not on the trip.
+    const outsider = { ...artem, telegramUserId: 400 };
+    const privateTrip = { telegramUserId: 100, tripId: 'trip2' };
+    const attempts: [string, Record<string, unknown>][] = [
+      ['list_polls', { pollId }],
+      ['save_poll', { pollId, addOptions: ['Mine'] }],
+      ['answer_poll', { pollId, optionIds: ['o1'] }],
+      ['close_poll', { pollId }],
+      ['delete_poll', { pollId }]
+    ];
+    for (const [name, args] of attempts) {
+      await fails(name, { ...outsider, ...args }, /do not have access|No enabled/);
+      await fails(name, { ...privateTrip, ...args }, /Poll not found/);
+    }
+    db.prepare("DELETE FROM members WHERE id='m-artem-priv'").run();
+    await fails(
+      'save_poll',
+      { ...privateTrip, question: 'Alone?', addOptions: ['Yes'] },
+      /Join this trip/
+    );
+
+    deps.maxResponseBytes = 300;
+    const compact = await call('list_polls', artem);
+    assert.equal(compact.summary_only, true);
+    assert.deepEqual(
+      (compact.polls as Record<string, unknown>[]).map((entry) => entry.options_count),
+      [1, 3]
+    );
+    deps.maxResponseBytes = undefined;
+
+    await call('delete_poll', { ...artem, pollId });
+    const left = await call('list_polls', artem);
+    assert.deepEqual(
+      (left.polls as PollResult[]).map((entry) => entry.question),
+      ['Drinks?']
+    );
+    assert.equal(db.prepare('SELECT COUNT(*) FROM poll_votes').pluck().get(), 0);
+    await fails('delete_poll', { ...artem, pollId }, /Poll not found/);
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});
+
+test('Housik MCP imports votes from a poll held elsewhere without guessing or overwriting', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  db.exec(`
+INSERT INTO users(id,username,password,name,telegram_id) VALUES
+  ('u-anna','tg:500','','Anna','500'),('u-anna-2','tg:600','','Anna','600');
+INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES
+  ('m-anna','trip-alp','Anna','tg:500',3,'u-anna'),
+  ('m-anna-two','trip-alp','Anna','tg:600',4,'u-anna-2'),
+  ('m-invited','trip-alp','Petr','petr',5,NULL);`);
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'housik-import-test', version: '1.0.0' });
+  const owner = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+  const vote = (name: string, optionIds: string[], memberId?: string) => ({
+    name,
+    optionIds,
+    ...(memberId ? { memberId } : {})
+  });
+  const importVotes = (votes: unknown[], who: Record<string, unknown> = owner) =>
+    callJson(client, 'import_poll_votes', { ...who, pollId: 'q1', votes });
+  const votesOf = (result: Awaited<ReturnType<typeof importVotes>>) =>
+    (result.data?.poll as PollResult).options.map((option) => option.voter_names);
+
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
+    );
+    await callJson(client, 'save_poll', {
+      ...owner,
+      question: 'Drinks?',
+      addOptions: ['Tea', 'Cocoa']
+    });
+    await callJson(client, 'answer_poll', { ...owner, pollId: 'q1', optionIds: ['o1'] });
+
+    const guest = await importVotes([vote('Vadim', ['o1'])], { ...owner, telegramUserId: 200 });
+    assert.equal(guest.isError, true);
+    assert.match(guest.content[0]?.text ?? '', /Only the trip creator/);
+
+    const first = await importVotes([
+      vote('Artem', ['o2']),
+      vote('  zhenya ', ['o1', 'o2']),
+      vote('Vadim M', ['o2']),
+      vote('Anna', ['o2']),
+      vote('Petr', ['o2'])
+    ]);
+    assert.equal(first.isError, false, first.content[0]?.text);
+    assert.deepEqual(first.data?.imported, [{ name: 'zhenya', member_id: 'm2' }]);
+    assert.deepEqual(first.data?.skipped, [
+      { name: 'Artem', reason: 'Already answered in Housik.' },
+      { name: 'Vadim M', reason: 'No member has this name.' },
+      { name: 'Anna', reason: 'Several members have this name.' },
+      { name: 'Petr', reason: 'Has not joined the trip yet.' }
+    ]);
+    assert.deepEqual(votesOf(first), [['Artem', 'Zhenya'], ['Zhenya']]);
+
+    // One bad entry leaves everything as it was.
+    for (const [votes, message] of [
+      [[vote('Vadim', ['o1']), vote('Vadim M', ['o2'], 'm3')], /Two voters/],
+      [[vote('Vadim', ['o1']), vote('Someone', ['o1'], 'm4')], /on this trip/],
+      [[vote('Vadim', [])], /Pass the options Vadim chose/]
+    ] as [unknown[], RegExp][]) {
+      const failed = await importVotes(votes);
+      assert.equal(failed.isError, true);
+      assert.match(failed.content[0]?.text ?? '', message);
+    }
+
+    // A confirmed member settles a different name, and people can change an imported vote.
+    const second = await importVotes([vote('Vadim M', ['o2'], 'm3')]);
+    assert.deepEqual(votesOf(second), [
+      ['Artem', 'Zhenya'],
+      ['Zhenya', 'Vadim']
+    ]);
+    const overview = await callJson(client, 'get_trip', { ...owner, telegramUserId: 300 });
+    assert.equal((overview.data?.summary as Record<string, number>).polls_waiting_for_me_count, 0);
+    const changed = await callJson(client, 'answer_poll', {
+      ...owner,
+      telegramUserId: 300,
+      pollId: 'q1',
+      optionIds: ['o1']
+    });
+    assert.deepEqual(votesOf(changed), [['Artem', 'Zhenya', 'Vadim'], ['Zhenya']]);
+    const again = await importVotes([vote('Vadim M', ['o2'], 'm3')]);
+    assert.deepEqual(votesOf(again), votesOf(changed));
   } finally {
     await client.close();
     await httpServer.close();

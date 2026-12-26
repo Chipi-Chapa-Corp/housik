@@ -60,6 +60,15 @@ import {
   reorderNotes,
   updateNote
 } from '#lib/server/notes.ts';
+import {
+  addPollOption,
+  answerPoll,
+  deletePoll,
+  forgetVoter,
+  parsePollInput,
+  savePoll,
+  setPollClosed
+} from '#lib/server/polls.ts';
 
 const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
 
@@ -165,6 +174,7 @@ export const actions: Actions = {
       if (trip.owner_id === s.user.id)
         db.prepare('UPDATE trips SET owner_id=? WHERE id=?').run(nextOwner.user_id, s.trip_id);
       if (s.member_id) {
+        forgetVoter(db, s.member_id);
         const hasHistory = Boolean(
           db
             .prepare('SELECT 1 FROM expenses WHERE trip_id=? AND payer_id=? LIMIT 1')
@@ -684,5 +694,28 @@ export const actions: Actions = {
   reorderNotes: wrap((event, f) => {
     const s = requireSession(event);
     reorderNotes(db, s.trip_id, parseReorderIds(f.get('ids')));
+  }),
+  savePoll: wrap((event, f) => {
+    const s = requireSession(event);
+    if (!s.member_id) error(403, 'Join this trip first.');
+    savePoll(db, s.trip_id, parsePollInput(f));
+  }),
+  addPollOption: wrap((event, f) => {
+    const s = requireSession(event);
+    if (!s.member_id) error(403, 'Join this trip first.');
+    addPollOption(db, s.trip_id, text(f, 'id'), String(f.get('title') ?? ''));
+  }),
+  answerPoll: wrap((event, f) => {
+    const s = requireSession(event);
+    if (!s.member_id) error(403, 'Join this trip first.');
+    answerPoll(db, s.trip_id, text(f, 'id'), s.member_id, parseReorderIds(f.get('options')));
+  }),
+  closePoll: wrap((event, f) => {
+    const s = requireSession(event);
+    setPollClosed(db, s.trip_id, text(f, 'id'), f.get('closed') === 'true');
+  }),
+  deletePoll: wrap((event, f) => {
+    const s = requireSession(event);
+    deletePoll(db, s.trip_id, text(f, 'id'));
   })
 };
