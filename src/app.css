@@ -3591,14 +3591,16 @@ dialog.flush .modal-header {
 
 .buy-row {
   display: grid;
-  grid-template-columns: 18px 22px minmax(0, 1fr) auto;
+  grid-template-columns: 18px 22px minmax(0, 1fr) auto auto;
+  grid-template-areas: 'drag check title qty menu';
   align-items: start;
-  gap: 12px;
-  padding: 14px 22px 14px 10px;
+  gap: 8px 12px;
+  padding: 14px 16px 14px 10px;
   transition: background-color 0.15s var(--ease);
 }
 
 .buy-row .drag-handle {
+  grid-area: drag;
   margin-top: 2px;
 }
 
@@ -3710,10 +3712,17 @@ dialog.flush .modal-header {
 }
 
 .buy-row .check-circle {
+  grid-area: check;
   margin-top: 2px;
 }
 
-.buy-row .row-controls {
+.buy-row .row-qty {
+  grid-area: qty;
+  margin-top: -3px;
+}
+
+.buy-row .item-menu-wrap {
+  grid-area: menu;
   margin-top: -3px;
 }
 
@@ -3730,21 +3739,57 @@ dialog.flush .modal-header {
   color: var(--ink-3);
 }
 
+.buy-row.bought .item-owner-btn {
+  opacity: 0.55;
+}
+
 .item-info {
+  grid-area: title;
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
   min-width: 0;
 }
 
 .item-headline {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
-  width: fit-content;
+  min-width: 0;
   max-width: 100%;
+}
+
+.item-owner-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: 999px;
+  transition:
+    opacity 0.14s var(--ease),
+    transform 0.14s var(--ease);
+}
+
+.item-owner-btn:hover {
+  opacity: 0.86;
+}
+
+.item-owner-btn .name-bubble {
+  font-size: 0.8125rem;
+  padding: 2px 9px;
+  line-height: 1.35;
+}
+
+.item-owner-btn .name-bubble.has-avatar {
+  padding: 2px 9px 2px 3px;
+  gap: 5px;
+}
+
+.item-owner-btn .name-avatar {
+  width: 18px;
+  height: 18px;
 }
 
 .item-headline:hover .item-title {
@@ -3950,7 +3995,8 @@ dialog.flush .modal-header {
   font-size: 1rem;
   font-weight: 650;
   color: var(--ink);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .item-qty {
@@ -3959,56 +4005,13 @@ dialog.flush .modal-header {
   color: var(--ink-3);
 }
 
-.row-controls {
+.row-qty {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.qty-stepper {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.qty-step-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-3);
-  transition:
-    background-color 0.14s var(--ease),
-    color 0.14s var(--ease);
-}
-
-.qty-step-btn:hover:not(:disabled) {
-  background: var(--surface-sub);
-  color: var(--ink);
-}
-
-.qty-value-btn {
-  display: inline-flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 4px;
-  min-width: 44px;
-  padding: 4px 8px;
-  border-radius: 10px;
-  font-size: 1.0625rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  white-space: nowrap;
-  transition: background-color 0.14s var(--ease);
-}
-
-.qty-value-btn:hover {
-  background: var(--surface-sub);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .qty-unit {
@@ -4017,60 +4020,22 @@ dialog.flush .modal-header {
   color: var(--ink-3);
 }
 
-.buy-row.bought .qty-stepper,
-.buy-row.bought .my-portion-stepper,
-.buy-row.bought .my-portion-join,
+.buy-row.bought .portion-stepper,
 .buy-row.bought .portion-total-btn {
   opacity: 0.55;
 }
 
-.my-portion-stepper {
-  --p-bg: var(--pill-0-bg);
-  --p-fg: var(--pill-0-fg);
+.portion-stepper {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  min-width: 96px;
   gap: 1px;
   padding: 2px;
   border-radius: 999px;
-  background: var(--p-bg);
-  color: var(--p-fg);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--p-fg) 22%, transparent);
-  font-size: 0.875rem;
-  font-weight: 700;
+  background: var(--surface-sub);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
   font-variant-numeric: tabular-nums;
-}
-
-.my-portion-stepper.color-0,
-.my-portion-join.color-0 {
-  --p-bg: var(--pill-0-bg);
-  --p-fg: var(--pill-0-fg);
-}
-.my-portion-stepper.color-1,
-.my-portion-join.color-1 {
-  --p-bg: var(--pill-1-bg);
-  --p-fg: var(--pill-1-fg);
-}
-.my-portion-stepper.color-2,
-.my-portion-join.color-2 {
-  --p-bg: var(--pill-2-bg);
-  --p-fg: var(--pill-2-fg);
-}
-.my-portion-stepper.color-3,
-.my-portion-join.color-3 {
-  --p-bg: var(--pill-3-bg);
-  --p-fg: var(--pill-3-fg);
-}
-.my-portion-stepper.color-4,
-.my-portion-join.color-4 {
-  --p-bg: var(--pill-4-bg);
-  --p-fg: var(--pill-4-fg);
-}
-.my-portion-stepper.color-5,
-.my-portion-join.color-5 {
-  --p-bg: var(--pill-5-bg);
-  --p-fg: var(--pill-5-fg);
+  flex-shrink: 0;
 }
 
 .portion-step-btn {
@@ -4080,42 +4045,47 @@ dialog.flush .modal-header {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--p-fg);
-  transition: background-color 0.14s var(--ease);
+  color: var(--ink-2);
+  transition:
+    background-color 0.14s var(--ease),
+    color 0.14s var(--ease);
 }
 
 .portion-step-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--p-fg) 15%, transparent);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.portion-step-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
 }
 
 .portion-val-btn {
-  min-width: 22px;
+  min-width: 26px;
   height: 26px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 700;
-  color: var(--p-fg);
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   transition: background-color 0.14s var(--ease);
 }
 
-.portion-val-btn:hover {
-  background: color-mix(in srgb, var(--p-fg) 12%, transparent);
-}
-
-.my-portion-edit {
-  padding: 2px 3px 2px 6px;
-  gap: 3px;
+.portion-val-btn:hover,
+.portion-val-btn.open {
+  background: var(--surface);
 }
 
 .portion-num-input {
-  width: 54px;
-  min-height: 26px;
+  width: 62px;
+  min-height: 28px;
   padding: 2px 6px;
+  border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
   color: var(--ink);
@@ -4125,91 +4095,53 @@ dialog.flush .modal-header {
   font-variant-numeric: tabular-nums;
 }
 
-.my-portion-join {
-  --p-bg: var(--pill-0-bg);
-  --p-fg: var(--pill-0-fg);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 96px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px dashed var(--line-strong);
-  font-size: 0.875rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-  transition:
-    background-color 0.14s var(--ease),
-    border-color 0.14s var(--ease),
-    color 0.14s var(--ease);
-}
-
-.my-portion-join:hover {
-  background: var(--p-bg);
-  color: var(--p-fg);
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--p-fg) 26%, transparent);
-}
-
 .portion-total-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 170px;
-  height: 32px;
-  padding: 0 10px;
+  gap: 4px;
+  min-height: 30px;
+  padding: 3px 8px;
   border-radius: 10px;
   border: 1px solid transparent;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-align: left;
+  max-width: 220px;
   transition:
     background-color 0.14s var(--ease),
     border-color 0.14s var(--ease);
 }
 
+.portion-total-btn.computed {
+  background: var(--surface-quiet);
+  border-color: var(--line);
+}
+
 .portion-total-btn:hover,
 .portion-total-btn.open {
   background: var(--surface-sub);
-  border-color: var(--line);
+  border-color: var(--line-strong);
 }
 
 .portion-total-val {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
-  font-size: 1.0625rem;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 0.9375rem;
   font-weight: 700;
   color: var(--ink);
 }
 
-.portion-total-btn.zero .portion-total-val {
+.portion-eq {
   color: var(--ink-3);
-}
-
-.portion-headcount {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding-left: 8px;
-  border-left: 1px solid var(--line-strong);
-  font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--ink-3);
-}
-
-.portion-total-btn:hover .portion-headcount,
-.portion-total-btn.open .portion-headcount {
-  color: var(--ink-2);
 }
 
 .portions-popover {
   position: fixed;
   inset: auto;
   margin: 0;
-  width: min(348px, calc(100vw - 24px));
+  width: min(312px, calc(100vw - 24px));
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -4221,11 +4153,13 @@ dialog.flush .modal-header {
   gap: 10px;
 }
 
-.portions-popover:not(:popover-open) {
+.portions-popover:not(:popover-open),
+.owner-popover:not(:popover-open) {
   display: none;
 }
 
-.portions-popover:popover-open {
+.portions-popover:popover-open,
+.owner-popover:popover-open {
   transform-origin: top right;
   animation: menu-pop 0.15s var(--ease) both;
 }
@@ -4265,6 +4199,12 @@ dialog.flush .modal-header {
   white-space: nowrap;
 }
 
+.portions-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .portions-config {
   display: flex;
   align-items: center;
@@ -4282,14 +4222,8 @@ dialog.flush .modal-header {
   white-space: nowrap;
 }
 
-.portions-config .portion-num-input {
-  width: 58px;
-  min-height: 28px;
-  border: 1px solid var(--line);
-}
-
 .portion-unit-input {
-  width: 78px;
+  width: 82px;
   min-height: 28px;
   padding: 2px 8px;
   border: 1px solid var(--line);
@@ -4300,33 +4234,12 @@ dialog.flush .modal-header {
   font-weight: 550;
 }
 
-.portions-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: min(360px, 60dvh);
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.portion-member-row {
+.portions-form-foot {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  min-height: 34px;
-}
-
-.portion-member-row .name-bubble {
-  font-size: 0.875rem;
-  padding: 3px 10px;
-}
-
-.portion-member-row .name-bubble.has-avatar {
-  padding: 3px 10px 3px 3px;
-}
-
-.portion-member-row.zero .name-bubble {
-  opacity: 0.56;
+  padding-top: 2px;
 }
 
 .portions-sep {
@@ -4335,42 +4248,69 @@ dialog.flush .modal-header {
   margin: 4px 0;
 }
 
-.portion-pop-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex-shrink: 0;
+.owner-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(236px, calc(100vw - 24px));
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
 }
 
-.portion-pop-val {
-  min-width: 28px;
-  height: 28px;
-  padding: 0 4px;
-  border-radius: 8px;
-  display: inline-flex;
+.owner-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(280px, 55dvh);
+  overflow-y: auto;
+}
+
+.owner-option {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 0.9375rem;
-  font-weight: 700;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 10px;
   color: var(--ink);
-  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: left;
   transition: background-color 0.14s var(--ease);
 }
 
-.portion-pop-val:hover {
+.owner-option:hover,
+.owner-option.selected {
   background: var(--surface-sub);
 }
 
-.portion-member-row.zero .portion-pop-val {
-  color: var(--ink-3);
-  font-weight: 500;
+.owner-option .name-bubble {
+  font-size: 0.875rem;
+  padding: 3px 10px;
 }
 
-.portion-pop-edit {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+.owner-option .name-bubble.has-avatar {
+  padding: 3px 10px 3px 3px;
+}
+
+.owner-clear {
+  color: var(--ink-3);
+  padding: 8px 10px;
+}
+
+.owner-clear:hover {
+  color: var(--ink);
+}
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .qty-inline-edit {
@@ -4777,12 +4717,24 @@ dialog.flush .modal-header {
 
   .buy-row {
     grid-template-columns: 18px 22px minmax(0, 1fr) auto;
-    padding: 13px 14px 13px 8px;
+    grid-template-areas:
+      'drag check title menu'
+      '.    .     qty   qty';
+    padding: 13px 10px 13px 8px;
     gap: 8px 8px;
   }
 
+  .buy-row .row-qty {
+    margin-top: 0;
+    justify-content: flex-start;
+  }
+
+  .portion-total-btn {
+    max-width: 100%;
+  }
+
   .sub-list {
-    padding: 2px 46px 12px 26px;
+    padding: 2px 14px 12px 26px;
   }
 
   .ing-editor-row {
@@ -4797,35 +4749,6 @@ dialog.flush .modal-header {
   .ing-editor-add {
     grid-template-columns: minmax(0, 1fr) 62px 58px auto;
     gap: 6px;
-  }
-
-  .qty-value-btn {
-    min-width: 36px;
-    padding: 4px 5px;
-    font-size: 1rem;
-  }
-
-  .row-controls {
-    gap: 6px;
-  }
-
-  .my-portion-stepper,
-  .my-portion-join {
-    min-width: 82px;
-  }
-
-  .portion-total-btn {
-    min-width: 74px;
-    padding: 0 6px;
-    gap: 0;
-  }
-
-  .portion-total-val {
-    font-size: 1rem;
-  }
-
-  .portion-headcount {
-    display: none;
   }
 
   .write-row {

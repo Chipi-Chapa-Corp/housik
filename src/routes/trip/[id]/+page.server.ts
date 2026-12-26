@@ -36,7 +36,6 @@ import {
   deleteShoppingList,
   parseBringCount,
   parseItemAmount,
-  parsePortionAmount,
   parseReorderIds,
   parseShoppingSubItems,
   reorderBringItems,
@@ -47,12 +46,11 @@ import {
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingItemPortion,
+  setShoppingItemOwner,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
-  updateShoppingItemPortionConfig,
-  updateShoppingItemQuantity,
+  updateShoppingItemPortions,
   updateShoppingSubItemQuantity
 } from '#lib/server/lists.ts';
 import {
@@ -518,22 +516,34 @@ export const actions: Actions = {
     const existingId = String(f.get('id') || '') || undefined;
     const hasSubItems = f.has('sub_items');
     const subItemsInput = hasSubItems ? parseShoppingSubItems(f.get('sub_items')) : undefined;
+    const rawPortions = f.get('portions');
+    const portions =
+      rawPortions !== null && String(rawPortions).trim() !== ''
+        ? parseItemAmount(rawPortions)
+        : undefined;
     const rawPortionSize = f.get('portion_size');
     const portionSize =
       rawPortionSize !== null && String(rawPortionSize).trim() !== ''
         ? parseItemAmount(rawPortionSize)
         : undefined;
+    const rawAmount = f.get('amount');
+    const amount =
+      rawAmount !== null && String(rawAmount).trim() !== ''
+        ? parseItemAmount(rawAmount)
+        : undefined;
+    const ownerId = f.has('owner_id') ? String(f.get('owner_id') || '').trim() || null : undefined;
     const result = db.transaction(() => {
       const itemId = saveShoppingItem(db, s.trip_id, {
         id: existingId,
         list_id: text(f, 'list_id'),
         title: text(f, 'title', 100),
-        amount: parseItemAmount(f.get('amount')),
+        portions,
+        portion_size: portionSize,
+        amount,
         unit: String(f.get('unit') || '')
           .trim()
           .slice(0, 20),
-        portion_size: portionSize,
-        member_id: existingId ? undefined : s.member_id
+        owner_id: ownerId
       });
       const subItems =
         subItemsInput !== undefined
@@ -547,43 +557,32 @@ export const actions: Actions = {
       ...(result.sub_items !== undefined ? { sub_items: result.sub_items } : {})
     };
   }),
-  shoppingItemPortion: wrap((event, f) => {
+  shoppingItemPortions: wrap((event, f) => {
     const s = requireSession(event);
-    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
-    if (!memberId) error(403, 'Join this trip first.');
-    const updated = setShoppingItemPortion(
-      db,
-      s.trip_id,
-      text(f, 'item_id'),
-      memberId,
-      parsePortionAmount(f.get('amount'))
-    );
-    return { success: true, amount: updated.amount, portions: updated.portions };
-  }),
-  shoppingItemPortionConfig: wrap((event, f) => {
-    const s = requireSession(event);
-    const updated = updateShoppingItemPortionConfig(
-      db,
-      s.trip_id,
-      text(f, 'id'),
-      parseItemAmount(f.get('portion_size')),
-      String(f.get('unit') || '')
-        .trim()
-        .slice(0, 20)
-    );
+    const rawPortions = f.get('portions');
+    const rawPortionSize = f.get('portion_size');
+    const updated = updateShoppingItemPortions(db, s.trip_id, text(f, 'id'), {
+      ...(rawPortions !== null && String(rawPortions).trim() !== ''
+        ? { portions: parseItemAmount(rawPortions) }
+        : {}),
+      ...(rawPortionSize !== null && String(rawPortionSize).trim() !== ''
+        ? { portion_size: parseItemAmount(rawPortionSize) }
+        : {}),
+      ...(f.has('unit')
+        ? {
+            unit: String(f.get('unit') || '')
+              .trim()
+              .slice(0, 20)
+          }
+        : {})
+    });
     return { success: true, ...updated };
   }),
-  shoppingItemQuantity: wrap((event, f) => {
+  shoppingItemOwner: wrap((event, f) => {
     const s = requireSession(event);
-    updateShoppingItemQuantity(
-      db,
-      s.trip_id,
-      text(f, 'id'),
-      parseItemAmount(f.get('amount')),
-      String(f.get('unit') || '')
-        .trim()
-        .slice(0, 20)
-    );
+    const ownerId = String(f.get('owner_id') || '').trim() || null;
+    setShoppingItemOwner(db, s.trip_id, text(f, 'id'), ownerId);
+    return { success: true, owner_id: ownerId };
   }),
   shoppingSubItemQuantity: wrap((event, f) => {
     const s = requireSession(event);

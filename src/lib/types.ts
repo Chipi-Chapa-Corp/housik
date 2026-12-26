@@ -67,10 +67,6 @@ export type ViewerItem = {
   width?: number;
   height?: number;
 };
-export type ShoppingPortion = {
-  member_id: string;
-  amount: number;
-};
 export type ShoppingSubItem = {
   id: string;
   item_id: string;
@@ -85,9 +81,10 @@ export type ShoppingItem = {
   title: string;
   amount: number;
   unit: string;
+  portions: number;
   portion_size: number;
+  owner_id: string | null;
   bought: boolean;
-  portions: ShoppingPortion[];
   sub_items: ShoppingSubItem[];
 };
 export type ShoppingList = {

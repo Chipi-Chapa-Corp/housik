@@ -34,19 +34,16 @@ import {
   deleteShoppingList,
   parseBringCount,
   parseItemAmount,
-  parsePortionAmount,
   parseShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingItemPortion,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
   tripLists,
-  updateShoppingItemPortionConfig,
-  updateShoppingItemQuantity,
+  updateShoppingItemPortions,
   updateShoppingSubItemQuantity
 } from './lists.ts';
 import {
@@ -260,7 +257,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_lists',
     description:
-      'Get shopping lists (with items, quantities, portion sizes, per-member portions, compound sub-item ingredients, and bought state) and bring items. Supports filtering by listId, listIds, listName, section, query, bought state, or summaryOnly. Large unfiltered responses automatically return a summary of lists so you can fetch specific lists or sections without truncation.',
+      'Get shopping lists (with items, quantities, portions, per-portion sizes, responsible dish owner, compound sub-item ingredients, and bought state) and bring items. Supports filtering by listId, listIds, listName, section, query, bought state, or summaryOnly. Large unfiltered responses automatically return a summary of lists so you can fetch specific lists or sections without truncation.',
     inputSchema: schema({
       section: {
         type: 'string',
@@ -302,10 +299,6 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         type: 'boolean',
         description: 'Include compound sub-items on shopping items (default true).'
       },
-      includePortions: {
-        type: 'boolean',
-        description: 'Include per-member portion breakdowns on shopping items (default true).'
-      },
       offset: {
         type: 'integer',
         description:
@@ -342,7 +335,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'save_shopping_item',
     description:
-      'Add a shopping item or update an existing item (including optional compound sub-item ingredients).',
+      'Add a shopping item or update an existing item (including portions, per-portion size, dish owner, and optional compound sub-item ingredients).',
     inputSchema: schema({
       itemId: { type: 'string', description: 'Existing item ID to edit; omit to add a new item.' },
       listId: {
@@ -351,17 +344,30 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
           'Target shopping list ID (required when creating; optional when moving/editing).'
       },
       title: { type: 'string', description: 'Item name (1-100 chars; required when creating).' },
-      amount: { type: 'number', description: 'Positive quantity (default 1 when creating).' },
-      unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
+      portions: {
+        type: 'number',
+        description:
+          'Number of portions (positive number; total quantity = portions * portionSize).'
+      },
       portionSize: {
         type: 'number',
         description:
-          'Base amount per 1 portion (total quantity = sum of member portions * portionSize).'
+          'Base amount per 1 portion (default 1; total quantity = portions * portionSize).'
+      },
+      amount: {
+        type: 'number',
+        description: 'Shortcut total quantity when portions is omitted (default 1 when creating).'
+      },
+      unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
+      ownerId: {
+        type: ['string', 'null'],
+        description:
+          'Trip member ID responsible for this dish/item. Pass null or empty string to clear.'
       },
       subItems: {
         type: 'array',
         description:
-          'Optional full list of compound ingredients (replaces existing sub-items when provided). Pass [] to clear.',
+          'Optional full list of compound ingredients per 1 portion (replaces existing sub-items when provided). Pass [] to clear.',
         items: {
           type: 'object',
           properties: {
@@ -378,19 +384,29 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'update_shopping_item_quantity',
-    description: 'Update the quantity (and optionally unit) of a shopping item or sub-item.',
-    inputSchema: schema(
-      {
-        itemId: { type: 'string', description: 'Shopping item ID (provide itemId or subItemId).' },
-        subItemId: {
-          type: 'string',
-          description: 'Compound sub-item ID (provide itemId or subItemId).'
-        },
-        amount: { type: 'number', description: 'New positive quantity.' },
-        unit: { type: 'string', description: 'Optional new unit (preserves existing if omitted).' }
+    description:
+      'Update portions, per-portion size, total amount, and/or unit of a shopping item, or the per-portion amount/unit of a sub-item.',
+    inputSchema: schema({
+      itemId: { type: 'string', description: 'Shopping item ID (provide itemId or subItemId).' },
+      subItemId: {
+        type: 'string',
+        description: 'Compound sub-item ID (provide itemId or subItemId).'
       },
-      ['amount']
-    )
+      portions: {
+        type: 'number',
+        description: 'New positive portion count for a shopping item.'
+      },
+      portionSize: {
+        type: 'number',
+        description: 'New positive per-portion size for a shopping item.'
+      },
+      amount: {
+        type: 'number',
+        description:
+          'New positive quantity (required for subItemId; for itemId sets portions = amount / portionSize when portions is omitted).'
+      },
+      unit: { type: 'string', description: 'Optional new unit (preserves existing if omitted).' }
+    })
   },
   {
     name: 'toggle_shopping_item',
@@ -403,25 +419,6 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       },
       bought: { type: 'boolean', description: 'Target bought state; toggles if omitted.' }
     })
-  },
-  {
-    name: 'set_shopping_item_portion',
-    description:
-      'Set how many portions a trip member wants on a shopping item (0 removes them). Total quantity = sum(portions) * portion_size.',
-    inputSchema: schema(
-      {
-        itemId: { type: 'string', description: 'Shopping item ID.' },
-        amount: {
-          type: 'number',
-          description: 'Number of portions for this member (e.g. 1, 2, 3; 0 removes).'
-        },
-        memberId: {
-          type: 'string',
-          description: 'Target member ID (defaults to the authenticated member).'
-        }
-      },
-      ['itemId', 'amount']
-    )
   },
   {
     name: 'delete_shopping_item',
@@ -1242,35 +1239,30 @@ function formatBringSummary(items: BringItem[]) {
 function formatShoppingItem(
   item: ShoppingItem,
   memberNames: Map<string, string>,
-  includeSubItems: boolean,
-  includePortions: boolean
+  includeSubItems: boolean
 ) {
   return {
     id: item.id,
     title: item.title,
     amount: item.amount,
     ...(item.unit ? { unit: item.unit } : {}),
-    ...(item.portions.length > 0 || item.portion_size !== 1
-      ? { portion_size: item.portion_size }
+    ...(item.portion_size !== 1
+      ? { portions: item.portions, portion_size: item.portion_size }
       : {}),
-    bought: item.bought,
-    ...(includePortions && item.portions.length > 0
+    ...(item.owner_id
       ? {
-          portions: item.portions.map((portion) => ({
-            member_id: portion.member_id,
-            member_name: memberNames.get(portion.member_id) ?? portion.member_id,
-            portions: portion.amount,
-            total_amount: Math.round(portion.amount * item.portion_size * 1000) / 1000
-          }))
+          owner_id: item.owner_id,
+          owner_name: memberNames.get(item.owner_id) ?? item.owner_id
         }
       : {}),
+    bought: item.bought,
     ...(includeSubItems && item.sub_items.length > 0
       ? {
           sub_items: item.sub_items.map((sub) => ({
             id: sub.id,
             title: sub.title,
-            amount_per_parent: sub.amount,
-            total_amount: Math.round(sub.amount * item.amount * 1000) / 1000,
+            amount_per_portion: sub.amount,
+            total_amount: Math.round(sub.amount * item.portions * 1000) / 1000,
             ...(sub.unit ? { unit: sub.unit } : {}),
             bought: sub.bought
           }))
@@ -1637,7 +1629,6 @@ async function executeTripTool(
 
       const summaryOnly = rawArgs.summaryOnly === true;
       const includeSubItems = rawArgs.includeSubItems !== false;
-      const includePortions = rawArgs.includePortions !== false;
       const pagination = parsePagination(rawArgs);
 
       let matchedLists = snapshot.shoppingLists;
@@ -1717,7 +1708,7 @@ async function executeTripTool(
       if (section === 'shopping' && filteredLists.length === 1) {
         const target = filteredLists[0];
         const formattedItems = target.items.map((item) =>
-          formatShoppingItem(item, memberNames, includeSubItems, includePortions)
+          formatShoppingItem(item, memberNames, includeSubItems)
         );
         return jsonResult(
           paginateToBudget(
@@ -1729,7 +1720,7 @@ async function executeTripTool(
               shopping_lists: [{ id: target.id, name: target.name, items: slice }],
               ...(meta ?? {})
             }),
-            'Shopping list output exceeded size budget. Pass offset/limit, query, bought, or set includeSubItems: false / includePortions: false.'
+            'Shopping list output exceeded size budget. Pass offset/limit, query, bought, or set includeSubItems: false.'
           )
         );
       }
@@ -1739,9 +1730,7 @@ async function executeTripTool(
         shopping_lists: filteredLists.map((list) => ({
           id: list.id,
           name: list.name,
-          items: list.items.map((item) =>
-            formatShoppingItem(item, memberNames, includeSubItems, includePortions)
-          )
+          items: list.items.map((item) => formatShoppingItem(item, memberNames, includeSubItems))
         })),
         ...(section === 'all'
           ? { bring_items: filteredBring.map((item) => formatBringItem(item, memberNames)) }
@@ -1786,10 +1775,19 @@ async function executeTripTool(
       const existing = existingId
         ? (db
             .prepare(
-              'SELECT id,list_id,title,amount,unit FROM shopping_items WHERE id=? AND trip_id=?'
+              'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id FROM shopping_items WHERE id=? AND trip_id=?'
             )
             .get(existingId, tripId) as
-            | { id: string; list_id: string; title: string; amount: number; unit: string }
+            | {
+                id: string;
+                list_id: string;
+                title: string;
+                amount: number;
+                unit: string;
+                portions: number;
+                portion_size: number;
+                owner_id: string | null;
+              }
             | undefined)
         : undefined;
       if (existingId && !existing) throw new Error('Item not found.');
@@ -1804,14 +1802,21 @@ async function executeTripTool(
         rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
       if (!title) throw new Error('title is required.');
 
-      const amount =
-        rawArgs.amount !== undefined ? parseItemAmount(rawArgs.amount) : (existing?.amount ?? 1);
+      const portions =
+        rawArgs.portions !== undefined ? parseItemAmount(rawArgs.portions) : undefined;
+      const portionSize =
+        rawArgs.portionSize !== undefined ? parseItemAmount(rawArgs.portionSize) : undefined;
+      const amount = rawArgs.amount !== undefined ? parseItemAmount(rawArgs.amount) : undefined;
       const unit =
         rawArgs.unit !== undefined
           ? String(rawArgs.unit).trim().slice(0, 20)
           : (existing?.unit ?? '');
-      const portionSize =
-        rawArgs.portionSize !== undefined ? parseItemAmount(rawArgs.portionSize) : undefined;
+      const ownerId =
+        rawArgs.ownerId === undefined
+          ? existing?.owner_id
+          : rawArgs.ownerId === null || rawArgs.ownerId === ''
+            ? null
+            : requireString(rawArgs.ownerId, 'ownerId', 100);
       const subItemsInput =
         rawArgs.subItems !== undefined ? parseShoppingSubItems(rawArgs.subItems) : undefined;
 
@@ -1820,26 +1825,39 @@ async function executeTripTool(
           id: existingId,
           list_id: listId,
           title,
+          portions,
+          portion_size: portionSize,
           amount,
-          unit
+          unit,
+          owner_id: ownerId
         });
-        if (portionSize !== undefined) {
-          updateShoppingItemPortionConfig(db, tripId, itemId, portionSize, unit);
-        }
         const subItems =
           subItemsInput !== undefined
             ? saveShoppingSubItems(db, tripId, itemId, subItemsInput)
             : undefined;
-        return { itemId, subItems };
+        const row = db
+          .prepare(
+            'SELECT amount,portions,portion_size,unit,owner_id FROM shopping_items WHERE id=?'
+          )
+          .get(itemId) as {
+          amount: number;
+          portions: number;
+          portion_size: number;
+          unit: string;
+          owner_id: string | null;
+        };
+        return { itemId, subItems, row };
       })();
 
       return jsonResult({
         id: saved.itemId,
         list_id: listId,
         title,
-        amount,
-        unit,
-        ...(portionSize !== undefined ? { portion_size: portionSize } : {}),
+        amount: saved.row.amount,
+        portions: saved.row.portions,
+        portion_size: saved.row.portion_size,
+        unit: saved.row.unit,
+        ...(saved.row.owner_id ? { owner_id: saved.row.owner_id } : {}),
         ...(saved.subItems !== undefined ? { sub_items: saved.subItems } : {})
       });
     }
@@ -1849,17 +1867,34 @@ async function executeTripTool(
       const subItemId = typeof rawArgs.subItemId === 'string' ? rawArgs.subItemId.trim() : '';
       if ((itemId && subItemId) || (!itemId && !subItemId))
         throw new Error('Provide either itemId or subItemId.');
-      const amount = parseItemAmount(rawArgs.amount);
       if (itemId) {
         const current = db
-          .prepare('SELECT unit FROM shopping_items WHERE id=? AND trip_id=?')
-          .get(itemId, tripId) as { unit: string } | undefined;
+          .prepare('SELECT portions,portion_size,unit FROM shopping_items WHERE id=? AND trip_id=?')
+          .get(itemId, tripId) as
+          { portions: number; portion_size: number; unit: string } | undefined;
         if (!current) throw new Error('Item not found.');
+        const nextPortionSize =
+          rawArgs.portionSize !== undefined
+            ? parseItemAmount(rawArgs.portionSize)
+            : current.portion_size > 0
+              ? current.portion_size
+              : 1;
+        const nextPortions =
+          rawArgs.portions !== undefined
+            ? parseItemAmount(rawArgs.portions)
+            : rawArgs.amount !== undefined
+              ? Math.round((parseItemAmount(rawArgs.amount) / nextPortionSize) * 1000) / 1000
+              : current.portions;
         const unit =
           rawArgs.unit !== undefined ? String(rawArgs.unit).trim().slice(0, 20) : current.unit;
-        updateShoppingItemQuantity(db, tripId, itemId, amount, unit);
-        return jsonResult({ id: itemId, amount, unit });
+        const updated = updateShoppingItemPortions(db, tripId, itemId, {
+          portions: nextPortions,
+          portion_size: nextPortionSize,
+          unit
+        });
+        return jsonResult({ id: itemId, ...updated });
       }
+      const amount = parseItemAmount(rawArgs.amount);
       const currentSub = db
         .prepare('SELECT unit FROM shopping_sub_items WHERE id=? AND trip_id=?')
         .get(subItemId, tripId) as { unit: string } | undefined;
@@ -1888,25 +1923,6 @@ async function executeTripTool(
         .prepare('SELECT item_id,bought FROM shopping_sub_items WHERE id=? AND trip_id=?')
         .get(subItemId, tripId) as { item_id: string; bought: number };
       return jsonResult({ sub_item_id: subItemId, item_id: row.item_id, bought: row.bought === 1 });
-    }
-
-    case 'set_shopping_item_portion': {
-      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
-      const memberId =
-        typeof rawArgs.memberId === 'string' && rawArgs.memberId.trim()
-          ? rawArgs.memberId.trim()
-          : ctx.memberId;
-      if (!memberId) throw new Error('Join this trip first.');
-      const amount = parsePortionAmount(rawArgs.amount);
-      const updated = setShoppingItemPortion(db, tripId, itemId, memberId, amount);
-      return jsonResult({
-        item_id: itemId,
-        member_id: memberId,
-        portions_for_member: amount,
-        portion_size: updated.portion_size,
-        total: updated.amount,
-        portions: updated.portions
-      });
     }
 
     case 'delete_shopping_item': {

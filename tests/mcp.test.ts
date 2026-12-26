@@ -342,7 +342,14 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
       itemId,
-      amount: 3
+      portions: 3,
+      portionSize: 2
+    });
+    await callJson(client, 'save_shopping_item', {
+      telegramUserId: 200,
+      allowedTripIds: ['trip-alp'],
+      itemId,
+      ownerId: 'm2'
     });
     await callJson(client, 'update_shopping_item_quantity', {
       telegramUserId: 200,
@@ -356,12 +363,6 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       allowedTripIds: ['trip-alp'],
       subItemId: subItems[0].id,
       bought: true
-    });
-    await callJson(client, 'set_shopping_item_portion', {
-      telegramUserId: 200,
-      allowedTripIds: ['trip-alp'],
-      itemId,
-      amount: 3
     });
 
     const bringAdded = await callJson(client, 'save_bring_item', {
@@ -391,20 +392,24 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       name: string;
       items: Array<{
         amount: number;
+        portions: number;
+        portion_size: number;
         unit: string;
+        owner_id: string;
+        owner_name: string;
         sub_items: Array<{ title: string; total_amount: number; bought: boolean }>;
-        portions: Array<{ member_name: string; portions: number; total_amount: number }>;
       }>;
     }>;
     assert.equal(shoppingLists[0].name, 'Supermarket');
-    assert.equal(shoppingLists[0].items[0].amount, 3);
+    assert.equal(shoppingLists[0].items[0].portions, 3);
+    assert.equal(shoppingLists[0].items[0].portion_size, 2);
+    assert.equal(shoppingLists[0].items[0].amount, 6);
     assert.equal(shoppingLists[0].items[0].unit, 'batches');
+    assert.equal(shoppingLists[0].items[0].owner_id, 'm2');
+    assert.equal(shoppingLists[0].items[0].owner_name, 'Zhenya');
     const spaghetti = shoppingLists[0].items[0].sub_items.find((sub) => sub.title === 'Spaghetti')!;
     assert.equal(spaghetti.total_amount, 1200);
     assert.equal(spaghetti.bought, true);
-    assert.equal(shoppingLists[0].items[0].portions[0].member_name, 'Zhenya');
-    assert.equal(shoppingLists[0].items[0].portions[0].portions, 3);
-    assert.equal(shoppingLists[0].items[0].portions[0].total_amount, 3);
 
     await callJson(client, 'delete_shopping_item', {
       telegramUserId: 200,
@@ -626,18 +631,16 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
       ...chat,
       listId: saladsId,
       title: 'Оливье',
-      amount: 2,
+      portions: 4,
+      portionSize: 0.5,
       unit: 'кг',
+      ownerId: 'm1',
       subItems: [
         { title: 'Горошек', amount: 1, unit: 'банка' },
         { title: 'Майонез', amount: 1, unit: 'пачка' }
       ]
     });
-    await callJson(client, 'set_shopping_item_portion', {
-      ...chat,
-      itemId: String(olivier.data?.id),
-      amount: 2
-    });
+    assert.equal(olivier.isError, false);
     const napkins = await callJson(client, 'save_shopping_item', {
       ...chat,
       listId: homeId,
@@ -724,14 +727,12 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     const compactSalad = await callJson(client, 'get_lists', {
       ...chat,
       listId: saladsId,
-      includeSubItems: false,
-      includePortions: false
+      includeSubItems: false
     });
     const saladItem = (
       compactSalad.data?.shopping_lists as Array<{ items: Array<Record<string, unknown>> }>
     )[0].items[0];
     assert.equal(saladItem.sub_items, undefined);
-    assert.equal(saladItem.portions, undefined);
     assert.equal(saladItem.sub_items_count, 2);
 
     const bySubQuery = await callJson(client, 'get_lists', { ...chat, query: 'горошек' });

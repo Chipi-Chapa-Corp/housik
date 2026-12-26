@@ -22,6 +22,7 @@ const ARGUMENT_PREFIXES = new Map<string, readonly Prefix[]>([
   ['memberId', ['m']],
   ['memberIds', ['m']],
   ['authorId', ['m']],
+  ['ownerId', ['m']],
   ['payerId', ['m']],
   ['uploaderId', ['m']],
   ['fromMemberId', ['m']],
