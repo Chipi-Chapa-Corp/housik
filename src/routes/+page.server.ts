@@ -3,6 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db, id, tripData } from '#lib/server/db.ts';
 import { balances } from '#lib/money.ts';
 import { tripNights } from '#lib/dates.ts';
+import { waitingPolls } from '#lib/polls.ts';
 import {
   getSession,
   postingUrl,
@@ -50,6 +51,7 @@ export const load: PageServerLoad = (event) => {
         return {
           ...trip,
           net,
+          missingVotes: waitingPolls(data.polls, myMember?.id).length,
           members: data.members.slice(0, 6)
         };
       })

@@ -1,4 +1,12 @@
-export const TRIP_TABS = ['home', 'lists', 'expenses', 'people', 'receipts', 'settle'] as const;
+export const TRIP_TABS = [
+  'home',
+  'lists',
+  'polls',
+  'expenses',
+  'people',
+  'receipts',
+  'settle'
+] as const;
 export type TripTab = (typeof TRIP_TABS)[number];
 
 export const EXPENSE_FILTERS = ['all', 'rent', 'product', 'other'] as const;
@@ -27,6 +35,7 @@ export type TripRouteState = {
   bringFilter: BringFilter;
   bring: string;
   bringEdit: boolean;
+  poll: string;
   filter: ExpenseFilter;
   grouped: boolean;
   search: string;
@@ -58,6 +67,7 @@ export const DEFAULT_TRIP_ROUTE: TripRouteState = {
   bringFilter: 'all',
   bring: '',
   bringEdit: false,
+  poll: '',
   filter: 'all',
   grouped: false,
   search: '',
@@ -84,6 +94,7 @@ function inferTab(raw: Partial<TripRouteState>): TripTab {
     raw.bring
   )
     return 'lists';
+  if (raw.poll) return 'polls';
   if (raw.receipt) return 'receipts';
   if (raw.expense || (raw.filter && raw.filter !== 'all') || raw.grouped || raw.search)
     return 'expenses';
@@ -142,6 +153,8 @@ export function normalizeTripRoute(input: Partial<TripRouteState>): TripRouteSta
       person
     };
   }
+
+  if (tab === 'polls') return { ...DEFAULT_TRIP_ROUTE, tab, poll: cleanId(input.poll) };
 
   if (tab === 'expenses') {
     const filter: ExpenseFilter =
@@ -217,6 +230,7 @@ export function parseTripUrl(params: SearchParamsLike): TripRouteState {
     bringFilter: BRING_FILTER_SET.has(rawWho) ? (rawWho as BringFilter) : 'all',
     bring: rawBring,
     bringEdit: Boolean(rawBring && rawView === 'edit'),
+    poll: cleanId(params.get('poll')),
     filter: EXPENSE_FILTER_SET.has(rawFilter) ? (rawFilter as ExpenseFilter) : 'all',
     grouped: params.get('grouped') === '1',
     search: params.get('q') ?? '',
@@ -256,6 +270,8 @@ export function buildTripUrl(tripId: string, state: Partial<TripRouteState> = {}
         if (normalized.itemView) params.set('view', normalized.itemView);
       }
     }
+  } else if (normalized.tab === 'polls') {
+    if (normalized.poll) params.set('poll', normalized.poll);
   } else if (normalized.tab === 'expenses') {
     if (normalized.filter !== 'all') params.set('filter', normalized.filter);
     if (normalized.grouped) params.set('grouped', '1');

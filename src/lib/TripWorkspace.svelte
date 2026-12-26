@@ -33,7 +33,8 @@
     Copy,
     Send,
     DoorOpen,
-    ListChecks
+    ListChecks,
+    Vote
   } from '@lucide/svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import Modal from '#lib/Modal.svelte';
@@ -52,6 +53,7 @@
   import ThemeToggle from '#lib/ThemeToggle.svelte';
   import TripLists from '#lib/TripLists.svelte';
   import TripNotes from '#lib/TripNotes.svelte';
+  import TripPolls from '#lib/TripPolls.svelte';
   import { slidePill } from '#lib/slide-pill.ts';
   import { cents } from '#lib/money.ts';
   import { inputCurrency, toCzk } from '#lib/currency.ts';
@@ -60,6 +62,7 @@
   import { isPlaceVideo, maxPlaceVideoBytes, maxPlacePhotoBytes } from '#lib/place-media.ts';
   import { buildLocationLinks } from '#lib/location-links.ts';
   import { departureDate } from '#lib/dates.ts';
+  import { waitingPolls } from '#lib/polls.ts';
   import {
     buildTripUrl,
     normalizeTripRoute,
@@ -257,6 +260,7 @@
       photoProgress = '';
     }
   }
+  const missingVotes = $derived(waitingPolls(data.polls, data.session.member_id).length);
   const total = $derived(data.expenses.reduce((s, e) => s + e.amount, 0));
   const mine = $derived(data.ledger.find((r) => r.id === data.session.member_id)!);
   const outstanding = $derived(data.ledger.reduce((s, e) => s + Math.max(0, e.net), 0));
@@ -350,6 +354,9 @@
     } else if (route.tab === 'home' && route.note) {
       key = `note:${route.note}`;
       selector = `[data-note-id="${route.note}"]`;
+    } else if (route.tab === 'polls' && route.poll) {
+      key = `poll:${route.poll}`;
+      selector = `[data-poll-id="${route.poll}"]`;
     }
     if (!key) {
       lastWorkspaceTarget = '';
@@ -741,6 +748,11 @@
   </div>
 {/snippet}
 
+{#snippet missingVotesBadge()}
+  {#if missingVotes}<span class="nav-count" aria-label="{missingVotes} to vote">{missingVotes}</span
+    >{/if}
+{/snippet}
+
 <div class="app-shell">
   <header class="top-dock">
     <a href="/" class="dock-back"><ArrowLeft size={16} /><span>Trips</span></a>
@@ -749,15 +761,19 @@
         ><House size={16} />Home</button
       ><button class:active={tab === 'lists'} onclick={() => setTab('lists')}
         ><ListChecks size={16} />Lists</button
+      ><button class:active={tab === 'polls'} onclick={() => setTab('polls')}
+        ><Vote size={16} />Polls{@render missingVotesBadge()}</button
       ><button class:active={tab === 'expenses'} onclick={() => setTab('expenses')}
         ><LayoutGrid size={16} />Expenses</button
       ><button class:active={tab === 'people'} onclick={() => setTab('people')}
         ><Users size={16} />People</button
       ><button class:active={tab === 'receipts'} onclick={() => setTab('receipts')}
         ><ReceiptText size={16} />Receipts</button
-      ><button class:active={tab === 'settle'} onclick={() => setTab('settle')}
-        ><Wallet size={16} />Settle up{#if outstanding > 0}<span class="nav-dot"
-          ></span>{/if}</button
+      ><button
+        class:active={tab === 'settle'}
+        aria-label="Settle up"
+        onclick={() => setTab('settle')}
+        ><Wallet size={16} />Settle{#if outstanding > 0}<span class="nav-dot"></span>{/if}</button
       >
     </nav>
     <div class="dock-right">
@@ -934,6 +950,15 @@
             onRouteChange={updateRoute}
             onCopyUrl={copyUrl}
             onNotice={(text) => showNotice(text)}
+          />
+        {:else if tab === 'polls'}
+          <TripPolls
+            tripId={data.trip.id}
+            members={data.members}
+            currentMemberId={data.session.member_id}
+            polls={data.polls}
+            {highlightedTarget}
+            onCopyUrl={copyUrl}
           />
         {:else if tab === 'expenses'}
           <section class="expenses-section">
@@ -1291,14 +1316,16 @@
       ><House size={18} /><span>Home</span></button
     ><button class:active={tab === 'lists'} onclick={() => setTab('lists')}
       ><ListChecks size={18} /><span>Lists</span></button
+    ><button class:active={tab === 'polls'} onclick={() => setTab('polls')}
+      ><Vote size={18} /><span>Polls</span>{@render missingVotesBadge()}</button
     ><button class:active={tab === 'expenses'} onclick={() => setTab('expenses')}
       ><LayoutGrid size={18} /><span>Expenses</span></button
     ><button class:active={tab === 'people'} onclick={() => setTab('people')}
       ><Users size={18} /><span>People</span></button
     ><button class:active={tab === 'receipts'} onclick={() => setTab('receipts')}
       ><ReceiptText size={18} /><span>Receipts</span></button
-    ><button class:active={tab === 'settle'} onclick={() => setTab('settle')}
-      ><Wallet size={18} /><span>Settle up</span></button
+    ><button class:active={tab === 'settle'} aria-label="Settle up" onclick={() => setTab('settle')}
+      ><Wallet size={18} /><span>Settle</span></button
     >
   </nav>
 </div>

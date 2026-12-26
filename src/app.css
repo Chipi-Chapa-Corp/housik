@@ -965,7 +965,7 @@ legend {
   isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .dock-nav button {
@@ -974,10 +974,11 @@ legend {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 9px 15px;
+  padding: 9px 12px;
   border-radius: 999px;
   font-size: 0.9375rem;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--plaque-muted);
   transition: background-color 0.16s var(--ease);
 }
@@ -1034,6 +1035,19 @@ legend {
   height: 7px;
   border-radius: 50%;
   background: var(--red-on-plaque);
+  flex-shrink: 0;
+}
+
+.nav-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  background: var(--red);
+  color: var(--surface);
   flex-shrink: 0;
 }
 
@@ -3123,7 +3137,6 @@ dialog.flush .modal-header {
     display: flex;
     align-items: stretch;
     justify-content: space-between;
-    gap: 2px;
     padding: 5px;
     background: var(--plaque);
     color: var(--plaque-muted);
@@ -3142,7 +3155,7 @@ dialog.flush .modal-header {
     flex: 1 1 auto;
     gap: 3px;
     min-width: 0;
-    padding: 7px 4px;
+    padding: 7px 1px;
     border-radius: 16px;
     font-size: 0.8125rem;
     font-weight: 600;
@@ -3172,6 +3185,17 @@ dialog.flush .modal-header {
   .mobile-tabs .slide-pill {
     border-radius: 16px;
     background: var(--plaque-active-bg);
+  }
+
+  .mobile-tabs button:has(.nav-count) {
+    overflow: visible;
+  }
+
+  .mobile-tabs .nav-count {
+    position: absolute;
+    top: 3px;
+    left: 50%;
+    margin-left: 3px;
   }
 
   .mobile-tabs .nav-dot {
@@ -3331,10 +3355,26 @@ dialog.flush .modal-header {
   }
 }
 
+@media (max-width: 1080px) {
+  .dock-nav button svg {
+    display: none;
+  }
+}
+
 @media (max-width: 960px) {
+  .top-dock {
+    gap: 4px;
+  }
+
   .dock-nav button {
-    padding: 8px 11px;
+    padding: 8px 9px;
     gap: 5px;
+  }
+}
+
+@media (max-width: 880px) {
+  .dock-nav button {
+    padding: 8px 6px;
   }
 }
 

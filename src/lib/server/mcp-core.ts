@@ -16,12 +16,14 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { departureDate, tripNights, validDate } from '#lib/dates.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
+import { waitingPolls } from '#lib/polls.ts';
 import type {
   BringItem,
   Expense,
   Member,
   NoteKind,
   Payment,
+  Poll,
   ShoppingItem,
   ShoppingList,
   Tag
@@ -54,6 +56,16 @@ import {
   tripNotes,
   updateNote
 } from './notes.ts';
+import {
+  answerPoll,
+  deletePoll,
+  importPollVotes,
+  parsePollInput,
+  savePoll,
+  setPollClosed,
+  tripPoll,
+  tripPolls
+} from './polls.ts';
 import { resolveShortIds, shortIdFormatter } from './short-ids.ts';
 
 export type AmountInputFn = (
@@ -543,6 +555,122 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         noteId: { type: 'string', description: 'Note ID to delete.' }
       },
       ['noteId']
+    )
+  },
+  {
+    name: 'list_polls',
+    description:
+      'List trip polls with their options, votes per option, who voted for what, and who has not answered yet. Large unfiltered responses automatically return a summary so you can fetch one poll by pollId.',
+    inputSchema: schema({
+      pollId: { type: 'string', description: 'Optional poll ID to inspect a single poll.' }
+    })
+  },
+  {
+    name: 'save_poll',
+    description:
+      'Create a poll or edit an existing one: change its question, and add, rename or remove options. Omitted fields and options stay unchanged, and renamed options keep their votes.',
+    inputSchema: schema({
+      pollId: { type: 'string', description: 'Existing poll ID to edit; omit to create.' },
+      question: {
+        type: 'string',
+        description: 'Poll question (1-120 chars; required when creating).'
+      },
+      multiple: {
+        type: 'boolean',
+        description:
+          'Whether a person may choose several options (default true when creating). Switching to false clears the votes of everyone who chose several.'
+      },
+      addOptions: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Names of new options (1-80 chars each; at least one when creating, up to 30 per poll).'
+      },
+      updateOptions: {
+        type: 'array',
+        description: 'Existing options of this poll to rename.',
+        items: {
+          type: 'object',
+          properties: {
+            optionId: { type: 'string' },
+            title: { type: 'string', description: 'New option name (1-80 chars).' }
+          },
+          required: ['optionId', 'title']
+        }
+      },
+      removeOptionIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Option IDs of this poll to remove together with their votes.'
+      }
+    })
+  },
+  {
+    name: 'answer_poll',
+    description:
+      'Vote in a poll as the current authenticated user. Replaces their previous answer, so pass every option they choose.',
+    inputSchema: schema(
+      {
+        pollId: { type: 'string', description: 'Poll ID.' },
+        optionIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'All chosen option IDs; [] takes the vote back.'
+        }
+      },
+      ['pollId', 'optionIds']
+    )
+  },
+  {
+    name: 'import_poll_votes',
+    description:
+      'Copy the votes of a poll that was held elsewhere, such as in Telegram, so people do not have to vote again. Only the trip creator may do this. Create the poll with save_poll first, then pass every voter by the name shown in the original poll together with everything they chose. Names must match exactly one trip member; never guess who somebody is. Voters who do not match, have not joined yet or already answered in Housik are skipped and reported. Members can change their imported vote later. An import cannot be undone, so before calling this tool show the names and choices to the trip creator and get their confirmation.',
+    inputSchema: schema(
+      {
+        pollId: { type: 'string', description: 'Poll ID.' },
+        votes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Voter name exactly as in the original poll.' },
+              memberId: {
+                type: 'string',
+                description:
+                  'Only for a name that differs in Housik: the member ID the trip creator confirmed for this voter.'
+              },
+              optionIds: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'All options this voter chose.'
+              }
+            },
+            required: ['name', 'optionIds']
+          }
+        }
+      },
+      ['pollId', 'votes']
+    )
+  },
+  {
+    name: 'close_poll',
+    description: 'Close voting in a poll, or reopen it. The results stay visible.',
+    inputSchema: schema(
+      {
+        pollId: { type: 'string', description: 'Poll ID.' },
+        closed: { type: 'boolean', description: 'Defaults to true; false reopens voting.' }
+      },
+      ['pollId']
+    )
+  },
+  {
+    name: 'delete_poll',
+    description: 'Delete a poll with its options and votes.',
+    inputSchema: schema(
+      {
+        pollId: { type: 'string', description: 'Poll ID to delete.' }
+      },
+      ['pollId']
     )
   },
   {
@@ -1123,6 +1251,25 @@ function formatNotes(db: Database.Database, ctx: TripContext) {
   }));
 }
 
+function formatPoll(poll: Poll, memberNames: Map<string, string>) {
+  const names = (ids: string[]) => ids.map((id) => memberNames.get(id) ?? id);
+  return {
+    id: poll.id,
+    question: poll.question,
+    multiple: poll.multiple,
+    closed: poll.closed,
+    options: poll.options.map((option) => ({
+      id: option.id,
+      title: option.title,
+      votes: option.votes.length,
+      voter_ids: option.votes,
+      voter_names: names(option.votes)
+    })),
+    waiting_ids: poll.waiting,
+    waiting_names: names(poll.waiting)
+  };
+}
+
 const DEFAULT_MAX_RESPONSE_BYTES = 12_000;
 const NOTE_PREVIEW_CHARS = 160;
 const VALID_NOTE_TYPES = new Set<NoteKind>([
@@ -1431,6 +1578,8 @@ async function executeTripTool(
 
   const ctx = requireTripContext(db, rawArgs);
   const tripId = ctx.trip.id;
+  const pollMemberNames = () =>
+    new Map(formatMembers(db, tripId, ctx.memberId).map((member) => [member.id, member.name]));
 
   switch (toolName) {
     case 'get_trip': {
@@ -1444,6 +1593,7 @@ async function executeTripTool(
       const pendingIncoming = ctx.memberId
         ? pendingPayments.filter((payment) => payment.to_id === ctx.memberId).length
         : 0;
+      const polls = tripPolls(db, tripId);
       return jsonResult({
         trip: {
           id: snapshot.trip.id,
@@ -1477,7 +1627,9 @@ async function executeTripTool(
           pending_incoming_for_me_count: pendingIncoming,
           shopping_lists_count: snapshot.shoppingLists.length,
           bring_items_count: snapshot.bringItems.length,
-          notes_count: tripNotes(db, tripId).length
+          notes_count: tripNotes(db, tripId).length,
+          polls_count: polls.length,
+          polls_waiting_for_me_count: waitingPolls(polls, ctx.memberId).length
         }
       });
     }
@@ -2069,6 +2221,118 @@ async function executeTripTool(
       tripNote(db, tripId, noteId);
       deleteNote(db, tripId, noteId);
       return jsonResult({ deleted: true, id: noteId });
+    }
+
+    case 'list_polls': {
+      const memberNames = pollMemberNames();
+      const polls = tripPolls(db, tripId);
+      const pollId = typeof rawArgs.pollId === 'string' ? rawArgs.pollId.trim() : '';
+      if (pollId)
+        return jsonResult({ poll: formatPoll(tripPoll(db, tripId, pollId), memberNames) });
+      const fullPayload = {
+        trip_id: tripId,
+        polls: polls.map((poll) => formatPoll(poll, memberNames))
+      };
+      if (fits(fullPayload)) return jsonResult(fullPayload);
+      return jsonResult({
+        trip_id: tripId,
+        summary_only: true,
+        truncated: true,
+        hint: 'Polls output exceeded size budget. Call list_polls with pollId to read the options and votes of one poll.',
+        polls: polls.map((poll) => ({
+          id: poll.id,
+          question: poll.question,
+          closed: poll.closed,
+          options_count: poll.options.length,
+          waiting_count: poll.waiting.length
+        }))
+      });
+    }
+
+    case 'save_poll': {
+      if (!ctx.memberId) throw new Error('Join this trip first.');
+      const pollId = typeof rawArgs.pollId === 'string' ? rawArgs.pollId.trim() : '';
+      const current = pollId ? tripPoll(db, tripId, pollId) : undefined;
+      const added = parseOptionalStringArray(rawArgs.addOptions, 'addOptions') ?? [];
+      const updates = rawArgs.updateOptions ?? [];
+      const removed = parseOptionalStringArray(rawArgs.removeOptionIds, 'removeOptionIds') ?? [];
+      if (!Array.isArray(updates)) throw new Error('Invalid updateOptions.');
+      const changes = new Map(
+        (updates as JsonObject[]).map((update) => [String(update?.optionId ?? ''), update])
+      );
+      const known = new Set(current?.options.map((option) => option.id));
+      if ([...changes.keys(), ...removed].some((id) => !known.has(id)))
+        throw new Error('Option not found.');
+      // The website's form parser applies the same limits here.
+      const form = new FormData();
+      if (current) form.set('id', current.id);
+      form.set('question', String(rawArgs.question ?? current?.question ?? ''));
+      form.set('multiple', String(rawArgs.multiple ?? current?.multiple ?? true));
+      form.set('removed', JSON.stringify(removed));
+      form.set(
+        'options',
+        JSON.stringify([
+          ...(current?.options ?? [])
+            .filter((option) => !removed.includes(option.id))
+            .map(({ id, title }) => ({
+              id,
+              title: changes.get(id)?.title ?? title
+            })),
+          ...added.map((title) => ({ title }))
+        ])
+      );
+      const savedId = savePoll(db, tripId, parsePollInput(form));
+      return jsonResult({ poll: formatPoll(tripPoll(db, tripId, savedId), pollMemberNames()) });
+    }
+
+    case 'answer_poll': {
+      if (!ctx.memberId) throw new Error('Join this trip first.');
+      const pollId = requireString(rawArgs.pollId, 'pollId', 100);
+      const options = parseOptionalStringArray(rawArgs.optionIds, 'optionIds');
+      if (!options) throw new Error('Invalid optionIds.');
+      answerPoll(db, tripId, pollId, ctx.memberId, options);
+      return jsonResult({ poll: formatPoll(tripPoll(db, tripId, pollId), pollMemberNames()) });
+    }
+
+    case 'import_poll_votes': {
+      if (ctx.role !== 'owner') throw new Error('Only the trip creator can import votes.');
+      const pollId = requireString(rawArgs.pollId, 'pollId', 100);
+      if (!Array.isArray(rawArgs.votes) || !rawArgs.votes.length) throw new Error('Invalid votes.');
+      const { imported, skipped } = importPollVotes(
+        db,
+        tripId,
+        pollId,
+        (rawArgs.votes as JsonObject[]).map((vote) => {
+          const name = requireString(vote?.name, 'name', 100);
+          const options = parseOptionalStringArray(vote.optionIds, 'optionIds');
+          if (!options?.length) throw new Error(`Pass the options ${name} chose.`);
+          return {
+            name,
+            memberId: vote.memberId === undefined ? undefined : String(vote.memberId),
+            options
+          };
+        })
+      );
+      return jsonResult({
+        imported: imported.map(({ name, memberId }) => ({ name, member_id: memberId })),
+        skipped,
+        poll: formatPoll(tripPoll(db, tripId, pollId), pollMemberNames())
+      });
+    }
+
+    case 'close_poll': {
+      const pollId = requireString(rawArgs.pollId, 'pollId', 100);
+      tripPoll(db, tripId, pollId);
+      const closed = rawArgs.closed !== false;
+      setPollClosed(db, tripId, pollId, closed);
+      return jsonResult({ id: pollId, closed });
+    }
+
+    case 'delete_poll': {
+      const pollId = requireString(rawArgs.pollId, 'pollId', 100);
+      tripPoll(db, tripId, pollId);
+      deletePoll(db, tripId, pollId);
+      return jsonResult({ deleted: true, id: pollId });
     }
 
     case 'list_receipts': {
@@ -2830,7 +3094,7 @@ async function executeTripTool(
 }
 
 export const HOUSIK_MCP_INSTRUCTIONS =
-  'IDs are short: a letter for the kind and a number, such as m2 for a member, e14 for an expense or n3 for a note. Pass them exactly as Housik returned them. Housik manages shared group trips: signed notes on the trip home page, shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one. Notes are signed with their author: create or change a note only after making sure that this author personally asked for it. A long message can be split into several notes, with every code, link, phone number, Wi-Fi network and time on its own card and the rest in a text note.';
+  'IDs are short: a letter for the kind and a number, such as m2 for a member, e14 for an expense, n3 for a note or q1 for a poll. Pass them exactly as Housik returned them. Housik manages shared group trips: signed notes on the trip home page, polls, shopping lists (with quantities and compound ingredients), bring lists, receipts, expenses, balances, and payments in CZK. Monetary input amounts are in major currency units (e.g. 250 or 12.50, not cents). Payments recorded by the receiver are Paid immediately; payments recorded by the sender stay Pending until confirmed by the receiver. Only the payment receiver may confirm a pending payment, and only the sender or receiver may undo or remove one. Notes are signed with their author: create or change a note only after making sure that this author personally asked for it. A long message can be split into several notes, with every code, link, phone number, Wi-Fi network and time on its own card and the rest in a text note.';
 
 export function createHousikMcpServer(deps: HousikMcpDeps): Server {
   const server = new Server(

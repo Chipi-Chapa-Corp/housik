@@ -54,6 +54,12 @@ test('lists, specific shopping lists, recipes/items, and views round-trip', () =
   );
 });
 
+test('polls and links to one poll round-trip', () => {
+  assert.equal(roundTrip({ tab: 'polls' }).href, '/trip/trip-1?tab=polls');
+  assert.equal(roundTrip({ poll: 'p1' }).href, '/trip/trip-1?tab=polls&poll=p1');
+  assert.equal(roundTrip({ tab: 'lists', poll: 'p1' }).href, '/trip/trip-1?tab=lists');
+});
+
 test('to-bring mode, person lists, and bring items round-trip', () => {
   assert.equal(
     roundTrip({ tab: 'lists', mode: 'bring' }).href,
