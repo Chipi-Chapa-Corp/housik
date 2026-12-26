@@ -624,7 +624,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'import_poll_votes',
     description:
-      'Copy the votes of a poll that was held elsewhere, such as in Telegram, so people do not have to vote again. Only the trip creator may do this. Create the poll with save_poll first, then pass every voter by the name shown in the original poll together with everything they chose. Names must match exactly one trip member; never guess who somebody is. Voters who do not match, have not joined yet or already answered in Housik are skipped and reported. Members can change their imported vote later. An import cannot be undone, so before calling this tool show the names and choices to the trip creator and get their confirmation.',
+      'Copy the votes of a poll that was held elsewhere, such as in Telegram, so people do not have to vote again. Create the poll with save_poll first, then pass every voter by the name shown in the original poll together with everything they chose. Names must match exactly one trip member; never guess who somebody is. Voters who do not match, have not joined yet or already answered in Housik are skipped and reported. Members can change their imported vote later. An import cannot be undone, so before calling this tool show the names and choices to the user and get their confirmation.',
     inputSchema: schema(
       {
         pollId: { type: 'string', description: 'Poll ID.' },
@@ -637,7 +637,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
               memberId: {
                 type: 'string',
                 description:
-                  'Only for a name that differs in Housik: the member ID the trip creator confirmed for this voter.'
+                  'Only for a name that differs in Housik: the member ID the user confirmed for this voter.'
               },
               optionIds: {
                 type: 'array',
@@ -2295,7 +2295,6 @@ async function executeTripTool(
     }
 
     case 'import_poll_votes': {
-      if (ctx.role !== 'owner') throw new Error('Only the trip creator can import votes.');
       const pollId = requireString(rawArgs.pollId, 'pollId', 100);
       if (!Array.isArray(rawArgs.votes) || !rawArgs.votes.length) throw new Error('Invalid votes.');
       const { imported, skipped } = importPollVotes(

@@ -1084,17 +1084,20 @@ INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES
     });
     await callJson(client, 'answer_poll', { ...owner, pollId: 'q1', optionIds: ['o1'] });
 
-    const guest = await importVotes([vote('Vadim', ['o1'])], { ...owner, telegramUserId: 200 });
-    assert.equal(guest.isError, true);
-    assert.match(guest.content[0]?.text ?? '', /Only the trip creator/);
+    const outsider = await importVotes([vote('Vadim', ['o1'])], { ...owner, telegramUserId: 400 });
+    assert.equal(outsider.isError, true);
+    assert.match(outsider.content[0]?.text ?? '', /do not have access|No enabled/);
 
-    const first = await importVotes([
-      vote('Artem', ['o2']),
-      vote('  zhenya ', ['o1', 'o2']),
-      vote('Vadim M', ['o2']),
-      vote('Anna', ['o2']),
-      vote('Petr', ['o2'])
-    ]);
+    const first = await importVotes(
+      [
+        vote('Artem', ['o2']),
+        vote('  zhenya ', ['o1', 'o2']),
+        vote('Vadim M', ['o2']),
+        vote('Anna', ['o2']),
+        vote('Petr', ['o2'])
+      ],
+      { ...owner, telegramUserId: 200 }
+    );
     assert.equal(first.isError, false, first.content[0]?.text);
     assert.deepEqual(first.data?.imported, [{ name: 'zhenya', member_id: 'm2' }]);
     assert.deepEqual(first.data?.skipped, [
