@@ -1,6 +1,12 @@
 import type { ConsumptionSlot, FoodKind, FoodPick, ShoppingItem, ShoppingList } from './types.ts';
 
 export const FOOD_KINDS = ['meal', 'snack', 'drink', 'other'] as const satisfies FoodKind[];
+export const KIND_TITLES: Record<FoodKind, string> = {
+  meal: 'Meals',
+  snack: 'Snacks',
+  drink: 'Drinks',
+  other: 'Just buy'
+};
 
 /** Picking more than this many times what someone needs is too much. */
 export const TOO_MUCH = 1.5;
@@ -224,7 +230,7 @@ function share<Key>(total: number, weights: [Key, number][]): [Key, number][] {
 
 /**
  * Everyone's portions of each food. People who haven't picked count as the average of those who
- * have, so the shopping list isn't short while they are deciding.
+ * have, so the shopping list isn't short while they are deciding. Food they set to 0 stays at 0.
  */
 export function everyonesFood(
   memberIds: string[],
@@ -233,13 +239,14 @@ export function everyonesFood(
 ): PersonFood[] {
   const known = new Set(memberIds);
   const own = new Map<string, Map<string, number>>();
+  const refused = new Map<string, Set<string>>();
   for (const pick of picks) {
-    if (
-      pick.portions <= 0 ||
-      !known.has(pick.member_id) ||
-      !isEaten(kinds.get(pick.item_id) ?? 'other')
-    )
+    if (!known.has(pick.member_id) || !isEaten(kinds.get(pick.item_id) ?? 'other')) continue;
+    if (pick.portions <= 0) {
+      const items = refused.get(pick.member_id) ?? new Set<string>();
+      refused.set(pick.member_id, items.add(pick.item_id));
       continue;
+    }
     const portions = own.get(pick.member_id) ?? new Map<string, number>();
     portions.set(pick.item_id, pick.portions);
     own.set(pick.member_id, portions);
@@ -258,7 +265,9 @@ export function everyonesFood(
   }
   return memberIds.map((memberId) => {
     const portions = own.get(memberId);
-    return { memberId, guess: !portions && own.size > 0, portions: portions ?? new Map(guess) };
+    if (portions) return { memberId, guess: false, portions };
+    const wanted = [...guess].filter(([itemId]) => !refused.get(memberId)?.has(itemId));
+    return { memberId, guess: own.size > 0, portions: new Map(wanted) };
   });
 }
 

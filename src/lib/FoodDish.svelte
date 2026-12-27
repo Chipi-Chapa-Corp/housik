@@ -155,11 +155,7 @@
         <h3>Who wants it</h3>
         {#each plan.members as member (member.id)}
           {@const portions = plan.portionsOf(member.id, item.id)}
-          <div
-            class="person"
-            class:none={!portions}
-            class:guess={plan.person(member.id)?.guess && member.id !== plan.me}
-          >
+          <div class="person" class:none={!portions} class:guess={plan.isGuess(member.id, item.id)}>
             <MemberAvatar {member} />
             <span>{plan.nameOf(member.id)}</span>
             <Stepper

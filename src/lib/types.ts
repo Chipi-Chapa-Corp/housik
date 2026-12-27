@@ -68,7 +68,10 @@ export type ViewerItem = {
   height?: number;
 };
 export type FoodKind = 'meal' | 'snack' | 'drink' | 'other';
-/** How many portions of a food someone wants on the trip, whether or not it has a meal yet. */
+/**
+ * How many portions of a food someone wants on the trip, whether or not it has a meal yet. 0 means
+ * they don't want it, which is different from not having picked.
+ */
 export type FoodPick = {
   item_id: string;
   member_id: string;
@@ -136,6 +139,8 @@ export type ShoppingList = {
   is_food: boolean;
   /** What everything in the list counts as. */
   kind: FoodKind;
+  /** Someone said so. Lists from before kinds existed only have a stand-in. */
+  kind_set: boolean;
   items: ShoppingItem[];
 };
 export type BringItem = {

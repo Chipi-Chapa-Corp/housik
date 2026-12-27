@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS food_picks (
  portions REAL NOT NULL CHECK(portions > 0),
  PRIMARY KEY(item_id, member_id)
 );
+-- Food someone set to 0. Without this, an estimate would bring it back for people who haven't picked.
+CREATE TABLE IF NOT EXISTS food_refusals (
+ item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
+ member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+ PRIMARY KEY(item_id, member_id)
+);
 `);
   // Portions used to exist only inside a meal, so what someone put into meals is what they picked.
   // Nobody has more in meals than they picked, unless the older version ran in between.
@@ -217,18 +223,30 @@ export function updateConsumptionEntryNote(
 export function forgetConsumptionMember(db: Database.Database, memberId: string) {
   db.prepare('DELETE FROM consumption_portions WHERE member_id=?').run(memberId);
   db.prepare('DELETE FROM food_picks WHERE member_id=?').run(memberId);
+  db.prepare('DELETE FROM food_refusals WHERE member_id=?').run(memberId);
 }
 
 // ---- What people picked ------------------------------------------------------------------------
 
+/** Everything people chose, with 0 for food they don't want. */
 export function tripPicks(db: Database.Database, tripId: string): FoodPick[] {
-  return db
+  const picks = db
     .prepare(
       `SELECT fp.item_id,fp.member_id,fp.portions
        FROM food_picks fp JOIN shopping_items si ON si.id = fp.item_id
        WHERE si.trip_id=? ORDER BY fp.rowid`
     )
     .all(tripId) as FoodPick[];
+  const refusals = db
+    .prepare(
+      `SELECT fr.item_id,fr.member_id,0 AS portions
+       FROM food_refusals fr JOIN shopping_items si ON si.id = fr.item_id
+       WHERE si.trip_id=? AND NOT EXISTS (
+         SELECT 1 FROM food_picks fp WHERE fp.item_id=fr.item_id AND fp.member_id=fr.member_id
+       ) ORDER BY fr.rowid`
+    )
+    .all(tripId) as FoodPick[];
+  return [...picks, ...refusals];
 }
 
 function pickedPortions(db: Database.Database, itemId: string, memberId: string): number {
@@ -247,13 +265,19 @@ function portionsIn(db: Database.Database, entryId: string, memberId: string): n
 
 function writePick(db: Database.Database, itemId: string, memberId: string, portions: number) {
   const value = roundPortions(portions);
-  if (value <= 0)
+  if (value <= 0) {
     db.prepare('DELETE FROM food_picks WHERE item_id=? AND member_id=?').run(itemId, memberId);
-  else
-    db.prepare(
-      `INSERT INTO food_picks(item_id,member_id,portions) VALUES(?,?,?)
-       ON CONFLICT(item_id,member_id) DO UPDATE SET portions=excluded.portions`
-    ).run(itemId, memberId, value);
+    db.prepare('INSERT OR IGNORE INTO food_refusals(item_id,member_id) VALUES(?,?)').run(
+      itemId,
+      memberId
+    );
+    return;
+  }
+  db.prepare('DELETE FROM food_refusals WHERE item_id=? AND member_id=?').run(itemId, memberId);
+  db.prepare(
+    `INSERT INTO food_picks(item_id,member_id,portions) VALUES(?,?,?)
+     ON CONFLICT(item_id,member_id) DO UPDATE SET portions=excluded.portions`
+  ).run(itemId, memberId, value);
 }
 
 function tripDayList(db: Database.Database, tripId: string): string[] {

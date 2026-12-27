@@ -5,7 +5,7 @@
   import KindIcon from '#lib/KindIcon.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { DRINKS_IN_TABLE, FOOD_KINDS, guessNewListKind } from '#lib/food.ts';
+  import { DRINKS_IN_TABLE, FOOD_KINDS, guessNewListKind, KIND_TITLES } from '#lib/food.ts';
   import type { FoodKind } from '#lib/types.ts';
 
   let {
@@ -25,14 +25,11 @@
     onClose: () => void;
   } = $props();
 
-  const KINDS: Record<FoodKind, { title: string; note: string }> = {
-    meal: { title: 'Meals', note: 'Counts as portions' },
-    snack: { title: 'Snacks', note: 'In the table, but not counted' },
-    drink: {
-      title: 'Drinks',
-      note: DRINKS_IN_TABLE ? 'In the table, but not counted' : 'Only picked, not in the table'
-    },
-    other: { title: 'Just buy', note: 'Only on the shopping list' }
+  const NOTES: Record<FoodKind, string> = {
+    meal: 'Counts as portions',
+    snack: 'In the table, but not counted',
+    drink: DRINKS_IN_TABLE ? 'In the table, but not counted' : 'Only picked, not in the table',
+    other: 'Only on the shopping list'
   };
 
   const list = $derived(plan.lists.find((entry) => entry.id === listId));
@@ -81,7 +78,7 @@
           onclick={() => (chosen = option)}
         >
           <KindIcon kind={option} size={19} />
-          <span><b>{KINDS[option].title}</b><small>{KINDS[option].note}</small></span>
+          <span><b>{KIND_TITLES[option]}</b><small>{NOTES[option]}</small></span>
           {#if option === kind}<Check size={18} />{/if}
         </button>
       {/each}

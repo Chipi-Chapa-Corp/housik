@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
+import { join } from 'node:path';
 import { createFixtureTrip, loginWithTelegram, selectTripTab } from './fixtures';
 
 const fits = (page: Page) =>
@@ -263,6 +265,113 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
   } finally {
     await context.close();
   }
+});
+
+test('lists without food can all get their kind at once', async ({ page }) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000025' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+  // The table is there before there is any food.
+  await expect(page.locator('.table .row')).not.toHaveCount(0);
+  await expect(page.getByText('No food to pick yet')).toBeVisible();
+
+  const tripId = new URL(page.url()).pathname.split('/')[2];
+  const db = new Database(join(process.env.HOUSIK_TEST_DIR!, 'housik.sqlite'));
+  for (const [id, name, title, portions, unit] of [
+    ['old1', 'Салаты', 'Оливье', 27, 'порций'],
+    ['old2', 'Закуски', 'Бутеры', 90, 'штук'],
+    ['old3', 'Для дома', 'Салфетки', 2, 'пачки']
+  ]) {
+    db.prepare('INSERT INTO shopping_lists(id,trip_id,name) VALUES(?,?,?)').run(id, tripId, name);
+    db.prepare(
+      'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,portions,unit) VALUES(?,?,?,?,?,?,?)'
+    ).run(`item-${id}`, tripId, id, title, portions, portions, unit);
+  }
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(tile(page, 'Бутеры')).toContainText('90 штук');
+  await expect(page.locator('.table .row')).not.toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Choose the lists with food', exact: true }).click();
+  const choose = (list: string, kind: string) =>
+    page.getByRole('radiogroup', { name: list }).getByRole('radio', { name: kind }).click();
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await choose('Салаты', 'Meals');
+  await choose('Закуски', 'Snacks');
+  await save.click();
+  await expect(page.getByRole('radiogroup')).toHaveCount(0);
+  await expect(page.getByText('Pick your food')).toBeVisible();
+  await expect(tile(page, 'Салфетки')).toContainText('2 пачки');
+
+  // Going back shows the old amount again.
+  await page.getByRole('button', { name: /^Закуски: snacks/ }).click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByRole('radio', { name: /^Just buy/ }).click();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.reload();
+  await expect(tile(page, 'Бутеры')).toContainText('90 штук');
+  db.close();
+});
+
+test('anyone can be set to 0, also before they have picked', async ({ page }) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000026' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+  await addList(page, 'Salads', 'Meals');
+  const dish = await addFood(page, 'Salads', 'Olivier');
+  const everyone = await dish.locator('.stepper').count();
+  const field = (name: string) => dish.getByLabel(`${name}: how many`);
+  const less = async (name: string) =>
+    Promise.all([
+      saved(page, 'foodPick'),
+      dish.getByRole('button', { name: `${name}: one less` }).click()
+    ]);
+  const reload = async () => {
+    await page.reload();
+    await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await expect(dish.getByRole('heading', { name: 'Olivier', exact: true })).toBeVisible();
+  };
+
+  // Nobody else has picked, so they count as much as you.
+  await expect(field('You')).toHaveValue('1');
+  await expect(field('Jamie')).toHaveValue('1');
+  await less('Jamie');
+  await expect(field('Jamie')).toHaveValue('0');
+  await field('Robin').fill('0');
+  await Promise.all([saved(page, 'foodPick'), field('Robin').press('Enter')]);
+  await expect(field('Robin')).toHaveValue('0');
+  await done(page);
+  await expect(page.locator('.tray .chip')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Everyone' }).click();
+  await expect(tile(page, 'Olivier')).toContainText(`×${everyone - 2}`);
+  await page.getByRole('button', { name: 'Jamie' }).click();
+  await expect(tile(page, 'Olivier')).not.toContainText('×');
+  await expect(page.locator('.table .chip, .tray .chip')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await expect(page.locator('.line', { hasText: 'Olivier' }).locator('.amount')).toHaveText(
+    String(everyone - 2)
+  );
+  await page.goBack();
+  await tile(page, 'Olivier').click();
+  await reload();
+  await expect(field('Jamie')).toHaveValue('0');
+  await expect(field('Robin')).toHaveValue('0');
+
+  // Someone who has picked, and yourself.
+  await Promise.all([
+    saved(page, 'foodPick'),
+    dish.getByRole('button', { name: 'Jamie: one more' }).click()
+  ]);
+  await expect(field('Jamie')).toHaveValue('1');
+  await less('Jamie');
+  await expect(field('Jamie')).toHaveValue('0');
+  await less('You');
+  await expect(field('You')).toHaveValue('0');
+  await reload();
+  await expect(field('Jamie')).toHaveValue('0');
+  await expect(field('You')).toHaveValue('0');
 });
 
 test('people choose the emoji of food, any emoji they like', async ({ page, context }) => {

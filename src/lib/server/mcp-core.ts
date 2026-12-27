@@ -491,7 +491,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'set_food_portions',
     description:
-      'Set how many portions of a food someone wants for the whole trip, for the current user or another member. Portions they add wait without a meal until place_food puts them in one; when the number goes down, portions without a meal go first, then the latest in the trip. The first food someone picks replaces their estimate.',
+      'Set how many portions of a food someone wants for the whole trip, for the current user or another member. Portions they add wait without a meal until place_food puts them in one; when the number goes down, portions without a meal go first, then the latest in the trip. The first food someone picks replaces their estimate. 0 only takes that food out of it.',
     inputSchema: schema(
       {
         itemId: {
