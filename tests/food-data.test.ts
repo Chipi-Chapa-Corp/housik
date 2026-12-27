@@ -107,6 +107,34 @@ test('the report holds no names', () => {
   );
 });
 
+test('the report reads a database from when portions were kept per person', () => {
+  const db = oldDb();
+  const ids = saveOldLists(db, 't1', notFood);
+  const salad = ids.get('Крабовый салат')!;
+  // Items had no portions of their own then, and lists weren't marked as food.
+  db.exec(`
+DROP TABLE consumption_portions;
+DROP TABLE consumption_entries;
+DROP TABLE consumption_slots;
+ALTER TABLE shopping_items DROP COLUMN portions;
+ALTER TABLE shopping_items DROP COLUMN owner_id;
+ALTER TABLE shopping_lists DROP COLUMN is_food;
+CREATE TABLE shopping_item_portions (item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, amount REAL NOT NULL CHECK(amount > 0), PRIMARY KEY(item_id, member_id));
+`);
+  for (const id of PEOPLE)
+    db.prepare('INSERT INTO shopping_item_portions VALUES(?,?,6)').run(salad, id);
+
+  const { lines, ok } = foodReport(db);
+  assert.ok(ok, lines.join('\n'));
+  assert.ok(
+    lines.some((line) => line.includes('old table shopping_item_portions, with 9 rows')),
+    lines.join('\n')
+  );
+  assert.ok(lines.includes('Items whose own amount differs from today: none.'));
+  migrateLists(db);
+  assert.equal(toBuy(db).get('Крабовые палочки'), '4.5 кг');
+});
+
 test('one strange item does not break the page', () => {
   const db = oldDb();
   const ids = saveOldLists(db, 't1');

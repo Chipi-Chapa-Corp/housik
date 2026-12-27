@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { foodEmoji, isBatchUnit, isEaten, listKind, parseEmoji, parseFoodKind } from '#lib/food.ts';
+import { isBatchUnit, isEaten, listKind, parseEmoji, parseFoodKind } from '#lib/food.ts';
 import type {
   BringItem,
   FoodKind,
@@ -431,7 +431,7 @@ export function tripLists(
       portion_size: portionSize,
       owner_id: row.owner_id,
       kind,
-      emoji: foodEmoji(row.title, kind, row.emoji),
+      emoji: row.emoji,
       serves: storedAmount(row.serves) || 1,
       batch: isFood && row.serves === null && subItems.length > 0 && isBatchUnit(row.unit),
       skipped: row.skipped === 1,

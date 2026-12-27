@@ -8,14 +8,7 @@
   import Stepper from '#lib/Stepper.svelte';
   import UnitSelect from '#lib/UnitSelect.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import {
-    foodEmoji,
-    formatCount,
-    isEaten,
-    isVagueUnit,
-    MAX_PORTIONS,
-    roundPortions
-  } from '#lib/food.ts';
+  import { formatCount, isEaten, isVagueUnit, MAX_PORTIONS, roundPortions } from '#lib/food.ts';
   import type { ShoppingItem } from '#lib/types.ts';
 
   let {
@@ -120,7 +113,7 @@
 
   <div class="top">
     <EmojiButton
-      emoji={foodEmoji(item.title, item.kind, item.emoji)}
+      emoji={item.emoji}
       name={item.title}
       onChange={(emoji) => plan.saveItem(itemId, { emoji })}
     />

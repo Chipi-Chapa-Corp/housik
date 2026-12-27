@@ -426,7 +426,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       emoji: {
         type: 'string',
         description:
-          'One emoji shown for the item. Pass "" to go back to the one its name suggests.'
+          'One emoji shown for the item. Pass only one that the person chose: without it, the item shows the first letters of its name. Pass "" to clear it.'
       },
       serves: {
         type: 'number',

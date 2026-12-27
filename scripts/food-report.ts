@@ -36,15 +36,28 @@ function copyOf(source: Database.Database): Database.Database {
 const columnsOf = (db: Database.Database, table: string) =>
   (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map(({ name }) => name);
 
+/** Tables that updates have been folding into the items since before the Food page. */
+const FOLDED = ['shopping_item_portions', 'shopping_item_choices'];
+
 /** Every value the database had, row by row. */
 function snapshot(db: Database.Database, tables: Map<string, string[]>): Map<string, string> {
   const rows = new Map<string, string>();
   for (const [table, columns] of tables) {
+    if (!columnsOf(db, table).length) continue;
     const names = columns.map((name) => `"${name}"`).join(',');
     const all = db.prepare(`SELECT rowid AS "row id",${names} FROM "${table}"`).all() as Row[];
     for (const row of all) rows.set(`${table} ${row['row id']}`, JSON.stringify(row));
   }
   return rows;
+}
+
+/** Whether a row kept everything it had, and only empty places got a value. */
+function onlyFilled(before: string, after: string | undefined): boolean {
+  if (!after) return false;
+  const now = JSON.parse(after) as Row;
+  return Object.entries(JSON.parse(before) as Row).every(
+    ([column, value]) => value === null || value === now[column]
+  );
 }
 
 function oldTables(db: Database.Database): Map<string, string[]> {
@@ -60,7 +73,15 @@ function oldTables(db: Database.Database): Map<string, string[]> {
 }
 
 /** What the version that runs now shows as the amount of each item, or null when it can't. */
-function amountsNow(db: Database.Database, tripId: string): Map<string, number> {
+function amountsNow(db: Database.Database, tripId: string): Map<string, number> | null {
+  const itemColumns = columnsOf(db, 'shopping_items');
+  // Before items had portions, the amount was stored as it is shown.
+  if (!itemColumns.includes('portions')) {
+    if (!itemColumns.includes('amount')) return null;
+    const stored = db.prepare('SELECT id,amount FROM shopping_items WHERE trip_id=?');
+    const rows = stored.all(tripId) as { id: string; amount: number }[];
+    return new Map(rows.map(({ id, amount }) => [id, roundPortions(amount)]));
+  }
   const picked = new Map<string, number>();
   if (columnsOf(db, 'consumption_portions').length)
     for (const row of db
@@ -114,8 +135,20 @@ export function foodReport(live: Database.Database): { lines: string[]; ok: bool
     problem(`the update stops: ${cause instanceof Error ? cause.message : 'unknown error'}.`);
     return { lines, ok };
   }
+  for (const table of tables.keys()) {
+    if (columnsOf(after, table).length) continue;
+    const count = before.prepare(`SELECT COUNT(*) FROM "${table}"`).pluck().get();
+    const text = `the old table ${table}, with ${count} rows, would be removed`;
+    if (FOLDED.includes(table))
+      say(`Older database: ${text}. Items keep the total amount, but not who it was for.`);
+    else problem(`${text}.`);
+    for (const key of [...values.keys()]) if (key.startsWith(`${table} `)) values.delete(key);
+  }
   const kept = snapshot(after, tables);
-  const changed = [...values].filter(([key, row]) => kept.get(key) !== row).length;
+  const different = [...values].filter(([key, row]) => kept.get(key) !== row);
+  const filled = different.filter(([key, row]) => onlyFilled(row, kept.get(key))).length;
+  const changed = different.length - filled;
+  if (filled) say(`Rows that only get a value where there was none: ${filled}.`);
   const updated = snapshot(after, oldTables(after));
   update();
   const again = snapshot(after, oldTables(after));
@@ -219,10 +252,10 @@ function tripReport(
   // Amounts
   const now = amountsNow(before, trip.id);
   const differs = items.filter(
-    ({ item }) => Math.abs((now.get(item.id) ?? 0) - item.amount) > 0.002
+    ({ item }) => now && Math.abs((now.get(item.id) ?? 0) - item.amount) > 0.002
   );
   lines.push(
-    `Items whose own amount differs from today: ${differs.length ? `${differs.length} (${differs.map(({ item, place }) => `${place}: ${formatCount(now.get(item.id) ?? 0)} to ${formatCount(item.amount)}`).join('; ')})` : 'none'}.`
+    `Items whose own amount differs from today: ${!now ? "can't tell, amounts are still plain text" : differs.length ? `${differs.length} (${differs.map(({ item, place }) => `${place}: ${formatCount(now?.get(item.id) ?? 0)} to ${formatCount(item.amount)}`).join('; ')})` : 'none'}.`
   );
   const rows = shoppingRows(shoppingLists, portionTotals(food));
   const uses = rows.reduce((total, row) => total + row.uses.length, 0);

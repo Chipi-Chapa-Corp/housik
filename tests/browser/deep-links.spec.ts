@@ -129,6 +129,8 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
   }
   await page.getByRole('button', { name: 'Add to Groceries', exact: true }).click();
   await dialog.getByLabel('Name', { exact: true }).fill('Caesar salad');
+  await dialog.getByRole('button', { name: 'Choose an emoji', exact: true }).click();
+  await dialog.getByRole('button', { name: '🥗', exact: true }).click();
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await dialog.getByRole('button', { name: 'Add ingredient', exact: true }).click();
   await dialog.getByLabel('Ingredient', { exact: true }).fill('Chicken breast');

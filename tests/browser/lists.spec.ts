@@ -16,11 +16,19 @@ async function addList(page: Page, name: string, kind: string) {
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
+/** Chooses one of the emojis that are the same for all food. */
+async function pickEmoji(page: Page, button: string, emoji: string) {
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByRole('button', { name: button, exact: true }).click();
+  await dialog.getByRole('group', { name: 'Emojis' }).getByRole('button', { name: emoji }).click();
+}
+
 /** Adds something to a list and leaves its panel open. */
 async function addFood(page: Page, list: string, title: string) {
   await page.getByRole('button', { name: `Add to ${list}`, exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill(title);
+  await pickEmoji(page, 'Choose an emoji', '🍲');
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();
   return dialog;
@@ -148,7 +156,9 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(row).toHaveCount(1);
     await expect(row.locator('.amount')).toHaveText('1 kg + 1');
     await row.locator('.amount').click();
-    await expect(row.locator('.uses button')).toHaveCount(2);
+    await expect(row.locator('.uses > div')).toHaveCount(2);
+    // It only comes from the lists.
+    await expect(guest.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
     await Promise.all([saved(guest, 'crossOff'), row.locator('.tick').click()]);
     await expect(guest.getByText('1 left')).toBeVisible();
 
@@ -250,6 +260,128 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     await done(page);
     await expect(tile(page, 'Soup')).toContainText('2.5 pack');
     expect(await fits(page)).toBe(true);
+  } finally {
+    await context.close();
+  }
+});
+
+test('people choose the emoji of food, any emoji they like', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000024' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+  await addList(page, 'Sweets', 'Snacks');
+  await page.getByRole('button', { name: 'Add to Sweets', exact: true }).click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByLabel('Name', { exact: true }).fill('Конфеты');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(dialog.getByText('Choose an emoji')).toBeVisible();
+
+  // The list to choose from opens by itself. Text isn't an emoji.
+  const own = dialog.getByRole('textbox', { name: 'Paste or type any emoji' });
+  await own.fill('cheese');
+  await expect(dialog.getByText('That’s not an emoji')).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText('👩🏽‍🍳'));
+  await own.fill('');
+  await own.press('ControlOrMeta+v');
+  await expect(own).toHaveCount(0);
+  await expect(dialog.getByText('Choose an emoji')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Конфеты', exact: true })).toBeVisible();
+  await expect(tile(page, 'Конфеты').locator('.picture')).toContainText('👩🏽‍🍳');
+
+  // A new one replaces it, and stays after a reload.
+  const change = dialog.getByRole('button', { name: 'Change the emoji of Конфеты' });
+  await change.click();
+  await Promise.all([saved(page, 'shoppingItem'), own.fill('🇫🇮')]);
+  await expect(change).toContainText('🇫🇮');
+  await expect(change).not.toContainText('👩🏽‍🍳');
+  await page.reload();
+  await expect(tile(page, 'Конфеты').locator('.picture')).toContainText('🇫🇮');
+});
+
+test('dragging food scrolls the page only at the edge of the window', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 480 } });
+  const page = await context.newPage();
+  const scrolled = () => page.evaluate(() => scrollY);
+  const middle = async (selector: string) => {
+    const box = (await page.locator(selector).first().boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  try {
+    await loginWithTelegram(page, 'Mika', { telegramId: '710000023' });
+    await createFixtureTrip(page, { people: true });
+    await selectTripTab(page, 'Lists');
+    await addList(page, 'Hot food', 'Meals');
+    for (const title of ['Soup', 'Pasta', 'Pizza']) {
+      const dialog = await addFood(page, 'Hot food', title);
+      await dialog.getByRole('button', { name: 'You: one more' }).click();
+      await done(page);
+    }
+    const chip = '.tray [data-name="Soup"]';
+    const lastRow = '.table .row:nth-last-of-type(2) .cell.dinner';
+
+    // The place it waits in is near the bottom of the window, and so is the row above it.
+    await page.locator('.tray').evaluate((tray) => {
+      scrollBy(0, tray.getBoundingClientRect().bottom - innerHeight + 10);
+    });
+    const before = await scrolled();
+    const [x, y] = await middle(chip);
+    const [cellX, cellY] = await middle(lastRow);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 8, y - 4);
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(before);
+    for (let step = 1; step <= 20; step++) {
+      await page.mouse.move(x + ((cellX - x) * step) / 20, y + ((cellY - y) * step) / 20);
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(before);
+    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
+    await expect(page.locator(lastRow).locator('.chip')).toHaveCount(1);
+
+    // Held at the edge, the page moves slowly, stops with the pointer, and ends with the table.
+    await page.setViewportSize({ width: 1200, height: 340 });
+    await page.locator('.tray').evaluate((tray) => {
+      scrollBy(0, tray.getBoundingClientRect().bottom - innerHeight + 10);
+    });
+    const low = await scrolled();
+    const placed = `${lastRow} [data-name="Soup"]`;
+    const [soupX, soupY] = await middle(placed);
+    await page.mouse.move(soupX, soupY);
+    await page.mouse.down();
+    await page.mouse.move(soupX, 200, { steps: 5 });
+    await page.mouse.move(soupX, 20, { steps: 5 });
+    await page.waitForTimeout(700);
+    const up = await scrolled();
+    expect(up).toBeLessThan(low);
+    expect(low - up).toBeLessThan(260);
+    await page.mouse.move(soupX, 40, { steps: 4 });
+    const turned = await scrolled();
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(turned);
+    await page.mouse.move(soupX, 5, { steps: 4 });
+    await expect
+      .poll(async () => (await page.locator('.table .row').first().boundingBox())!.y)
+      .toBeGreaterThan(80);
+    const top = await scrolled();
+    expect(top).toBeGreaterThan(0);
+
+    await page.mouse.move(soupX, 200, { steps: 5 });
+    await page.mouse.move(soupX, 338, { steps: 5 });
+    await page.waitForTimeout(500);
+    expect(await scrolled()).toBeGreaterThan(top);
+    await page.waitForTimeout(1500);
+    const bottom = await scrolled();
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(bottom);
+    const [trayX, trayY] = await middle('.tray');
+    await page.mouse.move(trayX, trayY, { steps: 5 });
+    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
+    await expect(page.locator(chip)).toHaveCount(1);
+    expect(await scrolled()).toBe(bottom);
   } finally {
     await context.close();
   }

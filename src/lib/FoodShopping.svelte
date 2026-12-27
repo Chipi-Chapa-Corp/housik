@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ArrowLeft, Check, ChevronDown, Plus, X } from '@lucide/svelte';
+  import { ArrowLeft, Check, ChevronDown, X } from '@lucide/svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
+  import FoodPicture from '#lib/FoodPicture.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import { formatCount, isEaten, SHELVES } from '#lib/food.ts';
@@ -8,13 +9,11 @@
   let {
     plan,
     onOpenItem,
-    onAdd,
     onCopyUrl,
     onBack
   }: {
     plan: FoodPlan;
     onOpenItem: (itemId: string) => void;
-    onAdd: () => void;
     onCopyUrl: (href: string, toastText?: string) => Promise<boolean>;
     onBack: () => void;
   } = $props();
@@ -44,7 +43,6 @@
       onCopy={onCopyUrl}
     />
     <span class="left">{plan.openRows} left</span>
-    <button type="button" class="btn soft compact" onclick={onAdd}><Plus size={16} />Add</button>
   </header>
 
   {#if plan.error}<p class="form-error" role="alert">{plan.error}</p>{/if}
@@ -107,14 +105,16 @@
               <div class="uses">
                 {#each row.uses as use (`${use.itemId} ${use.subId}`)}
                   {@const item = plan.items.get(use.itemId)}
-                  <button type="button" onclick={() => onOpenItem(use.itemId)}>
+                  <div>
+                    <i><FoodPicture emoji={item?.emoji ?? ''} title={item?.title ?? use.title} /></i
+                    >
                     <span>{use.title}</span>
                     <small
                       >{#if item && isEaten(item.kind)}{formatCount(use.portions)}
                         {use.portions === 1 ? 'portion' : 'portions'}{/if}</small
                     >
                     <b>{use.amount}</b>
-                  </button>
+                  </div>
                 {/each}
               </div>
             {/if}
@@ -286,14 +286,14 @@
 
   .uses {
     flex-basis: 100%;
-    padding: 0 12px 10px 54px;
+    padding: 0 12px 10px 20px;
   }
 
-  .uses button {
+  .uses div {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(56px, auto);
+    grid-template-columns: 26px minmax(0, 1fr) auto minmax(56px, auto);
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
     min-height: 40px;
     border-top: 1px solid var(--line);
@@ -305,8 +305,11 @@
     overflow-wrap: anywhere;
   }
 
-  .uses button:hover span {
-    text-decoration: underline;
+  .uses i {
+    font-size: 1.25rem;
+    font-style: normal;
+    line-height: 1;
+    text-align: center;
   }
 
   .uses small {

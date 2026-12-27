@@ -1,8 +1,9 @@
 <script lang="ts">
   import { Plus } from '@lucide/svelte';
+  import FoodPicture from '#lib/FoodPicture.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { foodEmoji, formatCount, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
+  import { formatCount, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
 
   let {
     plan,
@@ -36,7 +37,7 @@
       .map((item) => ({
         id: item.id,
         title: item.title,
-        emoji: foodEmoji(item.title, item.kind, item.emoji),
+        emoji: item.emoji,
         fits: (item.kind === 'drink') === drinks,
         picked: plan.pickOf(look, item.id),
         free: plan.freeOf(look, item.id)
@@ -56,7 +57,7 @@
 
 {#snippet choice(food: (typeof foods)[number])}
   <button type="button" class="food" onclick={() => add(food.id)}>
-    <span>{food.emoji}</span><b>{food.title}</b>
+    <span><FoodPicture emoji={food.emoji} title={food.title} /></span><b>{food.title}</b>
     <em>{food.free > 1 ? formatCount(food.free) : ''}</em><Plus size={17} />
   </button>
 {/snippet}
@@ -89,7 +90,9 @@
       <h3>All placed</h3>
       <div>
         {#each placed as food (food.id)}
-          <p class="food"><span>{food.emoji}</span><b>{food.title}</b></p>
+          <p class="food">
+            <span><FoodPicture emoji={food.emoji} title={food.title} /></span><b>{food.title}</b>
+          </p>
         {/each}
       </div>
     </section>

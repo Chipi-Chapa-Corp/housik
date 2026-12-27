@@ -4,7 +4,9 @@ import Database from 'better-sqlite3';
 import { tripDays } from '../src/lib/dates.ts';
 import {
   everyonesFood,
-  foodEmoji,
+  EMOJI_CHOICES,
+  emojisIn,
+  foodLetters,
   guessFoodKind,
   judge,
   mealFor,
@@ -452,15 +454,43 @@ test('spellings of one unit add up and the text people wrote stays', () => {
   assert.equal(amounts()['Яйца'], '11 шт.');
 });
 
-test('food gets an emoji from its name until someone chooses one', () => {
+test('food shows the emoji someone chose, or letters of its name', () => {
+  for (const emoji of ['🍕', '🇫🇮', '👩🏽‍🍳', '👨‍👩‍👧', '☕️', '1️⃣', '🏴󠁧󠁢󠁳󠁣󠁴󠁿'])
+    assert.equal(parseEmoji(` ${emoji} `), emoji);
+  assert.equal(parseEmoji(''), '');
+  for (const text of ['soup', '🍕🍔', 'a🍕', '7', '™', '🇫'])
+    assert.throws(() => parseEmoji(text), /one emoji/);
+  assert.deepEqual(emojisIn('🍕 и 👍🏽'), ['🍕', '👍🏽']);
+  assert.equal(new Set(EMOJI_CHOICES).size, EMOJI_CHOICES.length);
+  assert.deepEqual(emojisIn(EMOJI_CHOICES.join('')), EMOJI_CHOICES);
   assert.deepEqual(
-    [foodEmoji('Блины', 'meal'), foodEmoji('Стейк', 'meal'), foodEmoji('Чай', 'drink')],
-    ['🥞', '🍖', '🫖']
+    ['Конфеты', 'Блины с начинкой', 'Паста с лососем?', '7 Up', '«Чай»', '???', 'Я'].map(
+      foodLetters
+    ),
+    ['Ко', 'БН', 'ПЛ', '7', 'Ча', '?', 'Я']
   );
-  assert.deepEqual([foodEmoji('Хычины', 'meal'), foodEmoji('Блины', 'meal', '🍕')], ['🍲', '🍕']);
-  assert.equal(parseEmoji(' 👨‍🍳 soup'), '👨‍🍳');
-  assert.equal(parseEmoji('🇨🇿🍕'), '🇨🇿');
-  assert.throws(() => parseEmoji('soup'), /emoji/);
+
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Сладкое 🍬', kind: 'snack' });
+  const candy = saveShoppingItem(db, 't1', { list_id: list, title: 'Конфеты', unit: '' });
+  const shown = () => tripLists(db, 't1').shoppingLists[0].items[0].emoji;
+  assert.equal(shown(), '');
+  saveShoppingItem(db, 't1', { id: candy, list_id: list, title: 'Конфеты', unit: '', emoji: '🍭' });
+  assert.equal(shown(), '🍭');
+});
+
+test('a word inside another word does not decide the shelf', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'To buy', kind: 'other' });
+  const shelf = (title: string) => {
+    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' });
+    const rows = shoppingRows(tripLists(db, 't1').shoppingLists, new Map());
+    return rows.find((row) => row.name === title)?.shelf;
+  };
+  assert.equal(shelf('Конфеты'), 'sweets');
+  assert.equal(shelf('Фета (пачка)'), 'dairy');
+  assert.equal(shelf('Eggplant'), 'produce');
+  assert.equal(shelf('Чай (зелёный)'), 'drinks');
 });
 
 test('nobody is stopped from picking many portions', () => {

@@ -6,13 +6,13 @@
   import FoodDish from '#lib/FoodDish.svelte';
   import FoodListPanel from '#lib/FoodListPanel.svelte';
   import FoodMeal from '#lib/FoodMeal.svelte';
+  import FoodPicture from '#lib/FoodPicture.svelte';
   import FoodShopping from '#lib/FoodShopping.svelte';
   import FoodTable from '#lib/FoodTable.svelte';
   import KindIcon from '#lib/KindIcon.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
-    foodEmoji,
     formatAmount,
     formatCount,
     isEaten,
@@ -60,7 +60,7 @@
 
   function showItem(itemId: string) {
     panel = null;
-    onRouteChange({ tab: 'lists', shop: route.shop, item: itemId });
+    onRouteChange({ tab: 'lists', item: itemId });
   }
 
   function showPage(shop: boolean) {
@@ -144,7 +144,6 @@
         : (plan.totals.get(item.id) ?? 0);
     return {
       count,
-      emoji: foodEmoji(item.title, item.kind, item.emoji),
       owner: item.owner_id ? plan.member(item.owner_id) : undefined,
       votes: eaten
         ? plan.picks.filter((pick) => pick.item_id === item.id && pick.portions > 0).length
@@ -162,7 +161,7 @@
   const KIND_NAMES = { meal: 'meals', snack: 'snacks', drink: 'drinks', other: 'just buy' };
 
   /** The list someone most likely wants when they add something new. */
-  function likelyList(spot: MealSpot | null): string {
+  function likelyList(spot: MealSpot): string {
     const usual = (
       {
         breakfast: 'meal',
@@ -171,15 +170,15 @@
         snacks: 'snack',
         drinks: 'drink'
       } as const
-    )[spot?.meal ?? 'dinner'];
+    )[spot.meal];
     const named =
-      spot?.meal === 'breakfast'
+      spot.meal === 'breakfast'
         ? plan.lists.find((list) => isPlaceable(list.kind) && /завтрак|breakfast/i.test(list.name))
         : undefined;
     return (
       named ??
-      plan.lists.find((list) => list.kind === (spot ? usual : 'other')) ??
-      plan.lists.find((list) => !spot || isPlaceable(list.kind)) ??
+      plan.lists.find((list) => list.kind === usual) ??
+      plan.lists.find((list) => isPlaceable(list.kind)) ??
       ({ id: '' } as ShoppingList)
     ).id;
   }
@@ -241,13 +240,7 @@
 {/snippet}
 
 {#if route.shop}
-  <FoodShopping
-    {plan}
-    {onCopyUrl}
-    onOpenItem={showItem}
-    onAdd={() => (panel = { kind: 'add', listId: likelyList(null), spot: null })}
-    onBack={() => showPage(false)}
-  />
+  <FoodShopping {plan} {onCopyUrl} onOpenItem={showItem} onBack={() => showPage(false)} />
 {:else}
   {#if plan.error && !panel && !openItem}
     <p class="form-error" role="alert">{plan.error}</p>
@@ -335,8 +328,8 @@
             onclick={() => showItem(item.id)}
           >
             <span class="picture"
-              ><span>{info.emoji}</span>{#if info.count > 0}<b>×{formatCount(info.count)}</b
-                >{/if}</span
+              ><span><FoodPicture emoji={item.emoji} title={item.title} /></span
+              >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
             >
             <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}>{item.title}</b>
             {#if info.owner || info.votes || info.amount}

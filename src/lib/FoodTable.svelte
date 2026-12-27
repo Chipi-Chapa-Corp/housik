@@ -1,9 +1,10 @@
 <script lang="ts">
   import { EllipsisVertical, Minus, Plus, X } from '@lucide/svelte';
+  import FoodPicture from '#lib/FoodPicture.svelte';
   import MealIcon from '#lib/MealIcon.svelte';
+  import { EDGE, edgeScroll } from '#lib/edge-scroll.ts';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
-    foodEmoji,
     formatCount,
     judge,
     MEALS,
@@ -50,9 +51,7 @@
   function chip(itemId: string, count: number): Chip[] {
     const item = plan.items.get(itemId);
     if (!item) return [];
-    return [
-      { itemId, count, title: item.title, emoji: foodEmoji(item.title, item.kind, item.emoji) }
-    ];
+    return [{ itemId, count, title: item.title, emoji: item.emoji }];
   }
 
   const chips = $derived.by(() => {
@@ -190,7 +189,6 @@
   let drag = $state<Drag | null>(null);
   let droppedAt = 0;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
-  let frame = 0;
   let table = $state<HTMLElement | null>(null);
   let tray = $state<HTMLElement | null>(null);
 
@@ -221,7 +219,7 @@
     drag.on = true;
     selected = null;
     if (drag.touch) navigator.vibrate?.(12);
-    frame = requestAnimationFrame(roll);
+    edge.start(drag.y);
   }
 
   function aim() {
@@ -230,19 +228,19 @@
     drag.over = cell && table?.contains(cell) ? (cell.dataset.at ?? '') : '';
   }
 
-  /** Scrolls the page near its edges, but not while the food is over the place without a meal. */
-  function roll() {
-    if (!drag?.on) return;
-    if (drag.over !== 'none') {
-      const bottom = tray?.getBoundingClientRect().top ?? innerHeight;
-      const by = drag.y < 90 ? -7 : drag.y > Math.min(bottom, innerHeight) - 40 ? 7 : 0;
-      if (by) {
-        window.scrollBy(0, by);
-        aim();
-      }
-    }
-    frame = requestAnimationFrame(roll);
-  }
+  const edge = edgeScroll({
+    // Only rows of the table are worth scrolling to, and not from the place without a meal.
+    left(side) {
+      const rows = table?.querySelectorAll('.row');
+      if (!rows?.length || !tray || drag?.over === 'none') return 0;
+      return side < 0
+        ? EDGE + 30 - rows[0].getBoundingClientRect().top
+        : rows[rows.length - 1].getBoundingClientRect().bottom +
+            12 -
+            tray.getBoundingClientRect().top;
+    },
+    onScroll: aim
+  });
 
   function dragMove(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointerId) return;
@@ -250,6 +248,7 @@
     drag.y = event.clientY;
     if (drag.on) {
       aim();
+      edge.move(drag.y);
       return;
     }
     const x = Math.abs(drag.x - drag.startX);
@@ -260,7 +259,7 @@
 
   function stopDrag() {
     clearTimeout(holdTimer);
-    cancelAnimationFrame(frame);
+    edge.stop();
     drag = null;
   }
 
@@ -313,8 +312,10 @@
       if (drag?.touch) event.preventDefault();
     }}
   >
-    {#if look && entry.count > 1}<span class="twin">{entry.emoji}</span>{/if}
-    <span>{entry.emoji}</span>
+    {#if look && entry.count > 1}<span class="twin"
+        ><FoodPicture emoji={entry.emoji} title={entry.title} /></span
+      >{/if}
+    <span><FoodPicture emoji={entry.emoji} title={entry.title} /></span>
     {#if !look || entry.count !== 1}<i>{formatCount(entry.count)}</i>{/if}
   </button>
 {/snippet}
@@ -405,14 +406,14 @@
 
 {#if drag?.on}
   <div class="ghost" style:left={`${drag.x}px`} style:top={`${drag.y}px`} aria-hidden="true">
-    <span>{drag.emoji}</span><b>{drag.title}</b>
+    <span><FoodPicture emoji={drag.emoji} title={drag.title} /></span><b>{drag.title}</b>
   </div>
 {/if}
 
 {#if bar && selected && look}
   {@const { itemId, at } = selected}
   <div class="bar" role="group" aria-label={bar.title}>
-    <span>{bar.emoji}</span>
+    <span><FoodPicture emoji={bar.emoji} title={bar.title} /></span>
     <button type="button" class="name" onclick={() => onOpenItem(itemId)}>
       <b>{bar.title}</b><small>{plan.nameOf(look)} picked {formatCount(bar.all)}</small>
     </button>
@@ -612,6 +613,11 @@
     transform: translate(5px, -4px);
   }
 
+  /* The one in front has the letters. */
+  .twin + span :global(small) {
+    visibility: hidden;
+  }
+
   .chip > i {
     position: absolute;
     right: -4px;
@@ -730,6 +736,13 @@
     z-index: 4;
     bottom: calc(96px + env(safe-area-inset-bottom));
     box-shadow: var(--shadow-md);
+  }
+
+  /* On a phone it floats over the place to drop food. */
+  @media (max-width: 820px) {
+    :global(body:has(.table.dragging) .shopping-button) {
+      visibility: hidden;
+    }
   }
 
   .tray.over {

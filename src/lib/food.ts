@@ -13,10 +13,15 @@ export function roundPortions(value: number): number {
 
 // ---- Kinds -------------------------------------------------------------------------------------
 
-const DRINK_WORDS =
-  /напит|алко|вино\b|пиво|чай|кофе|сок[иа]?(\s|$)|drink|wine|beer|juice|coffee|alcohol/i;
-const SNACK_WORDS =
-  /закус|снек|снэк|перекус|сладк|сладос|десерт|печень|snack|sweet|dessert|cand(y|ies)|crisps/i;
+/** Matches at the start of a word only, so "фета" isn't found in "конфета". */
+const wordStart = ({ source }: RegExp) => new RegExp(`(?:^|[^\\p{L}])(?:${source})`, 'iu');
+
+const DRINK_WORDS = wordStart(
+  /напит|алко|безалко|вино(\s|$)|пиво|чай|кофе|сок[иа]?(\s|$)|drink|wine|beer|juice|coffee|alcohol/
+);
+const SNACK_WORDS = wordStart(
+  /закус|снек|снэк|перекус|сладк|сладос|десерт|печень|snack|sweet|dessert|cand(y|ies)|crisps/
+);
 
 /** What a list of food holds when nobody has said so, judged by its name. */
 export function guessFoodKind(name: string): FoodKind {
@@ -25,8 +30,9 @@ export function guessFoodKind(name: string): FoodKind {
   return 'meal';
 }
 
-const HOME_WORDS =
-  /для дома|хоз|быт|убор|посуд|аптеч|уголь|игр|home|house|clean|supplies|pharm|game|charcoal/i;
+const HOME_WORDS = wordStart(
+  /для дома|хоз|быт|убор|посуд|аптеч|уголь|игр|друго|разное|home|house|clean|supplies|pharm|game|charcoal|other|misc/
+);
 
 /** A list someone is adding now may also be for things nobody eats. */
 export const guessNewListKind = (name: string): FoodKind =>
@@ -52,152 +58,46 @@ export const isPlaceable = (kind: FoodKind) =>
 
 // ---- Emojis ------------------------------------------------------------------------------------
 
-const EMOJI_WORDS: [RegExp, string][] = [
-  [/зубн|шампун|гель для|toothpaste|shampoo|shower gel/i, '🧴'],
-  [/какао|cocoa|hot chocolate|горяч\S* шоколад/i, '☕'],
-  [/персик|peach/i, '🍑'],
-  [/ананас|pineapple/i, '🍍'],
-  [/болгарск\S* перец|bell pepper/i, '🫑'],
-  [/маршмел/i, '🍬'],
-  [/блин|оладь|сырник|панкейк|pancake|blini/i, '🥞'],
-  [/лазань|спагет|болонь|карбонар|lasagn|spaghetti|bologn/i, '🍝'],
-  [/паст[аыу]|макарон|лапш|рамен|pasta|noodle|ramen/i, '🍜'],
-  [/драник|картоф|картош|пюре|potato/i, '🥔'],
-  [/пельмен|вареник|манты|хинкал|dumpling|gyoza/i, '🥟'],
-  [/пицц|pizza/i, '🍕'],
-  [/шашлык|мясо|стейк|гриль|ребр|свинин|говядин|баранин|steak|grill|bbq|pork|beef|ribs/i, '🍖'],
-  [/кур[иы]ц|курин|крыл|chicken|wings/i, '🍗'],
-  [/колбас|сосис|хот.?дог|sausage|hot ?dog/i, '🌭'],
-  [/бургер|burger/i, '🍔'],
-  [/краб|crab/i, '🦀'],
-  [/кревет|shrimp|prawn/i, '🦐'],
-  [/икр[аыу]|суши|ролл|селед|селёд|шуб[аоы]|sushi|herring|caviar/i, '🍣'],
-  [/лосос|рыб|форел|скумбр|fish|salmon|trout/i, '🐟'],
-  [/цезар|caesar/i, '🥬'],
-  [/греческ|олив[кц]|маслин|greek|olives/i, '🫒'],
-  [/оливье|винегрет|салат|salad/i, '🥗'],
-  [/суп|борщ|солянк|щи(\s|$)|уха(\s|$)|soup|stew|borsch/i, '🍲'],
-  [/плов|рис(\s|$)|curry|карри|rice/i, '🍛'],
-  [/каша|овсян|гранол|мюсли|хлопь|porridge|oat|granola|cereal/i, '🥣'],
-  [/яйц|яичниц|омлет|глазунь|egg|omelet/i, '🍳'],
-  [/тост|бутер|сэндвич|сендвич|sandwich|toast/i, '🥪'],
-  [/бекон|bacon/i, '🥓'],
-  [/йогурт|yogh?urt/i, '🥣'],
-  [/творог|сметан|кефир|молоко|milk|kefir/i, '🥛'],
-  [/сыр(\s|$|ы|н)|фет[аыу](\s|$)|cheese|feta/i, '🧀'],
-  [/хлеб|батон|лаваш|bread/i, '🍞'],
-  [/круассан|croissant/i, '🥐'],
-  [/авокадо|avocado/i, '🥑'],
-  [/помидор|томат|tomato/i, '🍅'],
-  [/огур|cucumber|pickle/i, '🥒'],
-  [/морков|carrot/i, '🥕'],
-  [/кукуруз|corn/i, '🌽'],
-  [/гриб|шампин|mushroom/i, '🍄'],
-  [/овощ|капуст|брокк|vegetable|cabbage|broccoli/i, '🥦'],
-  [/мандарин|апельсин|mandarin|orange|tangerine/i, '🍊'],
-  [/яблок|apple/i, '🍎'],
-  [/банан|banana/i, '🍌'],
-  [/виноград|grape/i, '🍇'],
-  [/фрукт|fruit/i, '🍎'],
-  [/ягод|клубник|strawberr|berr/i, '🍓'],
-  [/лимон|lemon/i, '🍋'],
-  [/торт|наполеон|медовик|cake/i, '🎂'],
-  [/пирог|pie(\s|$)/i, '🥧'],
-  [/морожен|ice ?cream/i, '🍨'],
-  [/печень|cookie|biscuit/i, '🍪'],
-  [/шокол|chocolate/i, '🍫'],
-  [/конфет|мармелад|зефир|cand(y|ies)|sweets|marshmallow/i, '🍬'],
-  [/чипс|фри(\s|$)|chips|crisps|fries/i, '🍟'],
-  [/попкорн|popcorn/i, '🍿'],
-  [/орех|фисташ|арахис|миндал|nuts|peanut|almond/i, '🥜'],
-  [/глинтвейн|вино|wine/i, '🍷'],
-  [/шампанск|просекко|игрист|champagne|prosecco/i, '🍾'],
-  [/пиво|сидр|beer|cider/i, '🍺'],
-  [/виски|ром(\s|$)|коньяк|бренди|whisky|whiskey|rum(\s|$)|brandy/i, '🥃'],
-  [/водк|джин|ликер|ликёр|коктейл|vodka|gin(\s|$)|cocktail|liqueur/i, '🍸'],
-  [/кофе|капучин|coffee/i, '☕'],
-  [/чай|tea(\s|$)/i, '🫖'],
-  [/кол[аыу](\s|$)|газиров|лимонад|спрайт|фант[аыу]|cola|pepsi|soda|lemonade|sprite/i, '🥤'],
-  [/сок(\s|$|и)|морс|juice/i, '🧃'],
-  [/вод[аыу]([^а-яё]|$)|минерал|water/i, '💧'],
-  [/салфет|туалетн|полотенц|napkin|tissue|paper/i, '🧻'],
-  [/мусор|пакет|trash|garbage|bags/i, '🗑️'],
-  [/уголь|розжиг|спичк|charcoal|firewood|lighter/i, '🔥'],
-  [/средств|мыло|губк|soap|sponge|detergent/i, '🧽'],
-  [/посуд|тарелк|стакан|plate|cups/i, '🍽️']
-];
-const KIND_EMOJI: Record<FoodKind, string> = { meal: '🍲', snack: '🥨', drink: '🥤', other: '🧺' };
-
+const split = (row: string) => row.split(' ');
+/** The same for all food: people choose, nothing is suggested. Any other emoji can be pasted. */
 export const EMOJI_CHOICES = [
-  ...[
-    '🥞',
-    '🍝',
-    '🍜',
-    '🥔',
-    '🥟',
-    '🍕',
-    '🍖',
-    '🍗',
-    '🌭',
-    '🍔',
-    '🦀',
-    '🦐',
-    '🍣',
-    '🐟',
-    '🥗',
-    '🥬'
-  ],
-  ...[
-    '🫒',
-    '🍲',
-    '🍛',
-    '🥣',
-    '🍳',
-    '🥪',
-    '🥓',
-    '🥛',
-    '🧀',
-    '🍞',
-    '🥐',
-    '🥑',
-    '🍅',
-    '🥕',
-    '🍄',
-    '🍊'
-  ],
-  ...[
-    '🍎',
-    '🍓',
-    '🎂',
-    '🥧',
-    '🍨',
-    '🍪',
-    '🍫',
-    '🍬',
-    '🍟',
-    '🍿',
-    '🥜',
-    '🥨',
-    '🍷',
-    '🍾',
-    '🍺',
-    '🥃'
-  ],
-  ...['🍸', '☕', '🫖', '🥤', '🧃', '💧', '🧻', '🗑️', '🔥', '🧺']
+  ...split('🍎 🍏 🍐 🍊 🍋 🍋‍🟩 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝'),
+  ...split('🍅 🍆 🥑 🥦 🥬 🥒 🌶️ 🫑 🌽 🥕 🫒 🧄 🧅 🥔 🍠 🫚 🫛 🍄 🥜 🌰 🫘'),
+  ...split('🥐 🥯 🍞 🥖 🥨 🧀 🥚 🍳 🧈 🥞 🧇 🥓 🥩 🍗 🍖 🌭 🍔 🍟 🍕 🫓 🥪 🥙 🧆 🌮 🌯 🫔'),
+  ...split('🥗 🥘 🫕 🥫 🍝 🍜 🍲 🍛 🍣 🍱 🥟 🦪 🍤 🍙 🍚 🍘 🍥 🥠 🥮 🍢 🍡 🦀 🦞 🦐 🦑 🐟'),
+  ...split('🍧 🍨 🍦 🥧 🧁 🍰 🎂 🍮 🍭 🍬 🍫 🍿 🍩 🍪 🍯 🥣 🥛 🧂'),
+  ...split('☕ 🫖 🍵 🧃 🥤 🧋 💧 🍶 🍺 🍻 🥂 🍷 🥃 🍸 🍹 🧉 🍾 🧊'),
+  ...split('🍽️ 🥄 🔪 🧻 🧼 🧽 🧴 🪥 🧹 🧺 🗑️ 🔋 💡 🕯️ 🔥 🪵 💊 🩹 🎁 🎆 🎇 🐱 🐶 🛒 📦')
 ];
 
-export function foodEmoji(title: string, kind: FoodKind, chosen = ''): string {
-  return chosen || EMOJI_WORDS.find(([words]) => words.test(title))?.[1] || KIND_EMOJI[kind];
+/** The emojis in a text. Flags, skin tones and joined ones are one each. */
+export function emojisIn(text: string): string[] {
+  return [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)]
+    .map(({ segment }) => segment)
+    .filter((part) =>
+      /^(?![©®™])(\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\ufe0f?\u20e3)/u.test(
+        part
+      )
+    );
 }
 
-/** One emoji, or nothing when the text isn't one. */
+/** One emoji, or nothing when there's no text. */
 export function parseEmoji(value: unknown): string {
   const text = String(value ?? '').trim();
   if (!text) return '';
-  const [first] = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)];
-  if (!first || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(first.segment))
-    throw new Error('Choose an emoji.');
-  return first.segment;
+  const [emoji] = emojisIn(text);
+  if (emoji !== text) throw new Error('Use one emoji, without other text.');
+  return emoji;
+}
+
+/** Stands for food without an emoji: the first letters of two words, or two of the only one. */
+export function foodLetters(title: string): string {
+  const words = title.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const second = words.slice(1).find((word) => word.length > 2);
+  const [first = '?'] = words;
+  return second
+    ? ([...first][0] + [...second][0]).toUpperCase()
+    : [...first][0].toUpperCase() + ([...first][1] ?? '').toLowerCase();
 }
 
 // ---- Meals of the trip -------------------------------------------------------------------------
@@ -588,39 +488,45 @@ export const SHELVES: { key: ShelfKey; title: string }[] = [
   { key: 'drinks', title: 'Drinks' },
   { key: 'other', title: 'Other' }
 ];
-const SHELF_WORDS: [ShelfKey, RegExp][] = [
-  // Names that would otherwise match a word further down.
-  ['sweets', /чипс|estrella|taffel|маршмел|crisps|chips|marshmallow/i],
+const SHELF_WORDS = (
   [
-    'drinks',
-    /(^|\s)(чай|вино|пиво)(\s|$)|какао|кофе|лимонад|глинтвейн|шампанск|pepsi|(^|[\s-])(tea|cocoa|coffee|lemonade|cola|wine|beer)(\s|$)/i
-  ],
-  ['produce', /сельдере|celery|айсберг|iceberg/i],
-  [
-    'pantry',
-    /томатн\S* паст|горош|кукуруз|консерв|масло (олив|подсолн|растит)|(оливков|подсолн|растит)\S* масло|olive oil|sunflower oil|ketchup|кетчуп|майонез|mayo|соус|sauce|бульон|broth|stock/i
-  ],
-  [
-    'meat',
-    /мяс|фарш|кури|свинин|говядин|баранин|индей|колбас|сосис|ветчин|бекон|рыб|лосос|форел|сельд|селед|селёд|краб|кревет|икр[аыу]|шашлык|meat|mince|chicken|pork|beef|lamb|turkey|sausage|ham(\s|$)|bacon|fish|salmon|trout|herring|crab|shrimp|prawn/i
-  ],
-  [
-    'dairy',
-    /молок|сливк|слив\S* масло|масло слив|сметан|кефир|творог|йогурт|сыр(\s|$|ы)|моцарел|пармез|фет[аыу]|брынз|маскарпон|яйц|яйк|milk|cream|butter|yogh?urt|kefir|cheese|mozzarella|parmesan|feta|eggs?(\s|$)/i
-  ],
-  [
-    'bakery',
-    /хлеб|батон|булк|булоч|лаваш|багет|круассан|тесто|bread|bun|baguette|toast|dough|tortilla/i
-  ],
-  [
-    'produce',
-    /картоф|картош|лук|морков|свекл|свёкл|чеснок|капуст|огур|помидор|томат|перец болг|перец слад|салат|руккол|шпинат|зелен|укроп|петруш|базилик|кинз|гриб|шампин|авокадо|кабач|баклаж|яблок|банан|мандарин|апельсин|лимон|лайм|виноград|ягод|клубник|фрукт|овощ|potato|onion|carrot|beet|garlic|cabbage|cucumber|tomato|bell pepper|lettuce|salad|spinach|dill|parsley|basil|cilantro|mushroom|avocado|zucchini|eggplant|apple|banana|mandarin|orange|lemon|lime|grape|berr|fruit|vegetable|olives|оливк|маслин/i
-  ],
-  [
-    'pantry',
-    /(^|\s)(мук[аи]|сахар|соль|перец|рис)(\s|$)|сгущ|специ|спагет|макарон|лапш|(^|\s)(flour|sugar|salt|pepper|rice)(\s|$)|spice|spaghetti|noodle/i
-  ]
-];
+    // Names that would otherwise match a word further down.
+    ['sweets', /чипс|estrella|taffel|маршмел|crisps|chips|marshmallow/i],
+    [
+      'drinks',
+      /(чай|вино|пиво)(\s|$)|какао|кофе|лимонад|глинтвейн|шампанск|горяч\S* шоколад|hot chocolate|pepsi|(tea|cocoa|coffee|lemonade|cola|wine|beer)(\s|$)/
+    ],
+    ['produce', /сельдере|болгарск\S* перец|celery|айсберг|iceberg/i],
+    [
+      'pantry',
+      /мускат|nutmeg|томатн\S* паст|горош|кукуруз|консерв|масло (олив|подсолн|растит)|(оливков|подсолн|растит)\S* масло|olive oil|sunflower oil|ketchup|кетчуп|майонез|mayo|соус|sauce|бульон|broth|stock/
+    ],
+    [
+      'meat',
+      /мяс|фарш|кури|свинин|говядин|баранин|индей|колбас|сосис|ветчин|бекон|рыб|лосос|форел|сельд|селед|селёд|краб|кревет|икр[аыу]|шашлык|meat|mince|chicken|pork|beef|lamb|turkey|sausage|ham(\s|$)|bacon|fish|salmon|trout|herring|crab|shrimp|prawn/
+    ],
+    [
+      'dairy',
+      /молок|сливк|слив\S* масло|масло слив|сметан|кефир|творог|йогурт|сыр(\s|$|ы)|моцарел|пармез|фет[аыу]|брынз|маскарпон|яйц|яйк|milk|cream|butter|yogh?urt|kefir|cheese|mozzarella|parmesan|feta|eggs?(\s|$)/
+    ],
+    [
+      'bakery',
+      /хлеб|батон|булк|булоч|лаваш|багет|круассан|тесто|bread|bun|baguette|toast|dough|tortilla/
+    ],
+    [
+      'produce',
+      /картоф|картош|лук|морков|свекл|свёкл|чеснок|капуст|огур|помидор|томат|перец болг|перец слад|салат|руккол|шпинат|зелен|укроп|петруш|базилик|кинз|гриб|шампин|авокадо|кабач|баклаж|яблок|банан|мандарин|апельсин|лимон|лайм|виноград|ягод|клубник|фрукт|овощ|potato|onion|carrot|beet|garlic|cabbage|cucumber|tomato|bell pepper|lettuce|salad|spinach|dill|parsley|basil|cilantro|mushroom|avocado|zucchini|eggplant|apple|banana|mandarin|orange|lemon|lime|grape|\S*berr|fruit|vegetable|olives|оливк|маслин/
+    ],
+    [
+      'pantry',
+      /(мук[аи]|сахар|соль|перец|рис)(\s|$)|сгущ|специ|спагет|макарон|лапш|(flour|sugar|salt|pepper|rice)(\s|$)|spice|spaghetti|noodle/
+    ],
+    [
+      'sweets',
+      /конфет|мармелад|зефир|печень|торт|пирожн|шокол|вафл|снек|орех|орешк|cand(y|ies)|sweets|cookie|biscuit|cake|chocolate|nuts|snack/
+    ]
+  ] satisfies [ShelfKey, RegExp][]
+).map(([shelf, words]) => [shelf, wordStart(words)] as const);
 
 function shelfFor(name: string, kind: FoodKind): ShelfKey {
   if (kind === 'drink') return 'drinks';

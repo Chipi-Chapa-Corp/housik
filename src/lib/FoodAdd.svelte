@@ -4,7 +4,7 @@
   import EmojiButton from '#lib/EmojiButton.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { foodEmoji, isPlaceable } from '#lib/food.ts';
+  import { isPlaceable } from '#lib/food.ts';
 
   let {
     plan,
@@ -25,6 +25,8 @@
 
   let title = $state('');
   let emoji = $state('');
+  let choosing = $state(false);
+  let missing = $state(false);
   let chosen = $state(untrack(() => listId));
   let saving = $state(false);
   const lists = $derived(plan.lists.filter((list) => !forMeal || isPlaceable(list.kind)));
@@ -33,6 +35,11 @@
   async function add(event: SubmitEvent) {
     event.preventDefault();
     if (!title.trim() || !list || saving) return;
+    if (!emoji) {
+      missing = true;
+      choosing = true;
+      return;
+    }
     saving = true;
     await onAdd({ title: title.trim(), list_id: list.id, emoji });
     saving = false;
@@ -43,20 +50,28 @@
   <form class="stack" onsubmit={add}>
     <div class="name">
       <EmojiButton
-        emoji={foodEmoji(title, list?.kind ?? 'meal', emoji)}
-        name={title}
-        onChange={(next) => (emoji = next)}
+        {emoji}
+        name=""
+        bind:open={choosing}
+        {missing}
+        onChange={(next) => {
+          emoji = next;
+          missing = false;
+        }}
       />
-      <!-- svelte-ignore a11y_autofocus -->
-      <input
-        bind:value={title}
-        aria-label="Name"
-        placeholder="Name"
-        maxlength="100"
-        required
-        autofocus
-      />
+      <div>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input
+          bind:value={title}
+          aria-label="Name"
+          placeholder="Name"
+          maxlength="100"
+          required
+          autofocus
+        />
+      </div>
     </div>
+    {#if missing}<p class="form-error" role="alert">Choose an emoji</p>{/if}
     <div class="lists" role="group" aria-label="List">
       {#each lists as entry (entry.id)}
         <button
@@ -77,8 +92,14 @@
 <style>
   .name {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
+  }
+
+  .name div {
+    flex: 1;
+    min-width: 0;
   }
 
   .lists {
