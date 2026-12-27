@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { tripDays, validDate } from '#lib/dates.ts';
 import {
-  MAX_NEEDS,
+  MAX_PORTIONS,
   MEALS,
+  mealFor,
   mealTable,
   parseMeal,
   roundPortions,
@@ -17,15 +18,13 @@ import type {
   FoodPick
 } from '#lib/types.ts';
 
-export const DEFAULT_CONSUMPTION_SLOTS = ['Breakfast', 'Lunch', 'Dinner'] as const;
-
 export function parsePortionCount(value: unknown): number {
   const text = String(value ?? '')
     .trim()
     .replace(',', '.');
   if (!text) return 0;
   const parsed = Number(text);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100_000)
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_PORTIONS)
     throw new Error('Enter zero or a positive number of portions.');
   return roundPortions(parsed);
 }
@@ -40,7 +39,6 @@ const tableColumns = (db: Database.Database, table: string) =>
   (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(({ name }) => name);
 
 export function migrateConsumption(db: Database.Database) {
-  const hadPicks = tableColumns(db, 'food_picks').length > 0;
   db.exec(`
 CREATE TABLE IF NOT EXISTS consumption_slots (
  id TEXT PRIMARY KEY,
@@ -76,13 +74,15 @@ CREATE TABLE IF NOT EXISTS food_picks (
 );
 `);
   // Portions used to exist only inside a meal, so what someone put into meals is what they picked.
-  if (!hadPicks)
-    db.exec(
-      `INSERT INTO food_picks(item_id,member_id,portions)
-       SELECT ce.item_id, cp.member_id, SUM(cp.portions)
-       FROM consumption_portions cp JOIN consumption_entries ce ON ce.id = cp.entry_id
-       GROUP BY ce.item_id, cp.member_id`
-    );
+  // Nobody has more in meals than they picked, unless the older version ran in between.
+  db.exec(
+    `INSERT INTO food_picks(item_id,member_id,portions)
+     SELECT ce.item_id, cp.member_id, ROUND(SUM(cp.portions), 3) AS placed
+     FROM consumption_portions cp JOIN consumption_entries ce ON ce.id = cp.entry_id
+     GROUP BY ce.item_id, cp.member_id HAVING placed > 0
+     ON CONFLICT(item_id,member_id) DO UPDATE SET portions=excluded.portions
+     WHERE excluded.portions > food_picks.portions`
+  );
   const slotColumns = tableColumns(db, 'consumption_slots');
   if (!slotColumns.includes('needs'))
     db.exec('ALTER TABLE consumption_slots ADD COLUMN needs REAL CHECK(needs >= 0)');
@@ -114,30 +114,16 @@ function nextEntryPosition(db: Database.Database, tripId: string, slotId: string
   return (row.pos ?? -1) + 1;
 }
 
-export function consumptionTotalsByItem(
-  db: Database.Database,
-  tripId: string
-): Map<string, { portions: number; slotCount: number }> {
-  const portions = db
+/** How many portions of each food people picked. */
+export function pickTotals(db: Database.Database, tripId: string): Map<string, number> {
+  const rows = db
     .prepare(
       `SELECT fp.item_id, SUM(fp.portions) AS total
        FROM food_picks fp JOIN shopping_items si ON si.id = fp.item_id
        WHERE si.trip_id = ? GROUP BY fp.item_id`
     )
     .all(tripId) as { item_id: string; total: number }[];
-  const placed = db
-    .prepare(
-      'SELECT item_id, COUNT(*) AS slot_count FROM consumption_entries WHERE trip_id = ? GROUP BY item_id'
-    )
-    .all(tripId) as { item_id: string; slot_count: number }[];
-  const totals = new Map<string, { portions: number; slotCount: number }>();
-  for (const row of placed) totals.set(row.item_id, { portions: 0, slotCount: row.slot_count });
-  for (const row of portions)
-    totals.set(row.item_id, {
-      portions: roundPortions(row.total),
-      slotCount: totals.get(row.item_id)?.slotCount ?? 0
-    });
-  return totals;
+  return new Map(rows.map((row) => [row.item_id, roundPortions(row.total)]));
 }
 
 export function tripConsumption(db: Database.Database, tripId: string): ConsumptionSlot[] {
@@ -206,206 +192,14 @@ export function tripConsumption(db: Database.Database, tripId: string): Consumpt
   }));
 }
 
-export function seedDefaultConsumptionSlots(
-  db: Database.Database,
-  tripId: string,
-  skip?: { day: string; title: string }
-): void {
+/** A trip nobody has planned yet starts with the usual meals. */
+function seedMeals(db: Database.Database, tripId: string) {
   const existing = db
     .prepare('SELECT 1 FROM consumption_slots WHERE trip_id=? LIMIT 1')
     .get(tripId);
   if (existing) return;
-  const trip = db.prepare('SELECT start,nights FROM trips WHERE id=?').get(tripId) as
-    { start: string; nights: number } | undefined;
-  if (!trip) throw new Error('Trip not found.');
-  const days = tripDays(trip.start, trip.nights);
-  const insert = db.prepare(
-    'INSERT INTO consumption_slots(id,trip_id,day,title,time,position) VALUES(?,?,?,?,?,?)'
-  );
-  db.transaction(() => {
-    for (const day of days) {
-      let position = 0;
-      for (const title of DEFAULT_CONSUMPTION_SLOTS) {
-        if (skip && skip.day === day && skip.title.toLowerCase() === title.toLowerCase()) continue;
-        insert.run(randomUUID(), tripId, day, title, '', position++);
-      }
-    }
-  })();
-}
-
-function resolveOrCreateSlot(
-  db: Database.Database,
-  tripId: string,
-  input: {
-    slot_id?: string;
-    day?: string;
-    slot_title?: string;
-    seed_defaults?: boolean;
-  }
-): string {
-  if (input.slot_id) {
-    const found = db
-      .prepare('SELECT id FROM consumption_slots WHERE id=? AND trip_id=?')
-      .get(input.slot_id, tripId) as { id: string } | undefined;
-    if (!found) throw new Error('Slot not found.');
-    return found.id;
-  }
-  const day = parseSlotDay(input.day ?? '');
-  const title = String(input.slot_title ?? '')
-    .trim()
-    .slice(0, 40);
-  if (!title) throw new Error('Choose a slot.');
-  if (input.seed_defaults) seedDefaultConsumptionSlots(db, tripId);
-  const existing = db
-    .prepare(
-      'SELECT id FROM consumption_slots WHERE trip_id=? AND day=? AND title=? COLLATE NOCASE ORDER BY position ASC, rowid ASC LIMIT 1'
-    )
-    .get(tripId, day, title) as { id: string } | undefined;
-  if (existing) return existing.id;
-  const slotId = randomUUID();
-  const position = nextSlotPosition(db, tripId, day);
-  db.prepare(
-    'INSERT INTO consumption_slots(id,trip_id,day,title,time,position) VALUES(?,?,?,?,?,?)'
-  ).run(slotId, tripId, day, title, '', position);
-  return slotId;
-}
-
-export function saveConsumptionSlot(
-  db: Database.Database,
-  tripId: string,
-  input: {
-    id?: string;
-    day: string;
-    title: string;
-    time?: string;
-    seed_defaults?: boolean;
-    replace_default_title?: string;
-  }
-): string {
-  const day = parseSlotDay(input.day);
-  const title = input.title.trim().slice(0, 40);
-  if (!title) throw new Error('Slot name is required.');
-  const time = String(input.time ?? '')
-    .trim()
-    .slice(0, 20);
-
-  return db.transaction(() => {
-    if (input.id) {
-      const existing = db
-        .prepare('SELECT day FROM consumption_slots WHERE id=? AND trip_id=?')
-        .get(input.id, tripId) as { day: string } | undefined;
-      if (!existing) throw new Error('Slot not found.');
-      const movedDay = existing.day !== day;
-      db.prepare('UPDATE consumption_slots SET day=?,title=?,time=? WHERE id=? AND trip_id=?').run(
-        day,
-        title,
-        time,
-        input.id,
-        tripId
-      );
-      if (movedDay) {
-        db.prepare('UPDATE consumption_slots SET position=? WHERE id=? AND trip_id=?').run(
-          nextSlotPosition(db, tripId, day),
-          input.id,
-          tripId
-        );
-      }
-      return input.id;
-    }
-
-    if (input.seed_defaults) {
-      seedDefaultConsumptionSlots(db, tripId);
-      if (input.replace_default_title) {
-        const seeded = db
-          .prepare(
-            'SELECT id FROM consumption_slots WHERE trip_id=? AND day=? AND title=? COLLATE NOCASE LIMIT 1'
-          )
-          .get(tripId, day, input.replace_default_title.trim()) as { id: string } | undefined;
-        if (seeded) {
-          db.prepare('UPDATE consumption_slots SET title=?,time=? WHERE id=? AND trip_id=?').run(
-            title,
-            time,
-            seeded.id,
-            tripId
-          );
-          return seeded.id;
-        }
-      }
-    }
-
-    const slotId = randomUUID();
-    const position = nextSlotPosition(db, tripId, day);
-    db.prepare(
-      'INSERT INTO consumption_slots(id,trip_id,day,title,time,position) VALUES(?,?,?,?,?,?)'
-    ).run(slotId, tripId, day, title, time, position);
-    return slotId;
-  })();
-}
-
-/** What people picked stays, just without a meal. */
-export function deleteConsumptionSlot(
-  db: Database.Database,
-  tripId: string,
-  input: { id?: string; day?: string; default_title?: string }
-) {
-  db.transaction(() => {
-    if (input.id) {
-      db.prepare('DELETE FROM consumption_slots WHERE id=? AND trip_id=?').run(input.id, tripId);
-      return;
-    }
-    if (input.default_title) {
-      seedDefaultConsumptionSlots(db, tripId, {
-        day: parseSlotDay(input.day ?? ''),
-        title: input.default_title.trim()
-      });
-    }
-  })();
-}
-
-export function addConsumptionEntry(
-  db: Database.Database,
-  tripId: string,
-  input: {
-    slot_id?: string;
-    day?: string;
-    slot_title?: string;
-    seed_defaults?: boolean;
-    item_id: string;
-    note?: string;
-  }
-): { id: string; slot_id: string } {
-  assertShoppingItem(db, tripId, input.item_id);
-  const note = String(input.note ?? '')
-    .trim()
-    .slice(0, 120);
-
-  return db.transaction(() => {
-    const slotId = resolveOrCreateSlot(db, tripId, {
-      slot_id: input.slot_id,
-      day: input.day,
-      slot_title: input.slot_title,
-      seed_defaults: input.seed_defaults
-    });
-    const existing = db
-      .prepare('SELECT id FROM consumption_entries WHERE trip_id=? AND slot_id=? AND item_id=?')
-      .get(tripId, slotId, input.item_id) as { id: string } | undefined;
-    if (existing) {
-      if (input.note !== undefined) {
-        db.prepare('UPDATE consumption_entries SET note=? WHERE id=? AND trip_id=?').run(
-          note,
-          existing.id,
-          tripId
-        );
-      }
-      return { id: existing.id, slot_id: slotId };
-    }
-    const entryId = randomUUID();
-    const position = nextEntryPosition(db, tripId, slotId);
-    db.prepare(
-      'INSERT INTO consumption_entries(id,trip_id,slot_id,item_id,note,position) VALUES(?,?,?,?,?,?)'
-    ).run(entryId, tripId, slotId, input.item_id, note, position);
-    return { id: entryId, slot_id: slotId };
-  })();
+  for (const day of tripDayList(db, tripId))
+    for (const meal of ['breakfast', 'lunch', 'dinner'] as const) addMeal(db, tripId, day, meal);
 }
 
 export function updateConsumptionEntryNote(
@@ -420,152 +214,12 @@ export function updateConsumptionEntryNote(
   if (!result.changes) throw new Error('Entry not found.');
 }
 
-export function moveConsumptionEntry(
-  db: Database.Database,
-  tripId: string,
-  input: {
-    entry_id: string;
-    target_slot_id?: string;
-    target_day?: string;
-    target_slot_title?: string;
-    seed_defaults?: boolean;
-    ordered_entry_ids?: string[];
-  }
-): { entry_id: string; slot_id: string } {
-  return db.transaction(() => {
-    const current = db
-      .prepare('SELECT id,slot_id,item_id FROM consumption_entries WHERE id=? AND trip_id=?')
-      .get(input.entry_id, tripId) as { id: string; slot_id: string; item_id: string } | undefined;
-    if (!current) throw new Error('Entry not found.');
-
-    const targetSlotId = resolveOrCreateSlot(db, tripId, {
-      slot_id: input.target_slot_id,
-      day: input.target_day,
-      slot_title: input.target_slot_title,
-      seed_defaults: input.seed_defaults
-    });
-
-    if (current.slot_id !== targetSlotId) {
-      const duplicate = db
-        .prepare('SELECT id FROM consumption_entries WHERE trip_id=? AND slot_id=? AND item_id=?')
-        .get(tripId, targetSlotId, current.item_id) as { id: string } | undefined;
-      if (duplicate) throw new Error('Item is already in that slot.');
-      db.prepare(
-        'UPDATE consumption_entries SET slot_id=?,position=? WHERE id=? AND trip_id=?'
-      ).run(targetSlotId, nextEntryPosition(db, tripId, targetSlotId), current.id, tripId);
-    }
-
-    if (input.ordered_entry_ids && input.ordered_entry_ids.length > 0) {
-      const existing = db
-        .prepare(
-          'SELECT id FROM consumption_entries WHERE trip_id=? AND slot_id=? ORDER BY position ASC, rowid ASC'
-        )
-        .all(tripId, targetSlotId) as { id: string }[];
-      const known = new Set(existing.map((row) => row.id));
-      const ordered = [
-        ...new Set([
-          ...input.ordered_entry_ids.filter((id) => known.has(id)),
-          ...existing.map((row) => row.id)
-        ])
-      ];
-      const update = db.prepare(
-        'UPDATE consumption_entries SET position=? WHERE id=? AND slot_id=? AND trip_id=?'
-      );
-      ordered.forEach((id, index) => update.run(index, id, targetSlotId, tripId));
-    }
-
-    return { entry_id: current.id, slot_id: targetSlotId };
-  })();
-}
-
-export function deleteConsumptionEntry(db: Database.Database, tripId: string, entryId: string) {
-  db.transaction(() => {
-    const rows = db
-      .prepare(
-        `SELECT ce.item_id,cp.member_id,cp.portions
-         FROM consumption_portions cp JOIN consumption_entries ce ON ce.id = cp.entry_id
-         WHERE ce.id=? AND ce.trip_id=?`
-      )
-      .all(entryId, tripId) as FoodPick[];
-    db.prepare('DELETE FROM consumption_entries WHERE id=? AND trip_id=?').run(entryId, tripId);
-    for (const row of rows)
-      writePick(
-        db,
-        row.item_id,
-        row.member_id,
-        pickedPortions(db, row.item_id, row.member_id) - row.portions
-      );
-  })();
-}
-
-export function setConsumptionPortion(
-  db: Database.Database,
-  tripId: string,
-  entryId: string,
-  memberId: string,
-  portionsInput: number
-): {
-  entry_id: string;
-  member_id: string;
-  portions: number;
-  total_portions: number;
-  item_id: string;
-  item_portions: number;
-} {
-  assertMember(db, tripId, memberId);
-  const portions = parsePortionCount(portionsInput);
-  return db.transaction(() => {
-    const entry = db
-      .prepare('SELECT id,item_id FROM consumption_entries WHERE id=? AND trip_id=?')
-      .get(entryId, tripId) as { id: string; item_id: string } | undefined;
-    if (!entry) throw new Error('Entry not found.');
-    const before = portionsIn(db, entryId, memberId);
-    if (portions === 0) {
-      db.prepare('DELETE FROM consumption_portions WHERE entry_id=? AND member_id=?').run(
-        entryId,
-        memberId
-      );
-    } else {
-      db.prepare(
-        `INSERT INTO consumption_portions(entry_id,member_id,portions) VALUES(?,?,?)
-         ON CONFLICT(entry_id,member_id) DO UPDATE SET portions=excluded.portions`
-      ).run(entryId, memberId, portions);
-    }
-    // Here portions are set inside a meal, so what the person picked changes by the same amount.
-    writePick(
-      db,
-      entry.item_id,
-      memberId,
-      Math.max(
-        pickedPortions(db, entry.item_id, memberId) + portions - before,
-        placedPortions(db, entry.item_id, memberId).reduce((sum, row) => sum + row.portions, 0)
-      )
-    );
-    const entryTotal = db
-      .prepare(
-        'SELECT COALESCE(SUM(portions), 0) AS total FROM consumption_portions WHERE entry_id=?'
-      )
-      .get(entryId) as { total: number };
-    const itemTotal = consumptionTotalsByItem(db, tripId).get(entry.item_id)?.portions ?? 0;
-    return {
-      entry_id: entryId,
-      member_id: memberId,
-      portions,
-      total_portions: roundPortions(entryTotal.total),
-      item_id: entry.item_id,
-      item_portions: itemTotal
-    };
-  })();
-}
-
 export function forgetConsumptionMember(db: Database.Database, memberId: string) {
   db.prepare('DELETE FROM consumption_portions WHERE member_id=?').run(memberId);
   db.prepare('DELETE FROM food_picks WHERE member_id=?').run(memberId);
 }
 
 // ---- What people picked ------------------------------------------------------------------------
-
-export const MAX_PICK = 99;
 
 export function tripPicks(db: Database.Database, tripId: string): FoodPick[] {
   return db
@@ -602,23 +256,51 @@ function writePick(db: Database.Database, itemId: string, memberId: string, port
     ).run(itemId, memberId, value);
 }
 
-/** One person's portions of a food in the table, starting with those that are easiest to take. */
-function placedPortions(db: Database.Database, itemId: string, memberId: string) {
-  return db
+function tripDayList(db: Database.Database, tripId: string): string[] {
+  const { start, nights } = db.prepare('SELECT start,nights FROM trips WHERE id=?').get(tripId) as {
+    start: string;
+    nights: number;
+  };
+  return tripDays(start, nights);
+}
+
+/**
+ * One person's portions of a food, starting with those that are easiest to take. Only the ones in
+ * a meal of the table count as placed.
+ */
+function placedPortions(
+  db: Database.Database,
+  itemId: string,
+  memberId: string
+): { entry_id: string; portions: number; slot_id: string; counts: boolean }[] {
+  const rows = db
     .prepare(
-      `SELECT cp.entry_id,cp.portions,cs.id AS slot_id,cs.day != '' AND cs.off = 0 AS counts
+      `SELECT cp.entry_id,cp.portions,cs.id AS slot_id,cs.trip_id,cs.day,cs.title,cs.off
        FROM consumption_portions cp
        JOIN consumption_entries ce ON ce.id = cp.entry_id
        JOIN consumption_slots cs ON cs.id = ce.slot_id
        WHERE ce.item_id=? AND cp.member_id=?
-       ORDER BY counts, cs.day DESC, cs.position DESC`
+       ORDER BY cs.day DESC`
     )
     .all(itemId, memberId) as {
     entry_id: string;
     portions: number;
     slot_id: string;
-    counts: number;
+    trip_id: string;
+    day: string;
+    title: string;
+    off: number;
   }[];
+  if (!rows.length) return [];
+  const days = new Set(tripDayList(db, rows[0].trip_id));
+  return rows
+    .map(({ entry_id, portions, slot_id, day, title, off }) => {
+      const meal = MEALS.findIndex(({ key }) => key === mealFor(title));
+      return { entry_id, portions, slot_id, day, meal, counts: !off && days.has(day) && meal >= 0 };
+    })
+    .sort(
+      (a, b) => Number(a.counts) - Number(b.counts) || b.day.localeCompare(a.day) || b.meal - a.meal
+    );
 }
 
 function changeEntryPortions(
@@ -666,7 +348,7 @@ export function setFoodPick(
 ): FoodPick {
   assertMember(db, tripId, input.member_id);
   assertShoppingItem(db, tripId, input.item_id);
-  const portions = Math.min(MAX_PICK, parsePortionCount(input.portions));
+  const portions = parsePortionCount(input.portions);
   db.transaction(() => {
     writePick(db, input.item_id, input.member_id, portions);
     trimPlaced(db, input.item_id, input.member_id);
@@ -678,16 +360,9 @@ export type MealRef = { day: string; meal: MealKey };
 
 /** The table as people see it, with a stored slot for every meal that is on. */
 function savedMeals(db: Database.Database, tripId: string): Meal[] {
-  seedDefaultConsumptionSlots(db, tripId);
-  const { start, nights } = db.prepare('SELECT start,nights FROM trips WHERE id=?').get(tripId) as {
-    start: string;
-    nights: number;
-  };
-  const read = () => {
-    const slots = tripConsumption(db, tripId);
-    const days = new Set([...tripDays(start, nights), ...slots.map((slot) => slot.day)]);
-    return mealTable([...days].filter(Boolean), slots).flat();
-  };
+  seedMeals(db, tripId);
+  const days = tripDayList(db, tripId);
+  const read = () => mealTable(days, tripConsumption(db, tripId)).flat();
   const missing = read().filter((meal) => meal.on && !meal.slots.length);
   for (const { day, key } of missing) addMeal(db, tripId, day, key);
   return read();
@@ -716,6 +391,19 @@ function findMeal(db: Database.Database, tripId: string, ref: MealRef): Meal {
   return meal;
 }
 
+/** The food in a meal, added to it when it isn't there yet. */
+function entryIn(db: Database.Database, tripId: string, slotId: string, itemId: string): string {
+  const existing = db
+    .prepare('SELECT id FROM consumption_entries WHERE slot_id=? AND item_id=?')
+    .get(slotId, itemId) as { id: string } | undefined;
+  if (existing) return existing.id;
+  const entryId = randomUUID();
+  db.prepare(
+    'INSERT INTO consumption_entries(id,trip_id,slot_id,item_id,position) VALUES(?,?,?,?,?)'
+  ).run(entryId, tripId, slotId, itemId, nextEntryPosition(db, tripId, slotId));
+  return entryId;
+}
+
 /** Turns a meal of one day on or off for everyone, or changes how many portions it needs. */
 export function setMeal(
   db: Database.Database,
@@ -736,7 +424,7 @@ export function setMeal(
         );
     if (input.needs !== undefined && slotIds.length)
       db.prepare('UPDATE consumption_slots SET needs=? WHERE id=? AND trip_id=?').run(
-        Math.min(MAX_NEEDS, parsePortionCount(input.needs)),
+        parsePortionCount(input.needs),
         slotIds[0],
         tripId
       );
@@ -744,8 +432,8 @@ export function setMeal(
 }
 
 /**
- * Moves one portion between meals. Without `from` it comes from the portions that have no meal
- * yet, and without `to` it goes back to them.
+ * Moves portions between meals. Without `from` they come from the portions that have no meal yet,
+ * and without `to` they go back to them.
  */
 export function placeFood(
   db: Database.Database,
@@ -755,7 +443,9 @@ export function placeFood(
     member_id: string;
     from?: MealRef;
     to?: MealRef;
-    /** Pick one more portion when all of them already have a meal. */
+    /** Exactly this many. Otherwise one, or what is left when that is less. */
+    portions?: number;
+    /** Pick more portions when all of them already have a meal. */
     pick?: boolean;
   }
 ) {
@@ -763,28 +453,46 @@ export function placeFood(
   assertMember(db, tripId, memberId);
   assertShoppingItem(db, tripId, itemId);
   db.transaction(() => {
-    let amount = 1;
     const placed = placedPortions(db, itemId, memberId);
+    const wanted = input.portions === undefined ? 1 : parsePortionCount(input.portions);
+    if (wanted <= 0) throw new Error('Choose how many portions.');
+    let amount = wanted;
     if (input.from) {
       const slotIds = findMeal(db, tripId, input.from).slots.map((slot) => slot.id);
-      const row = placed.find((entry) => entry.counts && slotIds.includes(entry.slot_id));
-      if (!row) throw new Error('This portion was moved already.');
-      amount = Math.min(1, row.portions);
-      changeEntryPortions(db, row.entry_id, memberId, -amount);
+      const rows = placed.filter((entry) => entry.counts && slotIds.includes(entry.slot_id));
+      const there = roundPortions(rows.reduce((sum, row) => sum + row.portions, 0));
+      if (!there) throw new Error('This portion was moved already.');
+      if (input.portions === undefined) amount = Math.min(1, rows[0].portions);
+      else if (there < wanted) throw new Error(`Only ${there} portions are in this meal.`);
+      let left = amount;
+      for (const row of rows) {
+        const take = Math.min(left, row.portions);
+        if (take > 0) changeEntryPortions(db, row.entry_id, memberId, -take);
+        left = roundPortions(left - take);
+      }
     } else {
       const picked = pickedPortions(db, itemId, memberId);
       const used = placed.reduce((sum, row) => sum + (row.counts ? row.portions : 0), 0);
-      const free = roundPortions(picked - used);
-      if (free > 0) amount = Math.min(1, free);
-      else if (input.pick && picked < MAX_PICK) writePick(db, itemId, memberId, picked + 1);
-      else throw new Error('All portions are in a meal already.');
+      const free = Math.max(0, roundPortions(picked - used));
+      if (input.portions === undefined && free > 0) amount = Math.min(1, free);
+      const more = roundPortions(amount - free);
+      if (more > 0) {
+        if (!input.pick)
+          throw new Error(
+            free
+              ? `Only ${free} portions have no meal yet.`
+              : picked
+                ? 'All portions are in a meal already.'
+                : 'This food is not picked yet.'
+          );
+        writePick(db, itemId, memberId, parsePortionCount(picked + more));
+      }
     }
     if (input.to) {
       const meal = findMeal(db, tripId, input.to);
       const slot = meal.slots.find((entry) => !entry.off);
       if (!slot) throw new Error('This meal was turned off.');
-      const entry = addConsumptionEntry(db, tripId, { slot_id: slot.id, item_id: itemId });
-      changeEntryPortions(db, entry.id, memberId, amount);
+      changeEntryPortions(db, entryIn(db, tripId, slot.id, itemId), memberId, amount);
     }
     trimPlaced(db, itemId, memberId);
   })();

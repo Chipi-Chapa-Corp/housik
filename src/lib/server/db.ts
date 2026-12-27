@@ -15,7 +15,7 @@ import { migrateLists, tripLists } from './lists';
 import { migrateConsumption, tripConsumption, tripPicks } from './consumption';
 import { migrateNotes, tripNotes } from './notes';
 import { migrateShortIds } from './short-ids';
-import { migratePolls, tripPolls } from './polls';
+import { migratePolls } from './polls';
 import type { Expense, Member, Tag, Payment } from '#lib/types.ts';
 
 const path = resolve(env.DATABASE_PATH || './data/housik.sqlite');
@@ -230,7 +230,6 @@ export function tripData(tripId: string) {
     bringItems,
     consumptionSlots: tripConsumption(db, tripId),
     foodPicks: tripPicks(db, tripId),
-    notes: tripNotes(db, tripId),
-    polls: tripPolls(db, tripId)
+    notes: tripNotes(db, tripId)
   };
 }

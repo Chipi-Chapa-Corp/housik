@@ -93,12 +93,13 @@ export type ShoppingItem = {
   unit: string;
   portions: number;
   portion_size: number;
-  scheduled: boolean;
   owner_id: string | null;
   kind: FoodKind;
   emoji: string;
   /** Ingredients are for this many portions. */
   serves: number;
+  /** Measured in something that may feed several people, and nobody has said how many. */
+  batch: boolean;
   bought: boolean;
   skipped: boolean;
   bought_by: string | null;
@@ -158,17 +159,3 @@ export type NoteContent = {
   [Kind in NoteKind]: { kind: Kind; fields: NoteFields[Kind]; body: string };
 }[NoteKind];
 export type Note = NoteContent & { id: string; author_id: string };
-export type PollOption = {
-  id: string;
-  title: string;
-  votes: string[];
-};
-export type Poll = {
-  id: string;
-  question: string;
-  multiple: boolean;
-  closed: boolean;
-  options: PollOption[];
-  /** Members with an account who have not voted. */
-  waiting: string[];
-};

@@ -41,24 +41,23 @@ test('lists, specific shopping lists, recipes/items, and views round-trip', () =
     '/trip/trip-1?tab=lists&list=groceries&item=salad'
   );
   assert.equal(
-    roundTrip({ list: 'groceries', item: 'salad', itemView: 'edit' }).href,
-    '/trip/trip-1?tab=lists&list=groceries&item=salad&view=edit'
+    roundTrip({ tab: 'lists', shop: true }).href,
+    '/trip/trip-1?tab=lists&view=shopping'
   );
   assert.equal(
-    roundTrip({ tab: 'lists', mode: 'consumption' }).href,
-    '/trip/trip-1?tab=lists&mode=consumption'
-  );
-  assert.equal(roundTrip({ mode: 'consumption' }).href, '/trip/trip-1?tab=lists&mode=consumption');
-  assert.equal(
-    roundTrip({ tab: 'lists', hideBought: true }).href,
-    '/trip/trip-1?tab=lists&bought=hide'
+    roundTrip({ shop: true, item: 'salad' }).href,
+    '/trip/trip-1?tab=lists&item=salad&view=shopping'
   );
 });
 
-test('polls and links to one poll round-trip', () => {
-  assert.equal(roundTrip({ tab: 'polls' }).href, '/trip/trip-1?tab=polls');
-  assert.equal(roundTrip({ poll: 'p1' }).href, '/trip/trip-1?tab=polls&poll=p1');
-  assert.equal(roundTrip({ tab: 'lists', poll: 'p1' }).href, '/trip/trip-1?tab=lists');
+test('links from before the Food page still open it', () => {
+  const open = (query: string) => buildTripUrl('trip-1', parseTripUrl(new URLSearchParams(query)));
+  for (const query of ['tab=lists&mode=consumption', 'mode=buy&tab=lists', 'tab=polls&poll=p1'])
+    assert.equal(open(query), '/trip/trip-1?tab=lists');
+  assert.equal(
+    open('tab=lists&list=groceries&bought=hide&item=salad&view=edit'),
+    '/trip/trip-1?tab=lists&list=groceries&item=salad'
+  );
 });
 
 test('to-bring mode, person lists, and bring items round-trip', () => {

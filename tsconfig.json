@@ -12,6 +12,6 @@
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "tests", "*.ts"],
+  "include": ["src", "tests", "scripts", "*.ts"],
   "exclude": ["node_modules", "build", "src/service-worker"]
 }

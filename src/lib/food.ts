@@ -4,6 +4,8 @@ export const FOOD_KINDS = ['meal', 'snack', 'drink', 'other'] as const satisfies
 
 /** Picking more than this many times what someone needs is too much. */
 export const TOO_MUCH = 1.5;
+/** Only stops typing mistakes: nobody should ever meet it. */
+export const MAX_PORTIONS = 100_000;
 
 export function roundPortions(value: number): number {
   return Math.round(value * 1000) / 1000;
@@ -23,6 +25,13 @@ export function guessFoodKind(name: string): FoodKind {
   return 'meal';
 }
 
+const HOME_WORDS =
+  /для дома|хоз|быт|убор|посуд|аптеч|уголь|игр|home|house|clean|supplies|pharm|game|charcoal/i;
+
+/** A list someone is adding now may also be for things nobody eats. */
+export const guessNewListKind = (name: string): FoodKind =>
+  !DRINK_WORDS.test(name) && HOME_WORDS.test(name) ? 'other' : guessFoodKind(name);
+
 export function listKind(stored: string, isFood: boolean, name: string): FoodKind {
   if ((FOOD_KINDS as readonly string[]).includes(stored)) return stored as FoodKind;
   return isFood ? guessFoodKind(name) : 'other';
@@ -37,9 +46,19 @@ export function parseFoodKind(value: unknown): FoodKind {
 /** Food is picked in portions. Everything else is bought in the amount on the item itself. */
 export const isEaten = (kind: FoodKind) => kind !== 'other';
 
+/** Food that can go to a meal of a day. */
+export const isPlaceable = (kind: FoodKind) =>
+  isEaten(kind) && (DRINKS_IN_TABLE || kind !== 'drink');
+
 // ---- Emojis ------------------------------------------------------------------------------------
 
 const EMOJI_WORDS: [RegExp, string][] = [
+  [/зубн|шампун|гель для|toothpaste|shampoo|shower gel/i, '🧴'],
+  [/какао|cocoa|hot chocolate|горяч\S* шоколад/i, '☕'],
+  [/персик|peach/i, '🍑'],
+  [/ананас|pineapple/i, '🍍'],
+  [/болгарск\S* перец|bell pepper/i, '🫑'],
+  [/маршмел/i, '🍬'],
   [/блин|оладь|сырник|панкейк|pancake|blini/i, '🥞'],
   [/лазань|спагет|болонь|карбонар|lasagn|spaghetti|bologn/i, '🍝'],
   [/паст[аыу]|макарон|лапш|рамен|pasta|noodle|ramen/i, '🍜'],
@@ -61,11 +80,11 @@ const EMOJI_WORDS: [RegExp, string][] = [
   [/плов|рис(\s|$)|curry|карри|rice/i, '🍛'],
   [/каша|овсян|гранол|мюсли|хлопь|porridge|oat|granola|cereal/i, '🥣'],
   [/яйц|яичниц|омлет|глазунь|egg|omelet/i, '🍳'],
-  [/тост|бутерброд|сэндвич|сендвич|sandwich|toast/i, '🥪'],
+  [/тост|бутер|сэндвич|сендвич|sandwich|toast/i, '🥪'],
   [/бекон|bacon/i, '🥓'],
   [/йогурт|yogh?urt/i, '🥣'],
   [/творог|сметан|кефир|молоко|milk|kefir/i, '🥛'],
-  [/сыр(\s|$|ы|н)|cheese/i, '🧀'],
+  [/сыр(\s|$|ы|н)|фет[аыу](\s|$)|cheese|feta/i, '🧀'],
   [/хлеб|батон|лаваш|bread/i, '🍞'],
   [/круассан|croissant/i, '🥐'],
   [/авокадо|avocado/i, '🥑'],
@@ -98,9 +117,9 @@ const EMOJI_WORDS: [RegExp, string][] = [
   [/водк|джин|ликер|ликёр|коктейл|vodka|gin(\s|$)|cocktail|liqueur/i, '🍸'],
   [/кофе|капучин|coffee/i, '☕'],
   [/чай|tea(\s|$)/i, '🫖'],
-  [/кол[аыу](\s|$)|газиров|лимонад|спрайт|фант[аыу]|cola|soda|lemonade|sprite/i, '🥤'],
+  [/кол[аыу](\s|$)|газиров|лимонад|спрайт|фант[аыу]|cola|pepsi|soda|lemonade|sprite/i, '🥤'],
   [/сок(\s|$|и)|морс|juice/i, '🧃'],
-  [/вод[аыу](\s|$)|минерал|water/i, '💧'],
+  [/вод[аыу]([^а-яё]|$)|минерал|water/i, '💧'],
   [/салфет|туалетн|полотенц|napkin|tissue|paper/i, '🧻'],
   [/мусор|пакет|trash|garbage|bags/i, '🗑️'],
   [/уголь|розжиг|спичк|charcoal|firewood|lighter/i, '🔥'],
@@ -183,15 +202,21 @@ export function parseEmoji(value: unknown): string {
 
 // ---- Meals of the trip -------------------------------------------------------------------------
 
+/**
+ * Whether drinks have a column in the table. Without it everyone only picks how much they drink,
+ * and what is already planned for a day stays in the database.
+ */
+export const DRINKS_IN_TABLE: boolean = false;
+
 export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snacks' | 'drinks';
-export const MEALS: { key: MealKey; title: string; needs: number }[] = [
+const ALL_MEALS: { key: MealKey; title: string; needs: number }[] = [
   { key: 'breakfast', title: 'Breakfast', needs: 1 },
   { key: 'lunch', title: 'Lunch', needs: 1 },
   { key: 'dinner', title: 'Dinner', needs: 2 },
   { key: 'snacks', title: 'Snacks', needs: 0 },
   { key: 'drinks', title: 'Drinks', needs: 0 }
 ];
-export const MAX_NEEDS = 9;
+export const MEALS = ALL_MEALS.filter(({ key }) => DRINKS_IN_TABLE || key !== 'drinks');
 const EXTRAS: readonly MealKey[] = ['snacks', 'drinks'];
 
 export function parseMeal(value: unknown): MealKey {
@@ -208,9 +233,13 @@ const MEAL_WORDS: [MealKey, RegExp][] = [
   ['dinner', /dinner|supper|evening|night|\bnye\b|ужин|вечер|стол|(^|\s)нг(\s|$)/i]
 ];
 
-/** Meals used to have any name. This is the one they are closest to, or null when it isn't clear. */
+/**
+ * Meals used to have any name. This is the one in the table they are closest to, or null when it
+ * isn't clear.
+ */
 export function mealFor(title: string): MealKey | null {
-  return MEAL_WORDS.find(([, words]) => words.test(title))?.[0] ?? null;
+  const key = MEAL_WORDS.find(([, words]) => words.test(title))?.[0];
+  return MEALS.some((meal) => meal.key === key) ? key! : null;
 }
 
 type SlotLike = { day: string; title: string; needs: number | null; off: boolean };
@@ -225,7 +254,7 @@ export type Meal<Slot extends SlotLike = ConsumptionSlot> = {
 };
 
 /**
- * The five meals of every day. A trip nobody has planned yet has all of them. Snacks and drinks
+ * The meals of every day. A trip nobody has planned yet has all of them. Snacks and drinks
  * come with any day that has a meal, until someone turns them off.
  */
 export function mealTable<Slot extends SlotLike>(days: string[], slots: Slot[]): Meal<Slot>[][] {
@@ -333,6 +362,24 @@ export function everyonesFood(
   });
 }
 
+/** Someone on the trip who hasn't picked any food yet, while there is something to pick. */
+export function waitsForPick(
+  memberId: string | null | undefined,
+  lists: ShoppingList[],
+  picks: FoodPick[]
+): boolean {
+  const eaten = new Set(
+    lists.flatMap((list) => (isEaten(list.kind) ? list.items.map((item) => item.id) : []))
+  );
+  return (
+    Boolean(memberId) &&
+    eaten.size > 0 &&
+    !picks.some(
+      (pick) => pick.member_id === memberId && pick.portions > 0 && eaten.has(pick.item_id)
+    )
+  );
+}
+
 export function mealPortions(food: PersonFood, kinds: Map<string, FoodKind>): number {
   let sum = 0;
   for (const [itemId, count] of food.portions) if (kinds.get(itemId) === 'meal') sum += count;
@@ -393,6 +440,140 @@ export function placedFood(
   return { placed, unplaced: new Map([...left].filter(([, count]) => count > 0)) };
 }
 
+/** A slot in every meal that is on, as the server saves it before the first change. */
+function filledSlots(days: string[], slots: ConsumptionSlot[]): ConsumptionSlot[] {
+  const missing = mealTable(days, slots)
+    .flat()
+    .filter((meal) => meal.on && !meal.slots.length);
+  return [
+    ...slots,
+    ...missing.map(({ day, key }) => ({
+      id: `new-${day}-${key}`,
+      trip_id: '',
+      day,
+      title: MEALS.find((meal) => meal.key === key)!.title,
+      time: '',
+      needs: null,
+      off: false,
+      entries: []
+    }))
+  ];
+}
+
+export type MealSpot = { day: string; meal: MealKey };
+
+/** The table after one portion moved, to show it before the server answers. */
+export function moveOne(
+  days: string[],
+  before: ConsumptionSlot[],
+  change: { itemId: string; memberId: string; from?: MealSpot; to?: MealSpot; amount?: number }
+): ConsumptionSlot[] {
+  const slots = filledSlots(days, before);
+  const slotsAt = ({ day, meal }: MealSpot) =>
+    slots.filter((slot) => slot.day === day && !slot.off && mealFor(slot.title) === meal);
+  const add = (slotId: string, amount: number) => {
+    const index = slots.findIndex((slot) => slot.id === slotId);
+    const slot = slots[index];
+    const entry = slot.entries.find(({ item_id }) => item_id === change.itemId) ?? {
+      id: `new-${slotId}-${change.itemId}`,
+      slot_id: slotId,
+      item_id: change.itemId,
+      note: '',
+      portions: [],
+      total_portions: 0
+    };
+    const own = entry.portions.find(({ member_id }) => member_id === change.memberId);
+    const portions = [
+      ...entry.portions.filter((portion) => portion !== own),
+      { member_id: change.memberId, portions: roundPortions((own?.portions ?? 0) + amount) }
+    ].filter((portion) => portion.portions > 0);
+    const next = {
+      ...entry,
+      portions,
+      total_portions: roundPortions(portions.reduce((sum, portion) => sum + portion.portions, 0))
+    };
+    slots[index] = {
+      ...slot,
+      entries: slot.entries.some(({ id }) => id === entry.id)
+        ? slot.entries.map((old) => (old.id === entry.id ? next : old))
+        : [...slot.entries, next]
+    };
+  };
+  let amount = change.amount ?? 1;
+  if (change.from) {
+    for (const slot of slotsAt(change.from)) {
+      const own = slot.entries
+        .find(({ item_id }) => item_id === change.itemId)
+        ?.portions.find(({ member_id }) => member_id === change.memberId);
+      if (!own) continue;
+      amount = Math.min(amount, own.portions);
+      add(slot.id, -amount);
+      break;
+    }
+  }
+  const target = change.to && slotsAt(change.to)[0];
+  if (target) add(target.id, amount);
+  return slots;
+}
+
+/** The table after someone picked fewer portions of a food than they had in their meals. */
+export function trimPlaced(
+  days: string[],
+  slots: ConsumptionSlot[],
+  { itemId, memberId, picked }: { itemId: string; memberId: string; picked: number }
+): ConsumptionSlot[] {
+  const spots = mealTable(days, slots)
+    .flat()
+    .filter((meal) => meal.on)
+    .flatMap(({ day, key, slots }) =>
+      slots
+        .filter((slot) => !slot.off)
+        .flatMap((slot) => slot.entries)
+        .filter((entry) => entry.item_id === itemId)
+        .flatMap((entry) => entry.portions)
+        .filter((portion) => portion.member_id === memberId && portion.portions > 0)
+        .map(({ portions }) => ({ from: { day, meal: key }, portions }))
+    );
+  let extra = roundPortions(spots.reduce((sum, spot) => sum + spot.portions, 0) - picked);
+  for (const { from, portions } of spots.reverse()) {
+    if (extra <= 0) break;
+    const amount = Math.min(extra, portions);
+    slots = moveOne(days, slots, { itemId, memberId, from, amount });
+    extra = roundPortions(extra - amount);
+  }
+  return slots;
+}
+
+/** The table after a meal was turned on or off, or needs another number of portions. */
+export function changeMeal(
+  days: string[],
+  before: ConsumptionSlot[],
+  { day, meal, on, needs }: MealSpot & { on?: boolean; needs?: number }
+): ConsumptionSlot[] {
+  const slots = filledSlots(days, before);
+  if (on && !slots.some((slot) => slot.day === day && mealFor(slot.title) === meal))
+    slots.push({
+      id: `new-${day}-${meal}`,
+      trip_id: '',
+      day,
+      title: MEALS.find(({ key }) => key === meal)!.title,
+      time: '',
+      needs: null,
+      off: false,
+      entries: []
+    });
+  const first = mealTable([day], slots)[0].find(({ key }) => key === meal)?.slots[0]?.id;
+  return slots.map((slot) =>
+    slot.day !== day || mealFor(slot.title) !== meal
+      ? slot
+      : {
+          ...slot,
+          off: on === undefined ? slot.off : !on,
+          needs: needs !== undefined && slot.id === first ? needs : slot.needs
+        }
+  );
+}
+
 // ---- Shopping list -----------------------------------------------------------------------------
 
 export type ShelfKey =
@@ -405,10 +586,16 @@ export const SHELVES: { key: ShelfKey; title: string }[] = [
   { key: 'pantry', title: 'Everything else to eat' },
   { key: 'sweets', title: 'Snacks and sweets' },
   { key: 'drinks', title: 'Drinks' },
-  { key: 'other', title: 'Not food' }
+  { key: 'other', title: 'Other' }
 ];
 const SHELF_WORDS: [ShelfKey, RegExp][] = [
   // Names that would otherwise match a word further down.
+  ['sweets', /чипс|estrella|taffel|маршмел|crisps|chips|marshmallow/i],
+  [
+    'drinks',
+    /(^|\s)(чай|вино|пиво)(\s|$)|какао|кофе|лимонад|глинтвейн|шампанск|pepsi|(^|[\s-])(tea|cocoa|coffee|lemonade|cola|wine|beer)(\s|$)/i
+  ],
+  ['produce', /сельдере|celery|айсберг|iceberg/i],
   [
     'pantry',
     /томатн\S* паст|горош|кукуруз|консерв|масло (олив|подсолн|растит)|(оливков|подсолн|растит)\S* масло|olive oil|sunflower oil|ketchup|кетчуп|майонез|mayo|соус|sauce|бульон|broth|stock/i
@@ -428,54 +615,137 @@ const SHELF_WORDS: [ShelfKey, RegExp][] = [
   [
     'produce',
     /картоф|картош|лук|морков|свекл|свёкл|чеснок|капуст|огур|помидор|томат|перец болг|перец слад|салат|руккол|шпинат|зелен|укроп|петруш|базилик|кинз|гриб|шампин|авокадо|кабач|баклаж|яблок|банан|мандарин|апельсин|лимон|лайм|виноград|ягод|клубник|фрукт|овощ|potato|onion|carrot|beet|garlic|cabbage|cucumber|tomato|bell pepper|lettuce|salad|spinach|dill|parsley|basil|cilantro|mushroom|avocado|zucchini|eggplant|apple|banana|mandarin|orange|lemon|lime|grape|berr|fruit|vegetable|olives|оливк|маслин/i
+  ],
+  [
+    'pantry',
+    /(^|\s)(мук[аи]|сахар|соль|перец|рис)(\s|$)|сгущ|специ|спагет|макарон|лапш|(^|\s)(flour|sugar|salt|pepper|rice)(\s|$)|spice|spaghetti|noodle/i
   ]
 ];
 
 function shelfFor(name: string, kind: FoodKind): ShelfKey {
-  if (kind === 'other') return 'other';
   if (kind === 'drink') return 'drinks';
   const found = SHELF_WORDS.find(([, words]) => words.test(name))?.[0];
-  return found ?? (kind === 'snack' ? 'sweets' : 'pantry');
+  return found ?? (kind === 'other' ? 'other' : kind === 'snack' ? 'sweets' : 'pantry');
 }
 
-const UNITS: Record<string, { base: string; factor: number }> = {
-  г: { base: 'г', factor: 1 },
-  гр: { base: 'г', factor: 1 },
-  кг: { base: 'г', factor: 1000 },
-  мл: { base: 'мл', factor: 1 },
-  л: { base: 'мл', factor: 1000 },
-  g: { base: 'g', factor: 1 },
-  kg: { base: 'g', factor: 1000 },
-  ml: { base: 'ml', factor: 1 },
-  l: { base: 'ml', factor: 1000 }
-};
-const BIG_UNITS: Record<string, string> = { г: 'кг', мл: 'л', g: 'kg', ml: 'l' };
+/** Spellings that mean the same. They only decide what adds up: the text people wrote stays. */
+const UNIT_SPELLINGS: { unit: string; factor?: number; words: string[] }[] = [
+  { unit: 'г', words: ['г', 'гр', 'грамм', 'грамма', 'граммов'] },
+  { unit: 'г', factor: 1000, words: ['кг', 'кило', 'килограмм', 'килограмма', 'килограммов'] },
+  { unit: 'мл', words: ['мл', 'миллилитр', 'миллилитра', 'миллилитров'] },
+  { unit: 'мл', factor: 1000, words: ['л', 'литр', 'литра', 'литров'] },
+  { unit: 'g', words: ['g', 'gr', 'gram', 'grams'] },
+  { unit: 'g', factor: 1000, words: ['kg'] },
+  { unit: 'ml', words: ['ml'] },
+  { unit: 'ml', factor: 1000, words: ['l', 'liter', 'liters', 'litre', 'litres'] },
+  { unit: 'шт', words: ['шт', 'штук', 'штука', 'штуки', 'штуку'] },
+  { unit: 'пачка', words: ['пачка', 'пачки', 'пачек', 'пачку', 'пач'] },
+  { unit: 'упаковка', words: ['упаковка', 'упаковки', 'упаковок', 'упаковку', 'уп', 'упак'] },
+  { unit: 'бутылка', words: ['бутылка', 'бутылки', 'бутылок', 'бутылку', 'бут'] },
+  { unit: 'банка', words: ['банка', 'банки', 'банок', 'банку'] },
+  { unit: 'мешок', words: ['мешок', 'мешка', 'мешков', 'мешки'] },
+  { unit: 'рулон', words: ['рулон', 'рулона', 'рулонов', 'рулоны'] },
+  { unit: 'стакан', words: ['стакан', 'стакана', 'стаканов', 'стаканы'] },
+  { unit: 'ст. л.', words: ['ст л', 'стл', 'столовая ложка', 'столовые ложки', 'столовых ложек'] },
+  { unit: 'ч. л.', words: ['ч л', 'чл', 'чайная ложка', 'чайные ложки', 'чайных ложек'] },
+  { unit: 'зубчик', words: ['зубчик', 'зубчика', 'зубчиков', 'зубчики', 'зуб'] },
+  { unit: 'ломтик', words: ['ломтик', 'ломтика', 'ломтиков', 'ломтики'] },
+  { unit: 'порция', words: ['порция', 'порции', 'порций', 'порцию', 'порц'] },
+  { unit: 'pcs', words: ['pcs', 'pc', 'piece', 'pieces'] },
+  { unit: 'pack', words: ['pack', 'packs', 'pkg'] },
+  { unit: 'bottle', words: ['bottle', 'bottles'] },
+  { unit: 'can', words: ['can', 'cans'] },
+  { unit: 'bag', words: ['bag', 'bags'] },
+  { unit: 'roll', words: ['roll', 'rolls'] },
+  { unit: 'cup', words: ['cup', 'cups'] },
+  { unit: 'portion', words: ['portion', 'portions', 'serving', 'servings'] }
+];
+const BIG_UNITS: Record<string, string> = { г: 'кг', мл: 'л', g: 'kg', ml: 'L' };
 
-const plainUnit = (unit: string) => unit.trim().toLowerCase().replace(/\.$/, '');
+const plainUnit = (unit: string) =>
+  unit
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/[.\s]+/g, ' ')
+    .trim();
+const KNOWN_UNITS = new Map(
+  UNIT_SPELLINGS.flatMap(({ unit, factor = 1, words }) =>
+    words.map((word) => [word, { unit, factor }] as const)
+  )
+);
+
+const UNIT_CHOICES = {
+  ru: [
+    ...['г', 'кг', 'мл', 'л', 'шт', 'пачка', 'бутылка', 'банка', 'мешок', 'рулон', 'стакан'],
+    ...['ст. л.', 'ч. л.', 'порция', 'по вкусу']
+  ],
+  en: [
+    ...['g', 'kg', 'ml', 'L', 'pcs', 'pack', 'bottle', 'can', 'bag', 'roll', 'cup'],
+    ...['tbsp', 'tsp', 'portion', 'to taste']
+  ]
+};
+
+/** What the unit menu offers besides the unit something already has, in the language of the names. */
+export const unitChoices = (names: string) =>
+  /[а-яё]/i.test(names) ? UNIT_CHOICES.ru : UNIT_CHOICES.en;
+
+/** Whether amounts in this unit can be added to other spellings of it. */
+export const isKnownUnit = (unit: string) => KNOWN_UNITS.has(plainUnit(unit));
+
+/** "To taste" isn't an amount, however many people eat it. */
+export const isVagueUnit = (unit: string) =>
+  /^(по вкусу|на глаз|ч[уе]ть.?ч[уе]ть|чучуть|немного|щепотка|to taste|a (bit|pinch))$/.test(
+    plainUnit(unit)
+  );
+
+const isPortionUnit = (unit: string) =>
+  ['порция', 'portion'].includes(KNOWN_UNITS.get(plainUnit(unit))?.unit ?? '');
+
+/** A dish counted in something else than portions, such as a batch, may feed several people. */
+export const isBatchUnit = (unit: string) => plainUnit(unit) !== '' && !isPortionUnit(unit);
 
 export function formatCount(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
+type Amounts = Map<string, { unit: string; amount: number }>;
+
+/** A recipe split into portions, such as 83.333 g for one, comes back a bit off its round number. */
+function withoutDust(amount: number): number {
+  const round = Math.round(amount);
+  return Math.abs(amount - round) <= round * 0.002 ? round : amount;
+}
+
 /** Amounts per unit as one text, with grams and litres rounded to something you can buy. */
-export function formatAmounts(amounts: Map<string, number>): string {
+export function formatAmounts(amounts: Amounts): string {
   return [...amounts]
-    .filter(([, amount]) => amount > 0)
-    .map(([unit, amount]) => {
-      const big = BIG_UNITS[unit];
+    .filter(([, { amount }]) => amount > 0)
+    .map(([key, { unit, amount: exact }]) => {
+      const amount = withoutDust(exact);
+      if (isVagueUnit(unit)) return unit;
+      const big = BIG_UNITS[key];
       if (big && amount >= 1000) return `${formatCount(Math.ceil(amount / 50 - 1e-9) / 20)} ${big}`;
-      if (big) return `${formatCount(Math.ceil(amount - 1e-9))} ${unit}`;
+      if (big) return `${formatCount(Math.ceil(amount - 1e-9))} ${key}`;
       return `${formatCount(Math.ceil(amount * 10 - 1e-9) / 10)}${unit ? ` ${unit}` : ''}`;
     })
     .join(' + ');
 }
 
-function addAmount(amounts: Map<string, number>, amount: number, unit: string) {
-  const known = UNITS[plainUnit(unit)];
-  const key = known?.base ?? unit.trim();
-  const same = known ? key : [...amounts.keys()].find((name) => plainUnit(name) === plainUnit(key));
-  const name = same ?? key;
-  amounts.set(name, roundPortions((amounts.get(name) ?? 0) + amount * (known?.factor ?? 1)));
+export function formatAmount(amount: number, unit: string): string {
+  const amounts: Amounts = new Map();
+  addAmount(amounts, amount, unit);
+  return formatAmounts(amounts);
+}
+
+/** The first spelling someone used is the one that shows. */
+function addAmount(amounts: Amounts, amount: number, unit: string) {
+  const known = KNOWN_UNITS.get(plainUnit(unit));
+  const key = known?.unit ?? plainUnit(unit);
+  const before = amounts.get(key);
+  amounts.set(key, {
+    unit: before?.unit ?? unit.trim(),
+    amount: roundPortions((before?.amount ?? 0) + amount * (known?.factor ?? 1))
+  });
 }
 
 export type ShoppingUse = {
@@ -498,8 +768,8 @@ export type ShoppingRow = {
   uses: ShoppingUse[];
 };
 
-const ingredientKey = (name: string) =>
-  name.trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ');
+/** Names are the same thing to buy when only their capitals differ. */
+const ingredientKey = (name: string) => name.trim().toLowerCase();
 
 export function perPortion(item: ShoppingItem, amount: number): number {
   return amount / (item.serves > 0 ? item.serves : 1);
@@ -520,11 +790,6 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
   const add = (part: Part) => {
     const key = ingredientKey(part.name);
     groups.set(key, [...(groups.get(key) ?? []), part]);
-  };
-  const text = (amount: number, unit: string) => {
-    const amounts = new Map<string, number>();
-    addAmount(amounts, amount, unit);
-    return formatAmounts(amounts);
   };
   for (const list of lists) {
     for (const item of list.items) {
@@ -559,13 +824,13 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
           kind: item.kind,
           portions,
           raw: one * portions,
-          each: text(one, part.unit),
-          amount: text(one * portions, part.unit)
+          each: formatAmount(one, part.unit),
+          amount: formatAmount(one * portions, part.unit)
         });
     }
   }
   return [...groups].map(([key, parts]) => {
-    const amounts = new Map<string, number>();
+    const amounts: Amounts = new Map();
     for (const part of parts) addAmount(amounts, part.raw, part.unit);
     const crossed = parts.every((part) => part.bought || part.skipped);
     const kind =

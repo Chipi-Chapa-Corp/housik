@@ -9,7 +9,7 @@
     CalendarDays,
     Users,
     Send,
-    Vote
+    Utensils
   } from '@lucide/svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
@@ -104,11 +104,8 @@
                 <div class="trip-card-meta">
                   <span><CalendarDays size={15} />{trip.nights} nights</span>
                   <span><Users size={15} />{trip.people}</span>
-                  {#if trip.missingVotes}<span
-                      ><Vote size={15} /><span
-                        class="nav-count"
-                        aria-label="{trip.missingVotes} to vote">{trip.missingVotes}</span
-                      ></span
+                  {#if trip.foodToPick}<span class="trip-card-pick"
+                      ><Utensils size={15} />Pick your food</span
                     >{/if}
                 </div>
                 <div class="trip-card-totals">

@@ -42,33 +42,17 @@ import {
   parseReorderIds,
   parseShoppingSubItems,
   reorderBringItems,
-  reorderShoppingItems,
-  reorderShoppingLists,
-  reorderShoppingSubItems,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingItemOwner,
-  setShoppingListFood,
-  setShoppingListKind,
-  toggleBringItem,
-  toggleShoppingItem,
-  toggleShoppingSubItem,
-  updateShoppingItemSpec,
-  updateShoppingSubItemQuantity
+  toggleBringItem
 } from '#lib/server/lists.ts';
 import {
-  addConsumptionEntry,
-  deleteConsumptionEntry,
-  deleteConsumptionSlot,
   forgetConsumptionMember,
-  moveConsumptionEntry,
   parsePortionCount,
   parseSlotDay,
   placeFood,
-  saveConsumptionSlot,
-  setConsumptionPortion,
   setFoodPick,
   setMeal,
   updateConsumptionEntryNote
@@ -80,15 +64,7 @@ import {
   reorderNotes,
   updateNote
 } from '#lib/server/notes.ts';
-import {
-  addPollOption,
-  answerPoll,
-  deletePoll,
-  forgetVoter,
-  parsePollInput,
-  savePoll,
-  setPollClosed
-} from '#lib/server/polls.ts';
+import { forgetVoter } from '#lib/server/polls.ts';
 
 const weather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
 
@@ -531,28 +507,13 @@ export const actions: Actions = {
     const listId = saveShoppingList(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
       name: text(f, 'name', 40),
-      ...(f.has('is_food') ? { is_food: f.get('is_food') === 'true' } : {}),
       ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {})
     });
     return { success: true, id: listId };
   }),
-  shoppingListFood: wrap((event, f) => {
-    const s = requireSession(event);
-    const isFood = f.get('is_food') === 'true';
-    setShoppingListFood(db, s.trip_id, text(f, 'id'), isFood);
-    return { success: true, is_food: isFood };
-  }),
-  shoppingListKind: wrap((event, f) => {
-    const s = requireSession(event);
-    setShoppingListKind(db, s.trip_id, text(f, 'id'), parseFoodKind(f.get('kind')));
-  }),
   deleteShoppingList: wrap((event, f) => {
     const s = requireSession(event);
     deleteShoppingList(db, s.trip_id, text(f, 'id'));
-  }),
-  reorderShoppingLists: wrap((event, f) => {
-    const s = requireSession(event);
-    reorderShoppingLists(db, s.trip_id, parseReorderIds(f.get('ids')));
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);
@@ -602,119 +563,9 @@ export const actions: Actions = {
       ...(result.sub_items !== undefined ? { sub_items: result.sub_items } : {})
     };
   }),
-  shoppingItemQuantity: wrap((event, f) => {
-    const s = requireSession(event);
-    const rawPortions = f.get('portions');
-    const rawPortionSize = f.get('portion_size');
-    const updated = updateShoppingItemSpec(db, s.trip_id, text(f, 'id'), {
-      ...(rawPortions !== null && String(rawPortions).trim() !== ''
-        ? { portions: parseItemAmount(rawPortions) }
-        : {}),
-      ...(rawPortionSize !== null && String(rawPortionSize).trim() !== ''
-        ? { portion_size: parseItemAmount(rawPortionSize) }
-        : {}),
-      ...(f.has('unit')
-        ? {
-            unit: String(f.get('unit') || '')
-              .trim()
-              .slice(0, 20)
-          }
-        : {})
-    });
-    return { success: true, ...updated };
-  }),
-  consumptionSlot: wrap((event, f) => {
-    const s = requireSession(event);
-    const slotId = saveConsumptionSlot(db, s.trip_id, {
-      id: String(f.get('id') || '').trim() || undefined,
-      day: String(f.get('day') || '').trim(),
-      title: text(f, 'title', 40),
-      time: String(f.get('time') || '')
-        .trim()
-        .slice(0, 20),
-      seed_defaults: f.get('seed_defaults') === 'true',
-      replace_default_title: String(f.get('replace_default_title') || '').trim() || undefined
-    });
-    return { success: true, id: slotId };
-  }),
-  deleteConsumptionSlot: wrap((event, f) => {
-    const s = requireSession(event);
-    deleteConsumptionSlot(db, s.trip_id, {
-      id: String(f.get('id') || '').trim() || undefined,
-      day: String(f.get('day') || '').trim(),
-      default_title: String(f.get('default_title') || '').trim() || undefined
-    });
-  }),
-  consumptionEntry: wrap((event, f) => {
-    const s = requireSession(event);
-    const existingItemId = String(f.get('item_id') || '').trim();
-    const rawTitle = String(f.get('title') || '').trim();
-    const result = db.transaction(() => {
-      let itemId = existingItemId;
-      if (!itemId) {
-        if (!rawTitle) throw new Error('Choose an item.');
-        let listId = String(f.get('list_id') || '').trim();
-        if (!listId) {
-          const firstFoodList = db
-            .prepare(
-              'SELECT id FROM shopping_lists WHERE trip_id=? AND is_food=1 ORDER BY position ASC, rowid ASC LIMIT 1'
-            )
-            .get(s.trip_id) as { id: string } | undefined;
-          listId =
-            firstFoodList?.id ?? saveShoppingList(db, s.trip_id, { name: 'Food', is_food: true });
-        }
-        itemId = saveShoppingItem(db, s.trip_id, {
-          list_id: listId,
-          title: rawTitle.slice(0, 100),
-          unit: String(f.get('unit') || '')
-            .trim()
-            .slice(0, 20)
-        });
-      }
-      const entry = addConsumptionEntry(db, s.trip_id, {
-        slot_id: String(f.get('slot_id') || '').trim() || undefined,
-        day: String(f.get('day') || '').trim(),
-        slot_title: String(f.get('slot_title') || '').trim() || undefined,
-        seed_defaults: f.get('seed_defaults') === 'true',
-        item_id: itemId,
-        note: f.has('note') ? String(f.get('note') || '') : undefined
-      });
-      return { ...entry, item_id: itemId };
-    })();
-    return { success: true, ...result };
-  }),
-  moveConsumptionEntry: wrap((event, f) => {
-    const s = requireSession(event);
-    const result = moveConsumptionEntry(db, s.trip_id, {
-      entry_id: text(f, 'entry_id'),
-      target_slot_id: String(f.get('target_slot_id') || '').trim() || undefined,
-      target_day: String(f.get('target_day') || '').trim(),
-      target_slot_title: String(f.get('target_slot_title') || '').trim() || undefined,
-      seed_defaults: f.get('seed_defaults') === 'true',
-      ordered_entry_ids: f.has('ids') ? parseReorderIds(f.get('ids')) : undefined
-    });
-    return { success: true, ...result };
-  }),
   consumptionEntryNote: wrap((event, f) => {
     const s = requireSession(event);
     updateConsumptionEntryNote(db, s.trip_id, text(f, 'id'), String(f.get('note') || ''));
-  }),
-  deleteConsumptionEntry: wrap((event, f) => {
-    const s = requireSession(event);
-    deleteConsumptionEntry(db, s.trip_id, text(f, 'id'));
-  }),
-  consumptionPortion: wrap((event, f) => {
-    const s = requireSession(event);
-    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
-    if (!memberId) error(403, 'Join this trip first.');
-    const updated = setConsumptionPortion(
-      db,
-      s.trip_id,
-      text(f, 'entry_id'),
-      memberId,
-      parsePortionCount(f.get('portions'))
-    );
-    return { success: true, ...updated };
   }),
   foodPick: wrap((event, f) => {
     const s = requireSession(event);
@@ -761,47 +612,9 @@ export const actions: Actions = {
       member_id: s.member_id
     });
   }),
-  shoppingItemOwner: wrap((event, f) => {
-    const s = requireSession(event);
-    const ownerId = String(f.get('owner_id') || '').trim() || null;
-    setShoppingItemOwner(db, s.trip_id, text(f, 'id'), ownerId);
-    return { success: true, owner_id: ownerId };
-  }),
-  shoppingSubItemQuantity: wrap((event, f) => {
-    const s = requireSession(event);
-    updateShoppingSubItemQuantity(
-      db,
-      s.trip_id,
-      text(f, 'id'),
-      parseItemAmount(f.get('amount')),
-      String(f.get('unit') || '')
-        .trim()
-        .slice(0, 20)
-    );
-  }),
-  toggleShoppingItem: wrap((event, f) => {
-    const s = requireSession(event);
-    const rawBought = f.get('bought');
-    const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
-    toggleShoppingItem(db, s.trip_id, text(f, 'id'), bought, s.member_id);
-  }),
-  toggleShoppingSubItem: wrap((event, f) => {
-    const s = requireSession(event);
-    const rawBought = f.get('bought');
-    const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
-    toggleShoppingSubItem(db, s.trip_id, text(f, 'id'), bought, s.member_id);
-  }),
   deleteShoppingItem: wrap((event, f) => {
     const s = requireSession(event);
     deleteShoppingItem(db, s.trip_id, text(f, 'id'));
-  }),
-  reorderShoppingItems: wrap((event, f) => {
-    const s = requireSession(event);
-    reorderShoppingItems(db, s.trip_id, text(f, 'list_id'), parseReorderIds(f.get('ids')));
-  }),
-  reorderShoppingSubItems: wrap((event, f) => {
-    const s = requireSession(event);
-    reorderShoppingSubItems(db, s.trip_id, text(f, 'item_id'), parseReorderIds(f.get('ids')));
   }),
   bringItem: wrap((event, f) => {
     const s = requireSession(event);
@@ -867,28 +680,5 @@ export const actions: Actions = {
   reorderNotes: wrap((event, f) => {
     const s = requireSession(event);
     reorderNotes(db, s.trip_id, parseReorderIds(f.get('ids')));
-  }),
-  savePoll: wrap((event, f) => {
-    const s = requireSession(event);
-    if (!s.member_id) error(403, 'Join this trip first.');
-    savePoll(db, s.trip_id, parsePollInput(f));
-  }),
-  addPollOption: wrap((event, f) => {
-    const s = requireSession(event);
-    if (!s.member_id) error(403, 'Join this trip first.');
-    addPollOption(db, s.trip_id, text(f, 'id'), String(f.get('title') ?? ''));
-  }),
-  answerPoll: wrap((event, f) => {
-    const s = requireSession(event);
-    if (!s.member_id) error(403, 'Join this trip first.');
-    answerPoll(db, s.trip_id, text(f, 'id'), s.member_id, parseReorderIds(f.get('options')));
-  }),
-  closePoll: wrap((event, f) => {
-    const s = requireSession(event);
-    setPollClosed(db, s.trip_id, text(f, 'id'), f.get('closed') === 'true');
-  }),
-  deletePoll: wrap((event, f) => {
-    const s = requireSession(event);
-    deletePoll(db, s.trip_id, text(f, 'id'));
   })
 };

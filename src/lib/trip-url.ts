@@ -1,18 +1,10 @@
-export const TRIP_TABS = [
-  'home',
-  'lists',
-  'polls',
-  'expenses',
-  'people',
-  'receipts',
-  'settle'
-] as const;
+export const TRIP_TABS = ['home', 'lists', 'expenses', 'people', 'receipts', 'settle'] as const;
 export type TripTab = (typeof TRIP_TABS)[number];
 
 export const EXPENSE_FILTERS = ['all', 'rent', 'product', 'other'] as const;
 export type ExpenseFilter = (typeof EXPENSE_FILTERS)[number];
 
-export const LIST_MODES = ['buy', 'consumption', 'bring'] as const;
+export const LIST_MODES = ['food', 'bring'] as const;
 export type ListMode = (typeof LIST_MODES)[number];
 
 export const BRING_FILTERS = ['all', 'mine', 'unassigned'] as const;
@@ -21,21 +13,18 @@ export type BringFilter = (typeof BRING_FILTERS)[number];
 export const TRIP_MODALS = ['', 'settings', 'invite', 'tags'] as const;
 export type TripModal = (typeof TRIP_MODALS)[number];
 
-export type ShoppingItemView = '' | 'edit';
-
 export type TripRouteState = {
   tab: TripTab;
   photo: string;
   note: string;
   mode: ListMode;
   list: string;
-  hideBought: boolean;
+  /** The shopping list is open. */
+  shop: boolean;
   item: string;
-  itemView: ShoppingItemView;
   bringFilter: BringFilter;
   bring: string;
   bringEdit: boolean;
-  poll: string;
   filter: ExpenseFilter;
   grouped: boolean;
   search: string;
@@ -59,15 +48,13 @@ export const DEFAULT_TRIP_ROUTE: TripRouteState = {
   tab: 'home',
   photo: '',
   note: '',
-  mode: 'buy',
-  list: 'all',
-  hideBought: false,
+  mode: 'food',
+  list: '',
+  shop: false,
   item: '',
-  itemView: '',
   bringFilter: 'all',
   bring: '',
   bringEdit: false,
-  poll: '',
   filter: 'all',
   grouped: false,
   search: '',
@@ -87,15 +74,13 @@ function inferTab(raw: Partial<TripRouteState>): TripTab {
   if (raw.tab && TAB_SET.has(raw.tab)) return raw.tab;
   if (
     raw.mode === 'bring' ||
-    raw.mode === 'consumption' ||
-    (raw.list && raw.list !== 'all') ||
+    raw.list ||
     raw.item ||
-    raw.hideBought ||
+    raw.shop ||
     (raw.bringFilter && raw.bringFilter !== 'all') ||
     raw.bring
   )
     return 'lists';
-  if (raw.poll) return 'polls';
   if (raw.receipt) return 'receipts';
   if (raw.expense || (raw.filter && raw.filter !== 'all') || raw.grouped || raw.search)
     return 'expenses';
@@ -124,27 +109,15 @@ export function normalizeTripRoute(input: Partial<TripRouteState>): TripRouteSta
   }
 
   if (tab === 'lists') {
-    const mode: ListMode =
-      input.mode === 'bring' ? 'bring' : input.mode === 'consumption' ? 'consumption' : 'buy';
-    if (mode === 'consumption') {
-      return {
-        ...DEFAULT_TRIP_ROUTE,
-        tab,
-        mode
-      };
-    }
-    if (mode === 'buy') {
-      const list = cleanId(input.list) || 'all';
-      const item = cleanId(input.item);
-      const itemView: ShoppingItemView = item && input.itemView === 'edit' ? 'edit' : '';
+    const mode: ListMode = input.mode === 'bring' ? 'bring' : 'food';
+    if (mode === 'food') {
       return {
         ...DEFAULT_TRIP_ROUTE,
         tab,
         mode,
-        list,
-        hideBought: Boolean(input.hideBought),
-        item,
-        itemView
+        list: cleanId(input.list),
+        shop: Boolean(input.shop),
+        item: cleanId(input.item)
       };
     }
     const bringFilter: BringFilter =
@@ -161,8 +134,6 @@ export function normalizeTripRoute(input: Partial<TripRouteState>): TripRouteSta
       person
     };
   }
-
-  if (tab === 'polls') return { ...DEFAULT_TRIP_ROUTE, tab, poll: cleanId(input.poll) };
 
   if (tab === 'expenses') {
     const filter: ExpenseFilter =
@@ -227,18 +198,17 @@ export function parseTripUrl(params: SearchParamsLike): TripRouteState {
   const rawModal = cleanId(params.get('modal'));
 
   return normalizeTripRoute({
-    tab: TAB_SET.has(rawTab) ? (rawTab as TripTab) : undefined,
+    // Links to a poll were shared before people picked their food on Lists.
+    tab: rawTab === 'polls' ? 'lists' : TAB_SET.has(rawTab) ? (rawTab as TripTab) : undefined,
     photo: cleanId(params.get('photo')),
     note: cleanId(params.get('note')),
-    mode: LIST_MODE_SET.has(rawMode) ? (rawMode as ListMode) : 'buy',
-    list: rawList || 'all',
-    hideBought: params.get('bought') === 'hide',
+    mode: LIST_MODE_SET.has(rawMode) ? (rawMode as ListMode) : 'food',
+    list: rawList,
+    shop: rawView === 'shopping',
     item: rawItem,
-    itemView: rawView === 'edit' ? 'edit' : '',
     bringFilter: BRING_FILTER_SET.has(rawWho) ? (rawWho as BringFilter) : 'all',
     bring: rawBring,
     bringEdit: Boolean(rawBring && rawView === 'edit'),
-    poll: cleanId(params.get('poll')),
     filter: EXPENSE_FILTER_SET.has(rawFilter) ? (rawFilter as ExpenseFilter) : 'all',
     grouped: params.get('grouped') === '1',
     search: params.get('q') ?? '',
@@ -262,9 +232,7 @@ export function buildTripUrl(tripId: string, state: Partial<TripRouteState> = {}
     else if (normalized.modal === 'settings') params.set('modal', 'settings');
     else if (normalized.note) params.set('note', normalized.note);
   } else if (normalized.tab === 'lists') {
-    if (normalized.mode === 'consumption') {
-      params.set('mode', 'consumption');
-    } else if (normalized.mode === 'bring') {
+    if (normalized.mode === 'bring') {
       params.set('mode', 'bring');
       if (normalized.bringFilter !== 'all') params.set('who', normalized.bringFilter);
       if (normalized.person) params.set('person', normalized.person);
@@ -273,15 +241,10 @@ export function buildTripUrl(tripId: string, state: Partial<TripRouteState> = {}
         if (normalized.bringEdit) params.set('view', 'edit');
       }
     } else {
-      if (normalized.list && normalized.list !== 'all') params.set('list', normalized.list);
-      if (normalized.hideBought) params.set('bought', 'hide');
-      if (normalized.item) {
-        params.set('item', normalized.item);
-        if (normalized.itemView) params.set('view', normalized.itemView);
-      }
+      if (normalized.list) params.set('list', normalized.list);
+      if (normalized.item) params.set('item', normalized.item);
+      if (normalized.shop) params.set('view', 'shopping');
     }
-  } else if (normalized.tab === 'polls') {
-    if (normalized.poll) params.set('poll', normalized.poll);
   } else if (normalized.tab === 'expenses') {
     if (normalized.filter !== 'all') params.set('filter', normalized.filter);
     if (normalized.grouped) params.set('grouped', '1');

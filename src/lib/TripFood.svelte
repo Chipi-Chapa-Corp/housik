@@ -1,0 +1,864 @@
+<script lang="ts">
+  import { Check, Plus, TriangleAlert, Users } from '@lucide/svelte';
+  import { tick, untrack } from 'svelte';
+  import FoodAdd from '#lib/FoodAdd.svelte';
+  import FoodDay from '#lib/FoodDay.svelte';
+  import FoodDish from '#lib/FoodDish.svelte';
+  import FoodListPanel from '#lib/FoodListPanel.svelte';
+  import FoodMeal from '#lib/FoodMeal.svelte';
+  import FoodShopping from '#lib/FoodShopping.svelte';
+  import FoodTable from '#lib/FoodTable.svelte';
+  import KindIcon from '#lib/KindIcon.svelte';
+  import MemberAvatar from '#lib/MemberAvatar.svelte';
+  import type { FoodPlan } from '#lib/food-plan.svelte.ts';
+  import {
+    foodEmoji,
+    formatAmount,
+    formatCount,
+    isEaten,
+    isPlaceable,
+    judge,
+    mealPortions,
+    TOO_MUCH,
+    type MealSpot,
+    type Verdict
+  } from '#lib/food.ts';
+  import { buildTripUrl, type TripRouteState } from '#lib/trip-url.ts';
+  import type { ShoppingItem, ShoppingList } from '#lib/types.ts';
+
+  let {
+    tripId,
+    plan,
+    route,
+    onRouteChange,
+    onCopyUrl
+  }: {
+    tripId: string;
+    plan: FoodPlan;
+    route: TripRouteState;
+    onRouteChange: (patch: Partial<TripRouteState>, options?: { replace?: boolean }) => void;
+    onCopyUrl: (href: string, toastText?: string) => Promise<boolean>;
+  } = $props();
+
+  type Panel =
+    | { kind: 'day'; day: string }
+    | { kind: 'meal'; spot: MealSpot }
+    | { kind: 'list'; listId: string }
+    | { kind: 'add'; listId: string; spot: MealSpot | null };
+  let panel = $state<Panel | null>(null);
+  /** Where a new list should lead back to. */
+  let pendingSpot: MealSpot | null = null;
+
+  /** Whose food is on the page, or null for everyone's. */
+  let look = $state<string | null>(untrack(() => plan.me));
+  const looked = $derived(look ? plan.member(look) : undefined);
+  $effect(() => {
+    if (look && !looked) look = plan.me;
+  });
+
+  const openItem = $derived(plan.items.get(route.item) ?? null);
+
+  function showItem(itemId: string) {
+    panel = null;
+    onRouteChange({ tab: 'lists', shop: route.shop, item: itemId });
+  }
+
+  function showPage(shop: boolean) {
+    onRouteChange({ tab: 'lists', shop });
+    window.scrollTo(0, 0);
+  }
+
+  // ---- Enough or not ---
+
+  const shortNames = $derived.by(() => {
+    const first = plan.members.map((member) => member.name.split(' ')[0]);
+    return new Map(
+      plan.members.map((member, index) => [
+        member.id,
+        first.filter((name) => name === first[index]).length > 1 ? member.name : first[index]
+      ])
+    );
+  });
+  const verdicts = $derived(
+    new Map(
+      plan.food.map((food) => {
+        const own = food.memberId === plan.me && plan.waitsForMe;
+        return [food.memberId, judge(own ? 0 : mealPortions(food, plan.kinds), plan.need)];
+      })
+    )
+  );
+  const group = $derived.by(() => {
+    const need = plan.need * plan.members.length;
+    return judge(
+      plan.food.reduce((sum, food) => sum + mealPortions(food, plan.kinds), 0),
+      need,
+      Math.floor(plan.need * TOO_MUCH) * plan.members.length
+    );
+  });
+  const picking = $derived(
+    new Set(plan.picks.filter((pick) => pick.portions > 0).map((pick) => pick.member_id))
+  );
+
+  function warning(verdict: Verdict | undefined, picked: boolean): string {
+    if (!picked) return '';
+    return verdict?.state === 'low' ? 'Too little' : verdict?.state === 'high' ? 'Too much' : '';
+  }
+
+  const status = $derived.by(() => {
+    const verdict = look ? verdicts.get(look)! : group;
+    const name = look ? plan.nameOf(look) : '';
+    const waits = look ? !picking.has(look) : picking.size === 0;
+    const title = !waits
+      ? `${name ? `${name} picked ` : ''}${formatCount(verdict.picked)} meal ${verdict.picked === 1 ? 'portion' : 'portions'}${name ? '' : ' picked'}`
+      : look === plan.me
+        ? 'Pick your food'
+        : look
+          ? `${name} hasn't picked yet`
+          : 'Nobody has picked yet';
+    const word =
+      waits || verdict.state === 'none'
+        ? ''
+        : verdict.state === 'low'
+          ? `${formatCount(verdict.need - verdict.picked)} too few`
+          : verdict.state === 'high'
+            ? `${formatCount(verdict.picked - verdict.max)} too many`
+            : 'Enough';
+    return {
+      ...verdict,
+      title,
+      word,
+      state: waits ? 'none' : verdict.state,
+      fill: Math.min(100, (verdict.picked / (verdict.need * 2 || 1)) * 100),
+      maxAt: Math.min(100, (verdict.max / (verdict.need * 2 || 1)) * 100)
+    };
+  });
+
+  // ---- Lists ---
+
+  function tile(item: ShoppingItem) {
+    const eaten = isEaten(item.kind);
+    const count = !eaten
+      ? 0
+      : look
+        ? plan.portionsOf(look, item.id)
+        : (plan.totals.get(item.id) ?? 0);
+    return {
+      count,
+      emoji: foodEmoji(item.title, item.kind, item.emoji),
+      owner: item.owner_id ? plan.member(item.owner_id) : undefined,
+      votes: eaten
+        ? plan.picks.filter((pick) => pick.item_id === item.id && pick.portions > 0).length
+        : 0,
+      amount: eaten
+        ? ''
+        : item.sub_items.length
+          ? item.portions === 1
+            ? ''
+            : `×${formatCount(item.portions)}`
+          : formatAmount(item.portions * item.portion_size, item.unit)
+    };
+  }
+
+  const KIND_NAMES = { meal: 'meals', snack: 'snacks', drink: 'drinks', other: 'just buy' };
+
+  /** The list someone most likely wants when they add something new. */
+  function likelyList(spot: MealSpot | null): string {
+    const usual = (
+      {
+        breakfast: 'meal',
+        lunch: 'meal',
+        dinner: 'meal',
+        snacks: 'snack',
+        drinks: 'drink'
+      } as const
+    )[spot?.meal ?? 'dinner'];
+    const named =
+      spot?.meal === 'breakfast'
+        ? plan.lists.find((list) => isPlaceable(list.kind) && /завтрак|breakfast/i.test(list.name))
+        : undefined;
+    return (
+      named ??
+      plan.lists.find((list) => list.kind === (spot ? usual : 'other')) ??
+      plan.lists.find((list) => !spot || isPlaceable(list.kind)) ??
+      ({ id: '' } as ShoppingList)
+    ).id;
+  }
+
+  async function addItem(input: { title: string; list_id: string; emoji: string }) {
+    const spot = panel?.kind === 'add' ? panel.spot : null;
+    const id = await plan.addItem(input, look, spot ?? undefined);
+    if (!id) return false;
+    showItem(id);
+    return true;
+  }
+
+  // A link to a list scrolls to it once.
+  let handledList = '';
+  let highlighted = $state('');
+  $effect(() => {
+    const listId = route.list;
+    if (listId === handledList) return;
+    handledList = listId;
+    if (!listId || route.item) return;
+    highlighted = listId;
+    setTimeout(() => (highlighted = ''), 2400);
+    void tick().then(() =>
+      document
+        .querySelector(`[data-food-list="${CSS.escape(listId)}"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    );
+  });
+</script>
+
+{#snippet face(
+  memberId: string | null,
+  name: string,
+  verdict: Verdict | undefined,
+  picked: boolean,
+  guess: boolean
+)}
+  {@const warn = warning(verdict, picked)}
+  {@const member = memberId ? plan.member(memberId) : undefined}
+  <button
+    type="button"
+    class="person"
+    class:on={look === memberId}
+    class:warn
+    class:guess
+    aria-pressed={look === memberId}
+    title={member?.name}
+    onclick={() => (look = memberId)}
+  >
+    <span class="face">
+      {#if member}<MemberAvatar {member} />{:else}<span class="all"><Users size={20} /></span>{/if}
+      {#if warn}<i><TriangleAlert size={14} /></i>{/if}
+    </span>
+    <b>{name}</b>
+    {#if warn}<em>{warn}</em>{:else if memberId === plan.me && plan.waitsForMe}<em class="turn"
+        >Pick</em
+      >{/if}
+  </button>
+{/snippet}
+
+{#if route.shop}
+  <FoodShopping
+    {plan}
+    {onCopyUrl}
+    onOpenItem={showItem}
+    onAdd={() => (panel = { kind: 'add', listId: likelyList(null), spot: null })}
+    onBack={() => showPage(false)}
+  />
+{:else}
+  {#if plan.error && !panel && !openItem}
+    <p class="form-error" role="alert">{plan.error}</p>
+  {/if}
+
+  {#if plan.members.length && [...plan.items.values()].some((item) => isEaten(item.kind))}
+    <section class="plan" aria-label="Who eats what">
+      <div class="people" role="group" aria-label="Whose food">
+        {@render face(null, 'Everyone', group, picking.size > 0, false)}
+        {#each plan.members as member (member.id)}
+          {@render face(
+            member.id,
+            member.id === plan.me ? 'You' : (shortNames.get(member.id) ?? member.name),
+            verdicts.get(member.id),
+            picking.has(member.id),
+            !picking.has(member.id) && picking.size > 0 && member.id !== plan.me
+          )}
+        {/each}
+      </div>
+
+      {#if status.need > 0}
+        <div class="status {status.state}">
+          <p>
+            {#if looked}<MemberAvatar member={looked} />{:else}<Users size={20} />{/if}
+            <b>{status.title}</b>
+            {#if status.word}
+              <em
+                >{#if status.state === 'ok'}<Check size={17} strokeWidth={3} />{:else}<TriangleAlert
+                    size={15}
+                  />{/if}{status.word}</em
+              >
+            {/if}
+          </p>
+          <div class="gauge" aria-hidden="true">
+            <span style:left="50%" style:right={`${100 - status.maxAt}%`}></span>
+            <i style:width={`${status.fill}%`}></i>
+            <u style:left="50%"></u><u style:left={`${status.maxAt}%`}></u>
+          </div>
+          <div class="scale">
+            <span style:left="25%">Too little</span>
+            <b style:left="50%">{formatCount(status.need)}</b>
+            <span style:left={`${(50 + status.maxAt) / 2}%`}>Enough</span>
+            <b style:left={`${status.maxAt}%`}>{formatCount(status.max)}</b>
+            <span style:left={`${(100 + status.maxAt) / 2}%`}>Too much</span>
+          </div>
+        </div>
+      {/if}
+
+      <FoodTable
+        {plan}
+        {look}
+        onOpenItem={showItem}
+        onAdd={(spot) => (panel = { kind: 'meal', spot })}
+        onEditDay={(day) => (panel = { kind: 'day', day })}
+      />
+    </section>
+  {/if}
+
+  {#each plan.lists as list (list.id)}
+    <section
+      class="list"
+      class:link-target={highlighted === list.id}
+      data-food-list={list.id}
+      aria-label={list.name}
+    >
+      <div class="list-name">
+        <h3>{list.name}</h3>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label={`${list.name}: ${KIND_NAMES[list.kind]}. Change`}
+          onclick={() => (panel = { kind: 'list', listId: list.id })}
+          ><KindIcon kind={list.kind} /></button
+        >
+      </div>
+      <div class="tiles">
+        {#each list.items as item (item.id)}
+          {@const info = tile(item)}
+          <button
+            type="button"
+            class="tile"
+            class:zero={isEaten(item.kind) && info.count <= 0}
+            class:guess={look && look !== plan.me && plan.person(look)?.guess}
+            data-food-id={item.id}
+            onclick={() => showItem(item.id)}
+          >
+            <span class="picture"
+              ><span>{info.emoji}</span>{#if info.count > 0}<b>×{formatCount(info.count)}</b
+                >{/if}</span
+            >
+            <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}>{item.title}</b>
+            {#if info.owner || info.votes || info.amount}
+              <span class="foot">
+                {#if info.owner}
+                  <span
+                    class="owner color-{info.owner.color % 6}"
+                    title={`Owner: ${info.owner.name}`}
+                    ><MemberAvatar member={info.owner} /><span
+                      >{info.owner.id === plan.me ? 'You' : shortNames.get(info.owner.id)}</span
+                    ></span
+                  >
+                {/if}
+                {#if info.votes}
+                  <span
+                    class="votes"
+                    title={`${info.votes} ${info.votes === 1 ? 'person wants' : 'people want'} it`}
+                    ><Users size={15} />{info.votes}</span
+                  >
+                {/if}
+                {#if info.amount}<span class="votes">{info.amount}</span>{/if}
+              </span>
+            {/if}
+          </button>
+        {/each}
+        <button
+          type="button"
+          class="tile new"
+          aria-label={`Add to ${list.name}`}
+          onclick={() => (panel = { kind: 'add', listId: list.id, spot: null })}
+          ><Plus size={24} /></button
+        >
+      </div>
+    </section>
+  {/each}
+
+  <button
+    type="button"
+    class="btn soft new-list"
+    onclick={() => (panel = { kind: 'list', listId: '' })}><Plus size={16} />New list</button
+  >
+{/if}
+
+<FoodDay {plan} day={panel?.kind === 'day' ? panel.day : null} onClose={() => (panel = null)} />
+<FoodMeal
+  {plan}
+  {look}
+  spot={panel?.kind === 'meal' ? panel.spot : null}
+  onNew={(spot) => (panel = { kind: 'add', listId: likelyList(spot), spot })}
+  onClose={() => {
+    if (panel?.kind === 'meal') panel = null;
+  }}
+/>
+{#if panel?.kind === 'list'}
+  {@const { listId } = panel}
+  {#key listId}
+    <FoodListPanel
+      {plan}
+      {listId}
+      {onCopyUrl}
+      url={buildTripUrl(tripId, { tab: 'lists', list: listId })}
+      onAdded={(added) => {
+        panel = { kind: 'add', listId: added, spot: pendingSpot };
+        pendingSpot = null;
+      }}
+      onClose={() => {
+        panel = null;
+        pendingSpot = null;
+      }}
+    />
+  {/key}
+{/if}
+{#if panel?.kind === 'add'}
+  {@const { listId, spot } = panel}
+  <FoodAdd
+    {plan}
+    {listId}
+    forMeal={Boolean(spot)}
+    onNewList={() => {
+      pendingSpot = spot;
+      panel = { kind: 'list', listId: '' };
+    }}
+    onAdd={addItem}
+    onClose={() => (panel = null)}
+  />
+{/if}
+{#if openItem}
+  {#key openItem.id}
+    <FoodDish
+      {plan}
+      item={openItem}
+      {onCopyUrl}
+      url={buildTripUrl(tripId, { tab: 'lists', item: openItem.id })}
+      onClose={() => onRouteChange({ tab: 'lists', shop: route.shop })}
+    />
+  {/key}
+{/if}
+
+<style>
+  .plan {
+    padding: 14px 12px;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .people {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px 2px;
+  }
+
+  .person {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 82px;
+    padding: 8px 0 6px;
+    border-radius: 18px;
+    text-align: center;
+    --avatar-size: 42px;
+    --avatar-ring: transparent;
+  }
+
+  .person:hover {
+    background: var(--surface-quiet);
+  }
+
+  .person.on {
+    background: var(--pill-0-bg);
+  }
+
+  .person > b {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    color: var(--ink-2);
+  }
+
+  .person.on > b {
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .person em {
+    font-size: 0.8125rem;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--amber);
+  }
+
+  .person .turn {
+    color: var(--red);
+  }
+
+  .face {
+    position: relative;
+    display: grid;
+  }
+
+  .all {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    background: var(--surface-sub);
+    color: var(--ink-2);
+  }
+
+  .on .all {
+    background: var(--surface);
+  }
+
+  .warn .face > :global(span) {
+    box-shadow:
+      0 0 0 2.5px var(--surface),
+      0 0 0 5px var(--off);
+  }
+
+  .guess .face > :global(span) {
+    opacity: 0.6;
+  }
+
+  .face i {
+    position: absolute;
+    right: -9px;
+    top: -6px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--off);
+    color: var(--off-ink);
+  }
+
+  .status {
+    margin: 12px 4px 8px;
+    --avatar-size: 26px;
+    --avatar-ring: transparent;
+  }
+
+  .status p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+
+  .status p > b {
+    font-size: 1rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .status em {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 0.9375rem;
+    font-style: normal;
+    font-weight: 700;
+    white-space: nowrap;
+    color: var(--green);
+  }
+
+  .status:is(.low, .high) em {
+    padding: 3px 11px 3px 8px;
+    border-radius: 99px;
+    background: var(--amber);
+    color: var(--surface);
+  }
+
+  .gauge {
+    position: relative;
+    height: 20px;
+    margin-top: 9px;
+    border-radius: 99px;
+    background: var(--surface-sub);
+    overflow: hidden;
+  }
+
+  .gauge > * {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+
+  .gauge span {
+    background: var(--green-soft);
+  }
+
+  .gauge i {
+    left: 0;
+    background: var(--green);
+    transition: width 0.25s var(--ease);
+  }
+
+  .status:is(.low, .high) .gauge i {
+    background: var(--off);
+  }
+
+  .gauge u {
+    width: 3px;
+    margin-left: -1px;
+    background: var(--surface);
+  }
+
+  .scale {
+    position: relative;
+    height: 22px;
+    margin-top: 4px;
+    font-size: 0.8125rem;
+    line-height: 20px;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+
+  .scale > * {
+    position: absolute;
+    transform: translateX(-50%);
+  }
+
+  .scale b,
+  .low .scale span:first-child,
+  .ok .scale span:nth-of-type(2),
+  .high .scale span:last-child {
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .list {
+    border-radius: 20px;
+  }
+
+  .list-name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+  }
+
+  h3 {
+    font-size: 1.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .list-name .icon-btn {
+    color: var(--ink-3);
+  }
+
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    min-height: 112px;
+    padding: 14px 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .tile:hover {
+    border-color: var(--line-strong);
+  }
+
+  .picture {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2.125rem;
+    line-height: 1.15;
+  }
+
+  .picture b {
+    margin-left: 14px;
+    font-size: 1.0625rem;
+    font-weight: 650;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+
+  .title {
+    font-size: 0.875rem;
+    font-weight: 650;
+    line-height: 1.2;
+    text-align: center;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+
+  .zero .picture > span {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+
+  .zero .title {
+    font-weight: 500;
+    color: var(--ink-3);
+  }
+
+  .tile.guess .picture > span {
+    opacity: 0.6;
+  }
+
+  .foot {
+    display: flex;
+    flex-wrap: wrap-reverse;
+    align-items: center;
+    justify-content: center;
+    gap: 3px 6px;
+    width: 100%;
+    min-height: 26px;
+    margin-top: auto;
+    padding-top: 4px;
+  }
+
+  .owner {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    height: 26px;
+    padding: 0 8px 0 2px;
+    border-radius: 99px;
+    font-size: 0.8125rem;
+    font-weight: 650;
+    --avatar-size: 22px;
+    --avatar-ring: transparent;
+  }
+
+  .owner > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .color-0 {
+    background: var(--pill-0-bg);
+    color: var(--pill-0-fg);
+  }
+  .color-1 {
+    background: var(--pill-1-bg);
+    color: var(--pill-1-fg);
+  }
+  .color-2 {
+    background: var(--pill-2-bg);
+    color: var(--pill-2-fg);
+  }
+  .color-3 {
+    background: var(--pill-3-bg);
+    color: var(--pill-3-fg);
+  }
+  .color-4 {
+    background: var(--pill-4-bg);
+    color: var(--pill-4-fg);
+  }
+  .color-5 {
+    background: var(--pill-5-bg);
+    color: var(--pill-5-fg);
+  }
+
+  .votes {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .new {
+    justify-content: center;
+    border: 1.5px dashed var(--line-strong);
+    background: none;
+    box-shadow: none;
+    color: var(--ink-3);
+  }
+
+  .new:hover {
+    border-color: var(--ink-3);
+    color: var(--ink);
+  }
+
+  .new-list {
+    align-self: flex-start;
+  }
+
+  @media (min-width: 821px) {
+    .plan {
+      padding: 14px 20px 18px;
+    }
+
+    .people {
+      grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+    }
+
+    .person > b {
+      font-size: 0.875rem;
+      letter-spacing: 0;
+    }
+
+    .status {
+      margin: 14px 2px 8px;
+      --avatar-size: 30px;
+    }
+
+    .status p > b {
+      font-size: 1.1875rem;
+    }
+
+    .tiles {
+      grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+      gap: 12px;
+    }
+
+    .tile {
+      padding: 14px 8px 10px;
+    }
+
+    .picture {
+      font-size: 2.5rem;
+    }
+
+    .picture b {
+      margin-left: 18px;
+      font-size: 1.25rem;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .scale {
+      font-size: 0.75rem;
+    }
+
+    .picture {
+      font-size: 1.875rem;
+    }
+
+    .picture b {
+      margin-left: 9px;
+    }
+  }
+</style>

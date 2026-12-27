@@ -33,8 +33,7 @@
     Copy,
     Send,
     DoorOpen,
-    ListChecks,
-    Vote
+    ListChecks
   } from '@lucide/svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import Modal from '#lib/Modal.svelte';
@@ -53,7 +52,6 @@
   import ThemeToggle from '#lib/ThemeToggle.svelte';
   import TripLists from '#lib/TripLists.svelte';
   import TripNotes from '#lib/TripNotes.svelte';
-  import TripPolls from '#lib/TripPolls.svelte';
   import { slidePill } from '#lib/slide-pill.ts';
   import { cents } from '#lib/money.ts';
   import { inputCurrency, toCzk } from '#lib/currency.ts';
@@ -62,7 +60,7 @@
   import { isPlaceVideo, maxPlaceVideoBytes, maxPlacePhotoBytes } from '#lib/place-media.ts';
   import { buildLocationLinks } from '#lib/location-links.ts';
   import { departureDate } from '#lib/dates.ts';
-  import { waitingPolls } from '#lib/polls.ts';
+  import { waitsForPick } from '#lib/food.ts';
   import {
     buildTripUrl,
     normalizeTripRoute,
@@ -260,7 +258,9 @@
       photoProgress = '';
     }
   }
-  const missingVotes = $derived(waitingPolls(data.polls, data.session.member_id).length);
+  const foodToPick = $derived(
+    waitsForPick(data.session.member_id, data.shoppingLists, data.foodPicks)
+  );
   const total = $derived(data.expenses.reduce((s, e) => s + e.amount, 0));
   const mine = $derived(data.ledger.find((r) => r.id === data.session.member_id)!);
   const outstanding = $derived(data.ledger.reduce((s, e) => s + Math.max(0, e.net), 0));
@@ -354,9 +354,6 @@
     } else if (route.tab === 'home' && route.note) {
       key = `note:${route.note}`;
       selector = `[data-note-id="${route.note}"]`;
-    } else if (route.tab === 'polls' && route.poll) {
-      key = `poll:${route.poll}`;
-      selector = `[data-poll-id="${route.poll}"]`;
     }
     if (!key) {
       lastWorkspaceTarget = '';
@@ -748,9 +745,8 @@
   </div>
 {/snippet}
 
-{#snippet missingVotesBadge()}
-  {#if missingVotes}<span class="nav-count" aria-label="{missingVotes} to vote">{missingVotes}</span
-    >{/if}
+{#snippet pickBadge()}
+  {#if foodToPick}<span class="nav-dot" role="img" aria-label="Pick your food"></span>{/if}
 {/snippet}
 
 <div class="app-shell">
@@ -760,9 +756,7 @@
       <button class:active={tab === 'home'} onclick={() => setTab('home')}
         ><House size={16} />Home</button
       ><button class:active={tab === 'lists'} onclick={() => setTab('lists')}
-        ><ListChecks size={16} />Lists</button
-      ><button class:active={tab === 'polls'} onclick={() => setTab('polls')}
-        ><Vote size={16} />Polls{@render missingVotesBadge()}</button
+        ><ListChecks size={16} />Lists{@render pickBadge()}</button
       ><button class:active={tab === 'expenses'} onclick={() => setTab('expenses')}
         ><LayoutGrid size={16} />Expenses</button
       ><button class:active={tab === 'people'} onclick={() => setTab('people')}
@@ -949,19 +943,11 @@
             shoppingLists={data.shoppingLists}
             bringItems={data.bringItems}
             consumptionSlots={data.consumptionSlots}
+            foodPicks={data.foodPicks}
             {route}
             onRouteChange={updateRoute}
             onCopyUrl={copyUrl}
             onNotice={(text) => showNotice(text)}
-          />
-        {:else if tab === 'polls'}
-          <TripPolls
-            tripId={data.trip.id}
-            members={data.members}
-            currentMemberId={data.session.member_id}
-            polls={data.polls}
-            {highlightedTarget}
-            onCopyUrl={copyUrl}
           />
         {:else if tab === 'expenses'}
           <section class="expenses-section">
@@ -1318,9 +1304,7 @@
     <button class:active={tab === 'home'} onclick={() => setTab('home')}
       ><House size={18} /><span>Home</span></button
     ><button class:active={tab === 'lists'} onclick={() => setTab('lists')}
-      ><ListChecks size={18} /><span>Lists</span></button
-    ><button class:active={tab === 'polls'} onclick={() => setTab('polls')}
-      ><Vote size={18} /><span>Polls</span>{@render missingVotesBadge()}</button
+      ><ListChecks size={18} /><span>Lists</span>{@render pickBadge()}</button
     ><button class:active={tab === 'expenses'} onclick={() => setTab('expenses')}
       ><LayoutGrid size={18} /><span>Expenses</span></button
     ><button class:active={tab === 'people'} onclick={() => setTab('people')}

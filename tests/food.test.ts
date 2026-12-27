@@ -14,6 +14,7 @@ import {
   placedFood,
   portionTotals,
   shoppingRows,
+  trimPlaced,
   tripNeeds
 } from '../src/lib/food.ts';
 import {
@@ -22,24 +23,18 @@ import {
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  setShoppingListFood,
-  setShoppingListKind,
   tripLists
 } from '../src/lib/server/lists.ts';
 import {
-  addConsumptionEntry,
-  deleteConsumptionEntry,
-  deleteConsumptionSlot,
   forgetConsumptionMember,
   placeFood,
-  saveConsumptionSlot,
-  setConsumptionPortion,
   setFoodPick,
   setMeal,
   tripConsumption,
   tripPicks,
   type MealRef
 } from '../src/lib/server/consumption.ts';
+import { oldEntry, oldMeal } from './old-meals.ts';
 
 const DAYS = tripDays('2026-12-29', 5);
 const [TUE, WED, THU, , , SUN] = DAYS;
@@ -80,14 +75,14 @@ const at = (day: string, meal: MealRef['meal']): MealRef => ({ day, meal });
 test('a trip needs the meals that are in its table', () => {
   const db = createDb();
   assert.equal(tripNeeds(trip(db).table), 24);
-  for (const meal of ['breakfast', 'lunch', 'dinner', 'snacks', 'drinks'] as const)
+  for (const meal of ['breakfast', 'lunch', 'dinner', 'snacks'] as const)
     setMeal(db, 't1', { ...at(TUE, meal), on: false });
   setMeal(db, 't1', { ...at(SUN, 'lunch'), on: false });
   setMeal(db, 't1', { ...at(SUN, 'dinner'), on: false });
   assert.equal(tripNeeds(trip(db).table), 17);
   assert.deepEqual(
     trip(db).table[0].map((meal) => meal.on),
-    [false, false, false, false, false]
+    [false, false, false, false]
   );
   setMeal(db, 't1', { ...at(TUE, 'dinner'), on: true });
   assert.equal(tripNeeds(trip(db).table), 19);
@@ -100,15 +95,15 @@ test('a trip needs the meals that are in its table', () => {
   );
 });
 
-test('meals removed before this version stay removed, and snacks and drinks come with the rest', () => {
+test('meals removed before this version stay removed, and snacks come with the rest', () => {
   const db = createDb();
-  deleteConsumptionSlot(db, 't1', { day: TUE, default_title: 'Breakfast' });
-  for (const slot of tripConsumption(db, 't1'))
-    if (slot.day === SUN) deleteConsumptionSlot(db, 't1', { id: slot.id });
+  for (const day of DAYS.slice(0, -1))
+    for (const title of day === TUE ? ['Lunch', 'Dinner'] : ['Breakfast', 'Lunch', 'Dinner'])
+      oldMeal(db, 't1', { day, title });
   const { table } = trip(db);
   assert.deepEqual(
     [table[0], table[1], table[5]].map((day) => day.map((meal) => Number(meal.on)).join('')),
-    ['01111', '11111', '00000']
+    ['0111', '1111', '0000']
   );
 });
 
@@ -123,9 +118,9 @@ test('the table never holds more than someone picked', () => {
   placeFood(db, 't1', { ...mine, to: at(WED, 'dinner') });
   placeFood(db, 't1', { ...mine, to: at(THU, 'lunch') });
   assert.throws(() => placeFood(db, 't1', { ...mine, to: at(THU, 'dinner') }), /in a meal already/);
-  placeFood(db, 't1', { ...mine, from: at(THU, 'lunch'), to: at(THU, 'drinks') });
+  placeFood(db, 't1', { ...mine, from: at(THU, 'lunch'), to: at(THU, 'snacks') });
   assert.deepEqual(trip(db).where('m1'), {
-    placed: [`${WED} dinner ${soup} 1`, `${THU} drinks ${soup} 1`],
+    placed: [`${WED} dinner ${soup} 1`, `${THU} snacks ${soup} 1`],
     unplaced: {}
   });
   assert.throws(
@@ -174,7 +169,7 @@ test('meals with their own names show in the closest meal without being changed'
     'Late night snacks': 'snacks',
     'Новогодний стол': 'dinner',
     'Steak evening': 'dinner',
-    'Coca-Cola bar': 'drinks',
+    'Coca-Cola bar': null,
     Barbecue: null,
     Дорога: null
   };
@@ -183,17 +178,12 @@ test('meals with their own names show in the closest meal without being changed'
   const db = createDb();
   const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
   const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
-  const party = saveConsumptionSlot(db, 't1', {
-    day: THU,
-    title: 'Новогодний стол',
-    time: '23:00',
-    seed_defaults: true
-  });
-  const road = saveConsumptionSlot(db, 't1', { day: SUN, title: 'Дорога' });
-  for (const slot_id of [party, road]) {
-    const entry = addConsumptionEntry(db, 't1', { slot_id, item_id: soup, note: 'Hot' });
-    setConsumptionPortion(db, 't1', entry.id, 'm1', 1);
-  }
+  setMeal(db, 't1', { ...at(TUE, 'lunch'), on: true });
+  const party = oldMeal(db, 't1', { day: THU, title: 'Новогодний стол', time: '23:00' });
+  const road = oldMeal(db, 't1', { day: SUN, title: 'Дорога' });
+  for (const meal of [party, road])
+    oldEntry(db, 't1', { meal, itemId: soup, note: 'Hot', portions: { m1: 1 } });
+  db.prepare('INSERT INTO food_picks VALUES(?,?,?)').run(soup, 'm1', 2);
   const { where, table } = trip(db);
   assert.deepEqual(where('m1'), {
     placed: [`${THU} dinner ${soup} 1`],
@@ -227,17 +217,14 @@ test('meals with their own names show in the closest meal without being changed'
 
 test('portions set in meals before become picks once', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', is_food: true });
+  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
   const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
-  for (const day of [WED, THU]) {
-    const entry = addConsumptionEntry(db, 't1', {
-      day,
-      slot_title: 'Dinner',
-      seed_defaults: true,
-      item_id: soup
+  for (const day of [WED, THU])
+    oldEntry(db, 't1', {
+      meal: oldMeal(db, 't1', { day, title: 'Dinner' }),
+      itemId: soup,
+      portions: { m1: 1.5 }
     });
-    setConsumptionPortion(db, 't1', entry.id, 'm1', 1.5);
-  }
   // As it was before people could pick without choosing a meal.
   db.exec('DROP TABLE food_picks');
   migrateLists(db);
@@ -247,22 +234,37 @@ test('portions set in meals before become picks once', () => {
   assert.equal(tripPicks(db, 't1')[0].portions, 4);
 });
 
-test('setting portions inside a meal keeps the ones that have no meal', () => {
+test('several portions can be placed at once, and picks leave with the person', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', is_food: true });
+  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
   const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
-  setFoodPick(db, 't1', { item_id: soup, member_id: 'm1', portions: 2 });
-  const entry = addConsumptionEntry(db, 't1', {
-    day: WED,
-    slot_title: 'Dinner',
-    seed_defaults: true,
-    item_id: soup
+  const mine = { item_id: soup, member_id: 'm1' };
+  const lunch = at(WED, 'lunch');
+  const place = (move: Omit<Parameters<typeof placeFood>[2], 'item_id' | 'member_id'>) => () =>
+    placeFood(db, 't1', { ...mine, ...move });
+  assert.throws(place({ to: lunch }), /not picked yet/);
+  setFoodPick(db, 't1', { ...mine, portions: 3.5 });
+  place({ to: lunch, portions: 2 })();
+  assert.throws(place({ to: lunch, portions: 2 }), /Only 1.5 portions have no meal/);
+  assert.throws(place({ from: lunch, portions: 3 }), /Only 2 portions are in this meal/);
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${WED} lunch ${soup} 2`],
+    unplaced: { [soup]: 1.5 }
   });
-  assert.equal(setConsumptionPortion(db, 't1', entry.id, 'm1', 1).item_portions, 3);
-  assert.equal(setConsumptionPortion(db, 't1', entry.id, 'm1', 0).item_portions, 2);
-  setConsumptionPortion(db, 't1', entry.id, 'm1', 2);
-  deleteConsumptionEntry(db, 't1', entry.id);
-  assert.equal(tripPicks(db, 't1')[0].portions, 2);
+  place({ to: lunch, portions: 2, pick: true })();
+  assert.equal(tripPicks(db, 't1')[0].portions, 4);
+  assert.throws(place({ to: lunch }), /in a meal already/);
+  place({ from: lunch, to: at(THU, 'dinner'), portions: 3 })();
+  place({ from: lunch, portions: 1 })();
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${THU} dinner ${soup} 3`],
+    unplaced: { [soup]: 1 }
+  });
+  assert.throws(
+    () => placeFood(db, 't1', { ...mine, member_id: 'x1', to: lunch }),
+    /Choose someone on this trip/
+  );
+  assert.throws(() => setFoodPick(db, 't1', { ...mine, portions: -1 }), /zero or a positive/);
   forgetConsumptionMember(db, 'm1');
   assert.deepEqual(tripPicks(db, 't1'), []);
 });
@@ -308,18 +310,21 @@ test('a list says what its food counts as', () => {
     ['meal', 'meal', 'snack', 'snack', 'drink', 'drink', 'meal']
   );
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Напитки', is_food: true });
-  const kind = () => tripLists(db, 't1').shoppingLists[0];
-  assert.equal(kind().kind, 'drink');
-  setShoppingListKind(db, 't1', list, 'other');
-  assert.deepEqual([kind().kind, kind().is_food], ['other', false]);
-  setShoppingListFood(db, 't1', list, true);
-  assert.deepEqual([kind().kind, kind().is_food], ['drink', true]);
-  setShoppingListKind(db, 't1', list, 'meal');
-  saveShoppingList(db, 't1', { id: list, name: 'Супы' });
-  assert.equal(kind().kind, 'meal');
-  setShoppingListFood(db, 't1', list, false);
-  assert.equal(kind().kind, 'other');
+  const list = saveShoppingList(db, 't1', { name: 'Напитки', kind: 'other' });
+  const kind = () => {
+    const { kind, is_food } = tripLists(db, 't1').shoppingLists[0];
+    return [kind, is_food];
+  };
+  // As it was before lists had a kind.
+  db.exec("UPDATE shopping_lists SET kind='', is_food=1");
+  assert.deepEqual(kind(), ['drink', true]);
+  db.exec('UPDATE shopping_lists SET is_food=0');
+  assert.deepEqual(kind(), ['other', false]);
+  saveShoppingList(db, 't1', { id: list, name: 'Супы', kind: 'snack' });
+  assert.deepEqual(kind(), ['snack', true]);
+  saveShoppingList(db, 't1', { id: list, name: 'Напитки' });
+  assert.deepEqual(kind(), ['snack', true]);
+  assert.throws(() => saveShoppingList(db, 't2', { id: list, name: 'Супы' }), /List not found/);
 });
 
 test('the shopping list has one row per ingredient', () => {
@@ -373,22 +378,78 @@ test('the shopping list has one row per ingredient', () => {
     ]
   );
 
+  const row = (name: string) => rows().find((entry) => entry.name.trim().toLowerCase() === name)!;
   const cross = (sub_ids: string[], state: 'open' | 'bought' | 'skipped') =>
     crossOff(db, 't1', { item_ids: [], sub_ids, state, member_id: 'm2' });
   cross([milk.id, milk2.id], 'bought');
-  assert.deepEqual([rows()[0].state, rows()[0].by], ['bought', ['m2']]);
+  assert.deepEqual([row('молоко').state, row('молоко').by], ['bought', ['m2']]);
   assert.equal(trip(db).lists[0].items.find((item) => item.id === porridge)?.bought, true);
   // Editing the recipe keeps what was crossed off.
   saveShoppingSubItems(db, 't1', porridge, [
     { id: milk2.id, title: 'Молоко', amount: 0.3, unit: 'л' }
   ]);
-  assert.equal(rows()[0].state, 'bought');
+  assert.equal(row('молоко').state, 'bought');
   cross([milk.id, milk2.id], 'skipped');
-  assert.equal(rows()[0].state, 'skipped');
+  assert.equal(row('молоко').state, 'skipped');
   cross([milk.id, milk2.id], 'open');
-  assert.deepEqual([rows()[0].state, rows()[0].by], ['open', []]);
+  assert.deepEqual([row('молоко').state, row('молоко').by], ['open', []]);
   crossOff(db, 't1', { item_ids: [bread], sub_ids: [], state: 'bought', member_id: 'm1' });
-  assert.equal(rows()[2].state, 'bought');
+  assert.equal(row('хлеб').state, 'bought');
+});
+
+test('spellings of one unit add up and the text people wrote stays', () => {
+  const db = createDb();
+  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const dish = (title: string, unit: string, subs: [string, number, string][], serves?: number) => {
+    const id = saveShoppingItem(db, 't1', { list_id: main, title, unit, serves });
+    saveShoppingSubItems(
+      db,
+      't1',
+      id,
+      subs.map(([title, amount, unit]) => ({ title, amount, unit }))
+    );
+    setFoodPick(db, 't1', { item_id: id, member_id: 'm1', portions: 10 });
+    return id;
+  };
+  const batch = dish('Блины', 'замес', [
+    ['Яйца', 3, 'шт.'],
+    ['Укроп', 1, 'по вкусу'],
+    ['Масло', 1, 'Ст. л.']
+  ]);
+  dish('Салат', 'порций', [
+    ['Яйца', 0.5, 'штук'],
+    ['укроп', 1, 'По вкусу'],
+    ['Чеснок', 0.5, 'зубчика'],
+    ['Икра', 1, 'крошечка']
+  ]);
+  const amounts = () => {
+    const { lists, food } = trip(db);
+    const rows = shoppingRows(lists, portionTotals(food.filter((one) => !one.guess)));
+    return Object.fromEntries(rows.map((row) => [row.name, row.amount]));
+  };
+  assert.deepEqual(amounts(), {
+    Яйца: '35 шт.',
+    Укроп: 'по вкусу',
+    Масло: '10 Ст. л.',
+    Чеснок: '5 зубчика',
+    Икра: '10 крошечка'
+  });
+
+  // A dish measured in batches asks how many portions one makes.
+  const item = (id: string) => trip(db).lists[0].items.find((entry) => entry.id === id)!;
+  assert.deepEqual(
+    trip(db).lists[0].items.map((entry) => entry.batch),
+    [true, false]
+  );
+  saveShoppingItem(db, 't1', {
+    id: batch,
+    list_id: main,
+    title: 'Блины',
+    unit: 'замес',
+    serves: 5
+  });
+  assert.deepEqual([item(batch).batch, item(batch).serves, item(batch).unit], [false, 5, 'замес']);
+  assert.equal(amounts()['Яйца'], '11 шт.');
 });
 
 test('food gets an emoji from its name until someone chooses one', () => {
@@ -400,4 +461,69 @@ test('food gets an emoji from its name until someone chooses one', () => {
   assert.equal(parseEmoji(' 👨‍🍳 soup'), '👨‍🍳');
   assert.equal(parseEmoji('🇨🇿🍕'), '🇨🇿');
   assert.throws(() => parseEmoji('soup'), /emoji/);
+});
+
+test('nobody is stopped from picking many portions', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const mine = { item_id: soup, member_id: 'm1' };
+  assert.equal(setFoodPick(db, 't1', { ...mine, portions: 1250 }).portions, 1250);
+  placeFood(db, 't1', { ...mine, to: at(THU, 'dinner'), pick: true });
+  assert.deepEqual(trip(db).where('m1').unplaced, { [soup]: 1249 });
+  setMeal(db, 't1', { ...at(THU, 'dinner'), needs: 120 });
+  assert.equal(tripNeeds(trip(db).table), 142);
+  assert.throws(() => setFoodPick(db, 't1', { ...mine, portions: 1_000_000 }), /portions/);
+  assert.equal(trip(db).lists[0].items[0].portions, 1250);
+});
+
+test('only capitals are ignored when names are compared', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Home', kind: 'other' });
+  const names = [
+    ...['Coca-Cola Zero', 'coca-cola zero', 'Coca Cola Zero', 'Кока-кола зеро', 'Zero Coca-Cola'],
+    ...['Coca-Cola', 'Яйца', 'Яйцо', 'Мёд', 'Мед']
+  ];
+  for (const title of names) saveShoppingItem(db, 't1', { list_id: list, title, unit: '' });
+  const rows = shoppingRows(tripLists(db, 't1').shoppingLists, new Map());
+  assert.deepEqual(rows.map((row) => row.uses.length).sort(), [1, 1, 1, 1, 1, 1, 1, 1, 2]);
+  assert.deepEqual(
+    rows.find((row) => row.uses.length === 2)!.uses.map((use) => use.title),
+    ['Coca-Cola Zero', 'coca-cola zero']
+  );
+});
+
+test('picked food waits to be placed, and fewer portions take the unplaced and latest ones', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const mine = { item_id: soup, member_id: 'm1' };
+  // A breakfast that was made last is still the first meal of its day.
+  setMeal(db, 't1', { ...at(THU, 'lunch'), on: true });
+  db.prepare("DELETE FROM consumption_slots WHERE day=? AND title='Breakfast'").run(THU);
+  setMeal(db, 't1', { ...at(THU, 'breakfast'), on: true });
+  setFoodPick(db, 't1', { ...mine, portions: 3 });
+  placeFood(db, 't1', { ...mine, to: at(WED, 'dinner') });
+  placeFood(db, 't1', { ...mine, to: at(THU, 'breakfast') });
+  placeFood(db, 't1', { ...mine, to: at(THU, 'dinner') });
+  const all = [WED, THU, THU].map(
+    (day, index) => `${day} ${index === 1 ? 'breakfast' : 'dinner'} ${soup} 1`
+  );
+  setFoodPick(db, 't1', { ...mine, portions: 5 });
+  assert.deepEqual(trip(db).where('m1'), { placed: all, unplaced: { [soup]: 2 } });
+  setFoodPick(db, 't1', { ...mine, portions: 3 });
+  assert.deepEqual(trip(db).where('m1'), { placed: all, unplaced: {} });
+  const shown = trimPlaced(DAYS, tripConsumption(db, 't1'), {
+    itemId: soup,
+    memberId: 'm1',
+    picked: 2
+  });
+  setFoodPick(db, 't1', { ...mine, portions: 2 });
+  assert.deepEqual(trip(db).where('m1').placed, all.slice(0, 2));
+  // The page shows the same before the server answers.
+  const [person] = everyonesFood(['m1'], tripPicks(db, 't1'), trip(db).kinds);
+  assert.deepEqual(
+    placedFood(person, mealTable(DAYS, shown)).placed.map(({ day, meal }) => `${day} ${meal}`),
+    all.slice(0, 2).map((spot) => spot.split(' ').slice(0, 2).join(' '))
+  );
 });
