@@ -2,6 +2,7 @@ import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db, id, tripData } from '#lib/server/db.ts';
 import { tripNights } from '#lib/dates.ts';
+import { parseFoodKind, parseMeal } from '#lib/food.ts';
 import { sanitizeTripRedirect } from '#lib/trip-url.ts';
 import {
   getSession,
@@ -31,10 +32,12 @@ import { amountInput, convertInput, exchangeRates } from '#lib/server/exchange-r
 import {
   addBringItems,
   claimBringItem,
+  crossOff,
   deleteBringItem,
   deleteShoppingItem,
   deleteShoppingList,
   parseBringCount,
+  parseCrossedState,
   parseItemAmount,
   parseReorderIds,
   parseShoppingSubItems,
@@ -48,6 +51,7 @@ import {
   saveShoppingSubItems,
   setShoppingItemOwner,
   setShoppingListFood,
+  setShoppingListKind,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
@@ -61,8 +65,12 @@ import {
   forgetConsumptionMember,
   moveConsumptionEntry,
   parsePortionCount,
+  parseSlotDay,
+  placeFood,
   saveConsumptionSlot,
   setConsumptionPortion,
+  setFoodPick,
+  setMeal,
   updateConsumptionEntryNote
 } from '#lib/server/consumption.ts';
 import {
@@ -523,7 +531,8 @@ export const actions: Actions = {
     const listId = saveShoppingList(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
       name: text(f, 'name', 40),
-      ...(f.has('is_food') ? { is_food: f.get('is_food') === 'true' } : {})
+      ...(f.has('is_food') ? { is_food: f.get('is_food') === 'true' } : {}),
+      ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {})
     });
     return { success: true, id: listId };
   }),
@@ -532,6 +541,10 @@ export const actions: Actions = {
     const isFood = f.get('is_food') === 'true';
     setShoppingListFood(db, s.trip_id, text(f, 'id'), isFood);
     return { success: true, is_food: isFood };
+  }),
+  shoppingListKind: wrap((event, f) => {
+    const s = requireSession(event);
+    setShoppingListKind(db, s.trip_id, text(f, 'id'), parseFoodKind(f.get('kind')));
   }),
   deleteShoppingList: wrap((event, f) => {
     const s = requireSession(event);
@@ -573,7 +586,9 @@ export const actions: Actions = {
         unit: String(f.get('unit') || '')
           .trim()
           .slice(0, 20),
-        owner_id: ownerId
+        owner_id: ownerId,
+        ...(f.has('emoji') ? { emoji: String(f.get('emoji') || '') } : {}),
+        ...(f.has('serves') ? { serves: parseItemAmount(f.get('serves')) } : {})
       });
       const subItems =
         subItemsInput !== undefined
@@ -701,6 +716,51 @@ export const actions: Actions = {
     );
     return { success: true, ...updated };
   }),
+  foodPick: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
+    if (!memberId) error(403, 'Join this trip first.');
+    const pick = setFoodPick(db, s.trip_id, {
+      item_id: text(f, 'item_id'),
+      member_id: memberId,
+      portions: parsePortionCount(f.get('portions'))
+    });
+    return { success: true, ...pick };
+  }),
+  placeFood: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
+    if (!memberId) error(403, 'Join this trip first.');
+    const meal = (side: 'from' | 'to') =>
+      f.has(`${side}_meal`)
+        ? { day: parseSlotDay(f.get(`${side}_day`)), meal: parseMeal(f.get(`${side}_meal`)) }
+        : undefined;
+    placeFood(db, s.trip_id, {
+      item_id: text(f, 'item_id'),
+      member_id: memberId,
+      from: meal('from'),
+      to: meal('to'),
+      pick: f.get('pick') === 'true'
+    });
+  }),
+  setMeal: wrap((event, f) => {
+    const s = requireSession(event);
+    setMeal(db, s.trip_id, {
+      day: parseSlotDay(f.get('day')),
+      meal: parseMeal(f.get('meal')),
+      ...(f.has('on') ? { on: f.get('on') === 'true' } : {}),
+      ...(f.has('needs') ? { needs: parsePortionCount(f.get('needs')) } : {})
+    });
+  }),
+  crossOff: wrap((event, f) => {
+    const s = requireSession(event);
+    crossOff(db, s.trip_id, {
+      item_ids: parseReorderIds(f.get('item_ids') || '[]'),
+      sub_ids: parseReorderIds(f.get('sub_ids') || '[]'),
+      state: parseCrossedState(f.get('state')),
+      member_id: s.member_id
+    });
+  }),
   shoppingItemOwner: wrap((event, f) => {
     const s = requireSession(event);
     const ownerId = String(f.get('owner_id') || '').trim() || null;
@@ -723,13 +783,13 @@ export const actions: Actions = {
     const s = requireSession(event);
     const rawBought = f.get('bought');
     const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
-    toggleShoppingItem(db, s.trip_id, text(f, 'id'), bought);
+    toggleShoppingItem(db, s.trip_id, text(f, 'id'), bought, s.member_id);
   }),
   toggleShoppingSubItem: wrap((event, f) => {
     const s = requireSession(event);
     const rawBought = f.get('bought');
     const bought = rawBought === 'true' ? true : rawBought === 'false' ? false : undefined;
-    toggleShoppingSubItem(db, s.trip_id, text(f, 'id'), bought);
+    toggleShoppingSubItem(db, s.trip_id, text(f, 'id'), bought, s.member_id);
   }),
   deleteShoppingItem: wrap((event, f) => {
     const s = requireSession(event);

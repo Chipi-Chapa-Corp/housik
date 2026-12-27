@@ -67,6 +67,13 @@ export type ViewerItem = {
   width?: number;
   height?: number;
 };
+export type FoodKind = 'meal' | 'snack' | 'drink' | 'other';
+/** How many portions of a food someone wants on the trip, whether or not it has a meal yet. */
+export type FoodPick = {
+  item_id: string;
+  member_id: string;
+  portions: number;
+};
 export type ShoppingSubItem = {
   id: string;
   item_id: string;
@@ -74,6 +81,9 @@ export type ShoppingSubItem = {
   amount: number;
   unit: string;
   bought: boolean;
+  /** Crossed off without buying it. */
+  skipped: boolean;
+  bought_by: string | null;
 };
 export type ShoppingItem = {
   id: string;
@@ -85,7 +95,13 @@ export type ShoppingItem = {
   portion_size: number;
   scheduled: boolean;
   owner_id: string | null;
+  kind: FoodKind;
+  emoji: string;
+  /** Ingredients are for this many portions. */
+  serves: number;
   bought: boolean;
+  skipped: boolean;
+  bought_by: string | null;
   sub_items: ShoppingSubItem[];
 };
 export type ConsumptionPortion = {
@@ -106,6 +122,10 @@ export type ConsumptionSlot = {
   day: string;
   title: string;
   time: string;
+  /** Portions each person eats in this meal, or null for the usual amount. */
+  needs: number | null;
+  /** Turned off for everyone. Its food waits for another meal. */
+  off: boolean;
   entries: ConsumptionEntry[];
 };
 export type ShoppingList = {
@@ -113,6 +133,8 @@ export type ShoppingList = {
   trip_id: string;
   name: string;
   is_food: boolean;
+  /** What everything in the list counts as. */
+  kind: FoodKind;
   items: ShoppingItem[];
 };
 export type BringItem = {

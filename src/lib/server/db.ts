@@ -12,7 +12,7 @@ import { migrateTripLocation } from './trip-location';
 import { migrateTelegramAuth } from './telegram-auth';
 import { avatarUrl, migrateAvatars } from './avatars';
 import { migrateLists, tripLists } from './lists';
-import { migrateConsumption, tripConsumption } from './consumption';
+import { migrateConsumption, tripConsumption, tripPicks } from './consumption';
 import { migrateNotes, tripNotes } from './notes';
 import { migrateShortIds } from './short-ids';
 import { migratePolls, tripPolls } from './polls';
@@ -229,6 +229,7 @@ export function tripData(tripId: string) {
     shoppingLists,
     bringItems,
     consumptionSlots: tripConsumption(db, tripId),
+    foodPicks: tripPicks(db, tripId),
     notes: tripNotes(db, tripId),
     polls: tripPolls(db, tripId)
   };
