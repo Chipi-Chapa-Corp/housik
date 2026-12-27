@@ -16,7 +16,9 @@ const TABLES = [
   'expenses',
   'payments',
   'polls',
-  'poll_options'
+  'poll_options',
+  'consumption_slots',
+  'consumption_entries'
 ];
 
 test('short IDs number existing rows once, then stay with their row forever', () => {

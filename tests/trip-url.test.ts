@@ -41,13 +41,14 @@ test('lists, specific shopping lists, recipes/items, and views round-trip', () =
     '/trip/trip-1?tab=lists&list=groceries&item=salad'
   );
   assert.equal(
-    roundTrip({ list: 'groceries', item: 'salad', itemView: 'portions' }).href,
-    '/trip/trip-1?tab=lists&list=groceries&item=salad&view=portions'
-  );
-  assert.equal(
     roundTrip({ list: 'groceries', item: 'salad', itemView: 'edit' }).href,
     '/trip/trip-1?tab=lists&list=groceries&item=salad&view=edit'
   );
+  assert.equal(
+    roundTrip({ tab: 'lists', mode: 'consumption' }).href,
+    '/trip/trip-1?tab=lists&mode=consumption'
+  );
+  assert.equal(roundTrip({ mode: 'consumption' }).href, '/trip/trip-1?tab=lists&mode=consumption');
   assert.equal(
     roundTrip({ tab: 'lists', hideBought: true }).href,
     '/trip/trip-1?tab=lists&bought=hide'

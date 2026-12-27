@@ -24,9 +24,14 @@ import {
   toggleShoppingItem,
   toggleShoppingSubItem,
   tripLists,
-  updateShoppingItemPortions,
+  updateShoppingItemSpec,
   updateShoppingSubItemQuantity
 } from '../src/lib/server/lists.ts';
+import {
+  addConsumptionEntry,
+  saveConsumptionSlot,
+  setConsumptionPortion
+} from '../src/lib/server/consumption.ts';
 
 function createDb() {
   const db = new Database(':memory:');
@@ -55,30 +60,37 @@ test('shopping lists, numeric quantities, units, and bought sorting work end to 
   const milk = saveShoppingItem(db, 't1', {
     list_id: groceries,
     title: 'Oat milk',
-    amount: 2,
+    portion_size: 0.5,
     unit: 'L'
   });
   const bread = saveShoppingItem(db, 't1', {
     list_id: groceries,
     title: 'Bread',
-    amount: 1,
     unit: ''
   });
 
+  // Items outside consumption have 0 portions and scheduled=false.
+  let loaded = tripLists(db, 't1');
+  assert.equal(loaded.shoppingLists[0].items[0].portions, 0);
+  assert.equal(loaded.shoppingLists[0].items[0].scheduled, false);
+  assert.equal(loaded.shoppingLists[0].items[0].amount, 0);
+
+  // Place milk in consumption and record member portions -> sums drive shopping list portions.
+  const slot = saveConsumptionSlot(db, 't1', { day: '2026-11-20', title: 'Breakfast' });
+  const milkEntry = addConsumptionEntry(db, 't1', { slot_id: slot, item_id: milk });
+  setConsumptionPortion(db, 't1', milkEntry.id, 'm1', 3);
+  setConsumptionPortion(db, 't1', milkEntry.id, 'm2', 4);
+
   toggleShoppingItem(db, 't1', milk, true);
-  updateShoppingItemPortions(db, 't1', milk, { portions: 7, portion_size: 0.5, unit: 'L' });
+  updateShoppingItemSpec(db, 't1', milk, { portion_size: 0.5, unit: 'L' });
 
   assert.throws(() => toggleShoppingItem(db, 't2', milk), /Item not found/);
   assert.throws(
-    () => updateShoppingItemPortions(db, 't1', milk, { portions: 0 }),
-    /greater than zero/
-  );
-  assert.throws(
-    () => updateShoppingItemPortions(db, 't1', milk, { portion_size: 0 }),
+    () => updateShoppingItemSpec(db, 't1', milk, { portion_size: 0 }),
     /greater than zero/
   );
 
-  let loaded = tripLists(db, 't1');
+  loaded = tripLists(db, 't1');
   assert.equal(loaded.shoppingLists.length, 2);
   assert.equal(loaded.shoppingLists[0].name, 'Food');
   assert.deepEqual(
@@ -86,6 +98,7 @@ test('shopping lists, numeric quantities, units, and bought sorting work end to 
     [bread, milk]
   );
   assert.equal(loaded.shoppingLists[0].items[1].bought, true);
+  assert.equal(loaded.shoppingLists[0].items[1].scheduled, true);
   assert.equal(loaded.shoppingLists[0].items[1].portions, 7);
   assert.equal(loaded.shoppingLists[0].items[1].portion_size, 0.5);
   assert.equal(loaded.shoppingLists[0].items[1].amount, 3.5);
@@ -95,14 +108,13 @@ test('shopping lists, numeric quantities, units, and bought sorting work end to 
     id: milk,
     list_id: drinks,
     title: 'Oat milk',
-    portions: 4,
     portion_size: 1,
     unit: 'bottles'
   });
   loaded = tripLists(db, 't1');
   assert.equal(loaded.shoppingLists[0].items.length, 1);
-  assert.equal(loaded.shoppingLists[1].items[0].portions, 4);
-  assert.equal(loaded.shoppingLists[1].items[0].amount, 4);
+  assert.equal(loaded.shoppingLists[1].items[0].portions, 7);
+  assert.equal(loaded.shoppingLists[1].items[0].amount, 7);
   assert.equal(loaded.shoppingLists[1].items[0].unit, 'bottles');
 
   deleteShoppingItem(db, 't1', milk);
@@ -128,11 +140,17 @@ INSERT INTO shopping_items VALUES ('i1','t1','l1','Tofu','400 g',0),('i2','t1','
   migrateLists(db);
   const loaded = tripLists(db, 't1').shoppingLists[0].items;
   assert.deepEqual(
-    loaded.map(({ title, amount, unit }) => ({ title, amount, unit })),
+    loaded.map(({ title, portions, amount, unit, scheduled }) => ({
+      title,
+      portions,
+      amount,
+      unit,
+      scheduled
+    })),
     [
-      { title: 'Tofu', amount: 400, unit: 'g' },
-      { title: 'Milk', amount: 1.5, unit: 'L' },
-      { title: 'Bread', amount: 1, unit: '' }
+      { title: 'Tofu', portions: 0, amount: 0, unit: 'g', scheduled: false },
+      { title: 'Milk', portions: 0, amount: 0, unit: 'L', scheduled: false },
+      { title: 'Bread', portions: 0, amount: 0, unit: '', scheduled: false }
     ]
   );
 });
@@ -170,7 +188,7 @@ test('bring items support claiming, toggling, sorting done last, and member dele
   saveShoppingItem(db, 't1', {
     list_id: food,
     title: 'Tofu',
-    amount: 400,
+    portion_size: 400,
     unit: 'g'
   });
 
@@ -224,7 +242,6 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
   const salad = saveShoppingItem(db, 't1', {
     list_id: food,
     title: 'Caesar salad',
-    amount: 2,
     unit: ''
   });
 
@@ -290,17 +307,20 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
   assert.equal(subCount.n, 0);
 });
 
-test('shopping item portions, per-portion size, and dish owner work and cascade on member deletion', () => {
+test('shopping item per-portion size, consumption-derived portions, and dish owner work and cascade on member deletion', () => {
   const db = createDb();
   const food = saveShoppingList(db, 't1', { name: 'Food' });
   const lasagna = saveShoppingItem(db, 't1', {
     list_id: food,
     title: 'Lasagna',
-    portions: 3,
     portion_size: 2,
     unit: 'portions',
     owner_id: 'm1'
   });
+  const dinner = saveConsumptionSlot(db, 't1', { day: '2026-11-20', title: 'Dinner' });
+  const entry = addConsumptionEntry(db, 't1', { slot_id: dinner, item_id: lasagna });
+  setConsumptionPortion(db, 't1', entry.id, 'm1', 1);
+  setConsumptionPortion(db, 't1', entry.id, 'm2', 2);
 
   let item = tripLists(db, 't1').shoppingLists[0].items[0];
   assert.equal(item.portions, 3);
@@ -308,31 +328,33 @@ test('shopping item portions, per-portion size, and dish owner work and cascade 
   assert.equal(item.amount, 6);
   assert.equal(item.owner_id, 'm1');
 
-  const updated = updateShoppingItemPortions(db, 't1', lasagna, {
-    portions: 4,
+  const updated = updateShoppingItemSpec(db, 't1', lasagna, {
     portion_size: 0.5,
     unit: 'trays'
   });
-  assert.deepEqual(updated, { portions: 4, portion_size: 0.5, amount: 2, unit: 'trays' });
+  assert.deepEqual(updated, { portions: 3, portion_size: 0.5, amount: 1.5, unit: 'trays' });
 
   setShoppingItemOwner(db, 't1', lasagna, 'm2');
   item = tripLists(db, 't1').shoppingLists[0].items[0];
   assert.equal(item.owner_id, 'm2');
-  assert.equal(item.amount, 2);
+  assert.equal(item.amount, 1.5);
 
   assert.throws(() => setShoppingItemOwner(db, 't1', lasagna, 'm3'), /Choose someone/);
   assert.throws(() => setShoppingItemOwner(db, 't2', lasagna, 'm3'), /Item not found/);
 
+  // Deleting m2 removes both dish owner and m2's 2 consumption portions (leaving m1's 1).
   db.prepare('DELETE FROM members WHERE id=?').run('m2');
   item = tripLists(db, 't1').shoppingLists[0].items[0];
   assert.equal(item.owner_id, null);
+  assert.equal(item.portions, 1);
+  assert.equal(item.amount, 0.5);
 
   setShoppingItemOwner(db, 't1', lasagna, 'm1');
   setShoppingItemOwner(db, 't1', lasagna, null);
   assert.equal(tripLists(db, 't1').shoppingLists[0].items[0].owner_id, null);
 });
 
-test('legacy shopping_item_portions table migrates cleanly to single portions count and drops per-user table', () => {
+test('legacy shopping_item_portions table migrates cleanly and drops per-user table', () => {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   db.exec(`
@@ -380,23 +402,24 @@ INSERT INTO shopping_item_portions VALUES ('i1','m1',1),('i1','m2',2);
 
   const items = tripLists(db, 't1').shoppingLists[0].items;
   assert.deepEqual(
-    items.map(({ id, portions, portion_size, amount, owner_id }) => ({
+    items.map(({ id, portions, portion_size, amount, scheduled, owner_id }) => ({
       id,
       portions,
       portion_size,
       amount,
+      scheduled,
       owner_id
     })),
     [
-      { id: 'i1', portions: 3, portion_size: 2, amount: 6, owner_id: null },
-      { id: 'i2', portions: 6, portion_size: 1, amount: 6, owner_id: null },
-      { id: 'i3', portions: 7, portion_size: 0.5, amount: 3.5, owner_id: null },
-      { id: 'i4', portions: 0, portion_size: 2, amount: 0, owner_id: null }
+      { id: 'i1', portions: 0, portion_size: 2, amount: 0, scheduled: false, owner_id: null },
+      { id: 'i2', portions: 0, portion_size: 1, amount: 0, scheduled: false, owner_id: null },
+      { id: 'i3', portions: 0, portion_size: 0.5, amount: 0, scheduled: false, owner_id: null },
+      { id: 'i4', portions: 0, portion_size: 2, amount: 0, scheduled: false, owner_id: null }
     ]
   );
 });
 
-test('legacy shopping_items CHECK(amount > 0) migrates cleanly with portions and owner_id', () => {
+test('legacy shopping_items CHECK(amount > 0) migrates cleanly with consumption tables and owner_id', () => {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   db.exec(`
@@ -444,13 +467,16 @@ INSERT INTO shopping_sub_items VALUES ('s1','t1','i2','Pasta',50,'g',0);
   assert.deepEqual(
     items.map((item) => [item.id, item.portions, item.portion_size, item.amount, item.owner_id]),
     [
-      ['i1', 1, 1, 1, null],
-      ['i2', 5, 1, 5, null]
+      ['i1', 0, 1, 0, null],
+      ['i2', 0, 1, 0, null]
     ]
   );
   assert.equal(items[1].sub_items.length, 1);
 
-  updateShoppingItemPortions(db, 't1', 'i2', { portions: 2, portion_size: 250, unit: 'g' });
+  const slot = saveConsumptionSlot(db, 't1', { day: '2026-11-20', title: 'Dinner' });
+  const entry = addConsumptionEntry(db, 't1', { slot_id: slot, item_id: 'i2' });
+  setConsumptionPortion(db, 't1', entry.id, 'm1', 2);
+  updateShoppingItemSpec(db, 't1', 'i2', { portion_size: 250, unit: 'g' });
   setShoppingItemOwner(db, 't1', 'i2', 'm1');
   const updated = tripLists(db, 't1').shoppingLists[0].items[1];
   assert.equal(updated.portions, 2);
@@ -468,19 +494,17 @@ test('reordering shopping items, ingredients, and bring items persists order and
   const otherItem = saveShoppingItem(db, 't2', {
     list_id: otherList,
     title: 'Foreign',
-    amount: 1,
     unit: ''
   });
 
   const a = saveShoppingItem(db, 't1', {
     list_id: groceries,
     title: 'Apples',
-    amount: 1,
     unit: ''
   });
-  const b = saveShoppingItem(db, 't1', { list_id: groceries, title: 'Bread', amount: 1, unit: '' });
-  const c = saveShoppingItem(db, 't1', { list_id: groceries, title: 'Salad', amount: 1, unit: '' });
-  const d = saveShoppingItem(db, 't1', { list_id: drinks, title: 'Juice', amount: 1, unit: '' });
+  const b = saveShoppingItem(db, 't1', { list_id: groceries, title: 'Bread', unit: '' });
+  const c = saveShoppingItem(db, 't1', { list_id: groceries, title: 'Salad', unit: '' });
+  const d = saveShoppingItem(db, 't1', { list_id: drinks, title: 'Juice', unit: '' });
 
   reorderShoppingItems(db, 't1', groceries, [c, a, otherItem, b]);
   let loaded = tripLists(db, 't1');

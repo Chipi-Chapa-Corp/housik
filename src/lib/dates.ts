@@ -20,3 +20,11 @@ export function tripNights(arrival: string, departure: string) {
   if (nights > 365) throw new Error('Trips can be at most 365 nights.');
   return nights;
 }
+
+export function tripDays(arrival: string, nights: number): string[] {
+  const startMs = Date.parse(validDate(arrival));
+  const count = Math.max(1, Math.min(366, Math.floor(nights) + 1));
+  return Array.from({ length: count }, (_, index) =>
+    new Date(startMs + index * day).toISOString().slice(0, 10)
+  );
+}

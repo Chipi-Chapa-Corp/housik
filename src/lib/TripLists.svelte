@@ -25,16 +25,19 @@
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
+  import TripConsumption from '#lib/TripConsumption.svelte';
   import { postAction as sendAction } from '#lib/post-action.ts';
   import { slidePill } from '#lib/slide-pill.ts';
   import {
     buildTripUrl,
+    LIST_MODES,
     type BringFilter,
     type ListMode,
     type TripRouteState
   } from '#lib/trip-url.ts';
   import type {
     BringItem,
+    ConsumptionSlot,
     Member,
     ShoppingItem,
     ShoppingList,
@@ -77,28 +80,44 @@
 
   let {
     tripId,
+    tripStart,
+    tripNights,
     members,
     currentMemberId,
     shoppingLists,
     bringItems,
+    consumptionSlots,
     route,
     onRouteChange,
     onCopyUrl,
     onNotice
   }: {
     tripId: string;
+    tripStart: string;
+    tripNights: number;
     members: Member[];
     currentMemberId: string | null;
     shoppingLists: ShoppingList[];
     bringItems: BringItem[];
+    consumptionSlots: ConsumptionSlot[];
     route: TripRouteState;
     onRouteChange: (patch: Partial<TripRouteState>, options?: { replace?: boolean }) => void;
     onCopyUrl: (href: string, toastText?: string) => Promise<boolean>;
     onNotice: (text: string) => void;
   } = $props();
 
-  let localLists = $state<ShoppingList[]>([]);
-  let localBring = $state<BringItem[]>([]);
+  let localLists = $state<ShoppingList[]>(
+    untrack(() =>
+      shoppingLists.map((list) => ({
+        ...list,
+        items: list.items.map((item) => ({
+          ...item,
+          sub_items: item.sub_items.map((sub) => ({ ...sub }))
+        }))
+      }))
+    )
+  );
+  let localBring = $state<BringItem[]>(untrack(() => bringItems.map((item) => ({ ...item }))));
   let inFlight = 0;
 
   $effect(() => {
@@ -126,22 +145,20 @@
   $effect(() => {
     const next = route.mode;
     if (next !== prevMode) {
-      modeDir = next === 'bring' ? 'next' : 'prev';
+      modeDir = LIST_MODES.indexOf(next) > LIST_MODES.indexOf(prevMode) ? 'next' : 'prev';
       prevMode = next;
       error = '';
       closeMenu();
-      hidePortionsPopover();
       closeOwnerPicker();
     }
   });
 
   function setMode(next: ListMode) {
     if (next === mode) return;
-    modeDir = next === 'bring' ? 'next' : 'prev';
+    modeDir = LIST_MODES.indexOf(next) > LIST_MODES.indexOf(prevMode) ? 'next' : 'prev';
     prevMode = next;
     error = '';
     closeMenu();
-    hidePortionsPopover();
     closeOwnerPicker();
     onRouteChange({
       tab: 'lists',
@@ -159,7 +176,6 @@
 
   function setBuyFilter(nextList: string) {
     closeMenu();
-    hidePortionsPopover();
     closeOwnerPicker();
     onRouteChange({
       tab: 'lists',
@@ -222,8 +238,6 @@
   let inlineSubAmountInput = $state<HTMLInputElement | null>(null);
 
   let collapsedIds = $state<Record<string, boolean>>({});
-  let bumpedItemId = $state('');
-  let bumpTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightedKey = $state('');
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let lastHandledTarget = '';
@@ -240,7 +254,6 @@
     });
   }
 
-  let draftEditPortions = $state('1');
   let draftEditPortionSize = $state('1');
   let draftEditOwnerId = $state('');
   let draftSubs = $state<DraftSubItem[]>([]);
@@ -252,14 +265,6 @@
   let openMenuItem = $state<ShoppingItem | null>(null);
   let menuEl = $state<HTMLDivElement | null>(null);
   let menuAnchor: HTMLElement | null = null;
-
-  let openPortionsItemId = $state('');
-  let portionsEl = $state<HTMLDivElement | null>(null);
-  let portionsAnchor: HTMLElement | null = null;
-  let draftPortionCount = $state('');
-  let draftPortionSize = $state('');
-  let draftPortionUnit = $state('');
-  let portionCountInput = $state<HTMLInputElement | null>(null);
 
   let openOwnerItemId = $state('');
   let ownerEl = $state<HTMLDivElement | null>(null);
@@ -279,7 +284,6 @@
     return null;
   }
 
-  const openPortionsItem = $derived(findShoppingItem(openPortionsItemId));
   const openOwnerItem = $derived(findShoppingItem(openOwnerItemId));
 
   $effect(() => {
@@ -290,7 +294,6 @@
       const item = findShoppingItem(targetId);
 
       if (targetView === 'edit') {
-        hidePortionsPopover();
         closeOwnerPicker();
         if (item && editingShoppingItem?.id !== item.id) {
           populateShoppingItemDraft(item);
@@ -299,27 +302,6 @@
         }
       } else if (editingShoppingItem) {
         editingShoppingItem = null;
-      }
-
-      if (targetView === 'portions' && item) {
-        if (openPortionsItemId !== item.id || !portionsEl?.matches(':popover-open')) {
-          openPortionsItemId = item.id;
-          draftPortionCount = formatAmount(item.portions);
-          draftPortionSize = formatAmount(item.portion_size);
-          draftPortionUnit = item.unit;
-          void tick().then(() => {
-            const trigger =
-              portionsAnchor && portionsAnchor.isConnected
-                ? portionsAnchor
-                : document.querySelector<HTMLElement>(`[data-portions-trigger="${item.id}"]`);
-            if (!portionsEl || !trigger) return;
-            portionsAnchor = trigger;
-            if (!portionsEl.matches(':popover-open')) portionsEl.showPopover();
-            positionPopover(portionsEl, trigger);
-          });
-        }
-      } else if (openPortionsItemId) {
-        hidePortionsPopover();
       }
 
       if (targetId && item) {
@@ -335,8 +317,7 @@
         lastHandledTarget = '';
       }
       if (editingBringItem) editingBringItem = null;
-    } else {
-      hidePortionsPopover();
+    } else if (route.mode === 'bring') {
       closeOwnerPicker();
       if (editingShoppingItem) editingShoppingItem = null;
       const bringId = route.bring;
@@ -365,6 +346,11 @@
       } else if (!bringId && !route.person) {
         lastHandledTarget = '';
       }
+    } else {
+      closeOwnerPicker();
+      if (editingShoppingItem) editingShoppingItem = null;
+      if (editingBringItem) editingBringItem = null;
+      lastHandledTarget = '';
     }
   });
 
@@ -411,14 +397,6 @@
     if (typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
       return 0;
     return 180;
-  }
-
-  function triggerBump(itemId: string) {
-    bumpedItemId = itemId;
-    clearTimeout(bumpTimer);
-    bumpTimer = setTimeout(() => {
-      if (bumpedItemId === itemId) bumpedItemId = '';
-    }, 260);
   }
 
   const buyOpenCount = $derived(
@@ -472,16 +450,6 @@
   function formatAmount(value: number): string {
     const rounded = roundAmount(value);
     return Number.isInteger(rounded) ? String(rounded) : String(rounded);
-  }
-
-  function nextPortionCount(count: number, delta: -1 | 1): number {
-    if (delta > 0) return roundAmount(count + 1);
-    const next = roundAmount(count - 1);
-    return next > 0 ? next : count;
-  }
-
-  function canDecrementPortions(item: ShoppingItem): boolean {
-    return nextPortionCount(item.portions, -1) < item.portions;
   }
 
   function itemOwner(item: ShoppingItem): Member | null {
@@ -559,7 +527,6 @@
     event.preventDefault();
     event.stopPropagation();
     closeMenu();
-    hidePortionsPopover();
     closeOwnerPicker();
     inlineSubQtyId = '';
     const rowSelector: Record<DragKind, string> = {
@@ -1025,31 +992,10 @@
     if (menuEl?.matches(':popover-open')) menuEl.hidePopover();
   }
 
-  function hidePortionsPopover() {
-    openPortionsItemId = '';
-    portionsAnchor = null;
-    if (portionsEl?.matches(':popover-open')) portionsEl.hidePopover();
-  }
-
   function closeOwnerPicker() {
     openOwnerItemId = '';
     ownerAnchor = null;
     if (ownerEl?.matches(':popover-open')) ownerEl.hidePopover();
-  }
-
-  function closePortions() {
-    const hadOpen = Boolean(openPortionsItemId || route.itemView === 'portions');
-    hidePortionsPopover();
-    if (hadOpen && route.mode === 'buy' && route.itemView === 'portions') {
-      onRouteChange({
-        tab: 'lists',
-        mode: 'buy',
-        list: buyFilter,
-        hideBought,
-        item: '',
-        itemView: ''
-      });
-    }
   }
 
   function positionPopover(el: HTMLElement, anchor: HTMLElement) {
@@ -1067,7 +1013,6 @@
   }
 
   async function toggleMenu(item: ShoppingItem, trigger: HTMLElement) {
-    closePortions();
     closeOwnerPicker();
     if (openMenuItem?.id === item.id) {
       closeMenu();
@@ -1083,7 +1028,6 @@
 
   async function toggleOwnerPicker(item: ShoppingItem, trigger: HTMLElement) {
     closeMenu();
-    closePortions();
     if (openOwnerItemId === item.id) {
       closeOwnerPicker();
       return;
@@ -1094,121 +1038,6 @@
     if (!ownerEl || !ownerAnchor) return;
     if (!ownerEl.matches(':popover-open')) ownerEl.showPopover();
     positionPopover(ownerEl, ownerAnchor);
-  }
-
-  async function togglePortions(item: ShoppingItem, trigger: HTMLElement) {
-    closeMenu();
-    closeOwnerPicker();
-    if (openPortionsItemId === item.id) {
-      closePortions();
-      return;
-    }
-    openPortionsItemId = item.id;
-    portionsAnchor = trigger;
-    draftPortionCount = formatAmount(item.portions);
-    draftPortionSize = formatAmount(item.portion_size);
-    draftPortionUnit = item.unit;
-    onRouteChange({
-      tab: 'lists',
-      mode: 'buy',
-      list: buyFilter,
-      hideBought,
-      item: item.id,
-      itemView: 'portions'
-    });
-    await tick();
-    if (!portionsEl || !portionsAnchor) return;
-    if (!portionsEl.matches(':popover-open')) portionsEl.showPopover();
-    positionPopover(portionsEl, portionsAnchor);
-    portionCountInput?.focus();
-    portionCountInput?.select();
-  }
-
-  async function stepPortions(item: ShoppingItem, delta: -1 | 1) {
-    const nextPortions = nextPortionCount(item.portions, delta);
-    if (nextPortions === item.portions) return;
-    const nextAmount = roundAmount(nextPortions * item.portion_size);
-    if (item.sub_items.length > 0) triggerBump(item.id);
-    error = '';
-    localLists = localLists.map((list) =>
-      list.id === item.list_id
-        ? {
-            ...list,
-            items: list.items.map((entry) =>
-              entry.id === item.id
-                ? { ...entry, portions: nextPortions, amount: nextAmount }
-                : entry
-            )
-          }
-        : list
-    );
-    if (openPortionsItemId === item.id) {
-      draftPortionCount = formatAmount(nextPortions);
-    }
-    const result = await postAction('shoppingItemPortions', {
-      id: item.id,
-      portions: String(nextPortions)
-    });
-    if (!result.ok) {
-      error = result.error;
-      await refreshAll();
-    }
-  }
-
-  async function savePortionsPopover(event: SubmitEvent, item: ShoppingItem) {
-    event.preventDefault();
-    const rawCount = draftPortionCount.trim().replace(',', '.');
-    const rawSize = draftPortionSize.trim().replace(',', '.');
-    const parsedCount = Number(rawCount);
-    const parsedSize = Number(rawSize);
-    if (
-      !rawCount ||
-      !Number.isFinite(parsedCount) ||
-      parsedCount <= 0 ||
-      parsedCount > 100_000 ||
-      !rawSize ||
-      !Number.isFinite(parsedSize) ||
-      parsedSize <= 0 ||
-      parsedSize > 100_000
-    ) {
-      error = 'Enter a quantity greater than zero.';
-      return;
-    }
-    const nextPortions = roundAmount(parsedCount);
-    const nextSize = roundAmount(parsedSize);
-    const nextUnit = draftPortionUnit.trim().slice(0, 20);
-    const nextAmount = roundAmount(nextPortions * nextSize);
-    if (item.sub_items.length > 0 && nextPortions !== item.portions) triggerBump(item.id);
-    error = '';
-    localLists = localLists.map((list) =>
-      list.id === item.list_id
-        ? {
-            ...list,
-            items: list.items.map((entry) =>
-              entry.id === item.id
-                ? {
-                    ...entry,
-                    portions: nextPortions,
-                    portion_size: nextSize,
-                    unit: nextUnit,
-                    amount: nextAmount
-                  }
-                : entry
-            )
-          }
-        : list
-    );
-    closePortions();
-    const result = await postAction('shoppingItemPortions', {
-      id: item.id,
-      portions: String(nextPortions),
-      portion_size: String(nextSize),
-      unit: nextUnit
-    });
-    if (!result.ok) {
-      error = result.error;
-      await refreshAll();
-    }
   }
 
   async function setOwner(item: ShoppingItem, ownerId: string | null) {
@@ -1294,15 +1123,15 @@
     const fd = new FormData(form);
     const title = String(fd.get('title') || '').trim();
     if (!title) return;
-    const rawAmount = String(fd.get('amount') || '')
+    const rawSize = String(fd.get('portion_size') || '')
       .trim()
       .replace(',', '.');
-    const parsed = rawAmount ? Number(rawAmount) : 1;
+    const parsed = rawSize ? Number(rawSize) : 1;
     if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000) {
       error = 'Enter a quantity greater than zero.';
       return;
     }
-    const amount = Math.round(parsed * 1000) / 1000;
+    const portionSize = roundAmount(parsed);
     const unit = String(fd.get('unit') || '')
       .trim()
       .slice(0, 20);
@@ -1312,10 +1141,11 @@
       id: tempId,
       list_id: listId,
       title,
-      amount,
+      amount: 0,
       unit,
-      portions: amount,
-      portion_size: 1,
+      portions: 0,
+      portion_size: portionSize,
+      scheduled: false,
       owner_id: null,
       bought: false,
       sub_items: []
@@ -1327,8 +1157,7 @@
     const result = await postAction('shoppingItem', {
       list_id: listId,
       title,
-      portions: String(amount),
-      portion_size: '1',
+      portion_size: String(portionSize),
       unit
     });
     if (!result.ok) {
@@ -1346,20 +1175,6 @@
             }
           : list
       );
-      if (openPortionsItemId === tempId) {
-        openPortionsItemId = realId;
-        onRouteChange(
-          {
-            tab: 'lists',
-            mode: 'buy',
-            list: buyFilter,
-            hideBought,
-            item: realId,
-            itemView: 'portions'
-          },
-          { replace: true }
-        );
-      }
     }
   }
 
@@ -1474,7 +1289,6 @@
   function populateShoppingItemDraft(item: ShoppingItem) {
     error = '';
     editingShoppingItem = item;
-    draftEditPortions = formatAmount(item.portions);
     draftEditPortionSize = formatAmount(item.portion_size);
     draftEditOwnerId = item.owner_id ?? '';
     draftSubs = item.sub_items.map((sub) => ({
@@ -1535,7 +1349,6 @@
 
   async function openEditShoppingItem(item: ShoppingItem, focusNewIngredient = false) {
     closeMenu();
-    hidePortionsPopover();
     closeOwnerPicker();
     populateShoppingItemDraft(item);
     onRouteChange({
@@ -1592,29 +1405,16 @@
     const title = String(fd.get('title') || '').trim();
     const listId = String(fd.get('list_id') || '');
     const current = editingShoppingItem;
-    const rawPortions = String(fd.get('portions') || '')
-      .trim()
-      .replace(',', '.');
     const rawPortionSize = String(fd.get('portion_size') || '')
       .trim()
       .replace(',', '.');
-    const parsedPortions = Number(rawPortions || '1');
     const parsedSize = Number(rawPortionSize || '1');
-    if (
-      !title ||
-      !Number.isFinite(parsedPortions) ||
-      parsedPortions <= 0 ||
-      parsedPortions > 100_000 ||
-      !Number.isFinite(parsedSize) ||
-      parsedSize <= 0 ||
-      parsedSize > 100_000
-    ) {
+    if (!title || !Number.isFinite(parsedSize) || parsedSize <= 0 || parsedSize > 100_000) {
       error = 'Enter a valid item and quantity.';
       return;
     }
-    const portions = roundAmount(parsedPortions);
     const portionSize = roundAmount(parsedSize);
-    const amount = roundAmount(portions * portionSize);
+    const amount = roundAmount(current.portions * portionSize);
     const unit = String(fd.get('unit') || '')
       .trim()
       .slice(0, 20);
@@ -1648,7 +1448,6 @@
       title,
       amount,
       unit,
-      portions,
       portion_size: portionSize,
       owner_id: ownerId,
       sub_items: parsedSubs,
@@ -1676,7 +1475,6 @@
       id: current.id,
       list_id: listId,
       title,
-      portions: String(portions),
       portion_size: String(portionSize),
       unit,
       owner_id: ownerId ?? '',
@@ -1719,7 +1517,6 @@
 
   async function removeShoppingItem(item: ShoppingItem) {
     closeMenu();
-    hidePortionsPopover();
     closeOwnerPicker();
     editingShoppingItem = null;
     if (route.item === item.id) {
@@ -1915,9 +1712,6 @@
   onpointercancel={cancelDrag}
   onresize={() => {
     closeMenu();
-    if (openPortionsItemId && portionsEl && portionsAnchor) {
-      positionPopover(portionsEl, portionsAnchor);
-    }
     if (openOwnerItemId && ownerEl && ownerAnchor) {
       positionPopover(ownerEl, ownerAnchor);
     }
@@ -1929,7 +1723,6 @@
         cancelDrag();
       } else {
         closeMenu();
-        closePortions();
         closeOwnerPicker();
         inlineSubQtyId = '';
       }
@@ -1944,14 +1737,6 @@
       (!menuAnchor || !path.includes(menuAnchor))
     ) {
       closeMenu();
-    }
-    if (
-      openPortionsItemId &&
-      portionsEl &&
-      !path.includes(portionsEl) &&
-      (!portionsAnchor || !path.includes(portionsAnchor))
-    ) {
-      closePortions();
     }
     if (
       openOwnerItemId &&
@@ -1989,6 +1774,15 @@
           onclick={() => setMode('buy')}
         >
           To buy{#if buyOpenCount > 0}<span class="pill-count">{buyOpenCount}</span>{/if}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'consumption'}
+          class:active={mode === 'consumption'}
+          onclick={() => setMode('consumption')}
+        >
+          Consumption
         </button>
         <button
           type="button"
@@ -2220,7 +2014,10 @@
                               parentId: list.id,
                               done: bought,
                               label: item.title,
-                              meta: `${formatAmount(item.amount)}${item.unit ? ` ${item.unit}` : ''}`
+                              meta:
+                                item.scheduled || item.portions > 0
+                                  ? `${formatAmount(item.amount)}${item.unit ? ` ${item.unit}` : ''}`
+                                  : ''
                             })}
                           onkeydown={(event) => {
                             if (event.key === 'ArrowUp') {
@@ -2288,62 +2085,29 @@
                           {/if}
                         </div>
 
-                        <div class="row-qty">
-                          <div class="portion-stepper" aria-label={`Portions for ${item.title}`}>
-                            <button
-                              type="button"
-                              class="portion-step-btn"
-                              aria-label={`Decrease portions for ${item.title}`}
-                              disabled={!canDecrementPortions(item)}
-                              onclick={() => stepPortions(item, -1)}
-                            >
-                              <Minus size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              class="portion-val-btn"
-                              class:open={openPortionsItemId === item.id}
-                              data-portions-trigger={item.id}
-                              aria-label={`Portions for ${item.title}`}
-                              aria-expanded={openPortionsItemId === item.id}
-                              onclick={(event) => togglePortions(item, event.currentTarget)}
-                            >
-                              {formatAmount(item.portions)}
-                            </button>
-                            <button
-                              type="button"
-                              class="portion-step-btn"
-                              aria-label={`Increase portions for ${item.title}`}
-                              onclick={() => stepPortions(item, 1)}
-                            >
-                              <Plus size={13} />
-                            </button>
+                        {#if item.scheduled || item.portions > 0}
+                          <div class="row-qty" aria-label={`Portions for ${item.title}`}>
+                            {#if item.portions === 0}
+                              <span class="portion-ro zero">0</span>
+                            {:else if item.portion_size !== 1}
+                              <span class="portion-ro">{formatAmount(item.portions)}</span>
+                              <span
+                                class="portion-total-ro"
+                                title={`${formatAmount(item.portions)} × ${formatAmount(item.portion_size)}${item.unit ? ` ${item.unit}` : ''}`}
+                              >
+                                {#if !item.unit}<span class="portion-eq">=</span>{/if}<span
+                                  >{formatAmount(item.amount)}</span
+                                >{#if item.unit}<span class="qty-unit">{item.unit}</span>{/if}
+                              </span>
+                            {:else}
+                              <span class="portion-ro">
+                                <span>{formatAmount(item.portions)}</span>{#if item.unit}<span
+                                    class="qty-unit">{item.unit}</span
+                                  >{/if}
+                              </span>
+                            {/if}
                           </div>
-
-                          {#if item.portion_size !== 1 || item.unit}
-                            <button
-                              type="button"
-                              class="portion-total-btn"
-                              class:open={openPortionsItemId === item.id}
-                              class:computed={item.portion_size !== 1}
-                              title={item.portion_size !== 1
-                                ? `${formatAmount(item.portions)} × ${formatAmount(item.portion_size)}${item.unit ? ` ${item.unit}` : ''}`
-                                : undefined}
-                              aria-label={`Per portion settings for ${item.title}`}
-                              onclick={(event) => togglePortions(item, event.currentTarget)}
-                            >
-                              {#if item.portion_size !== 1}
-                                <span class="portion-total-val">
-                                  {#if !item.unit}<span class="portion-eq">=</span>{/if}<span
-                                    >{formatAmount(item.amount)}</span
-                                  >{#if item.unit}<span class="qty-unit">{item.unit}</span>{/if}
-                                </span>
-                              {:else}
-                                <span class="qty-unit">{item.unit}</span>
-                              {/if}
-                            </button>
-                          {/if}
-                        </div>
+                        {/if}
 
                         <div class="item-menu-wrap">
                           <button
@@ -2446,7 +2210,7 @@
                                 <button
                                   type="button"
                                   class="sub-qty-btn"
-                                  class:pop={bumpedItemId === item.id}
+                                  class:muted={item.portions === 0}
                                   title={`${formatAmount(sub.amount)}${sub.unit ? ` ${sub.unit}` : ''} per portion`}
                                   aria-label={`Edit per-unit quantity for ${sub.title}`}
                                   onclick={() => startInlineSubQty(sub)}
@@ -2477,10 +2241,10 @@
                   />
                   <input
                     class="write-amount"
-                    name="amount"
+                    name="portion_size"
                     inputmode="decimal"
-                    placeholder="1"
-                    aria-label={`Amount for ${list.name}`}
+                    placeholder="Per 1"
+                    aria-label={`Per portion for ${list.name}`}
                     maxlength="12"
                   />
                   <input
@@ -2509,6 +2273,17 @@
             >
           </div>
         {/if}
+      {:else if mode === 'consumption'}
+        <TripConsumption
+          {tripId}
+          {tripStart}
+          {tripNights}
+          {members}
+          {currentMemberId}
+          shoppingLists={localLists}
+          {consumptionSlots}
+          {onNotice}
+        />
       {:else}
         <div class="lists-toolbar">
           <div
@@ -2808,104 +2583,6 @@
 {/if}
 
 <div
-  bind:this={portionsEl}
-  popover="manual"
-  role="dialog"
-  class="portions-popover"
-  aria-label={openPortionsItem ? `Portions for ${openPortionsItem.title}` : 'Portions'}
->
-  {#if openPortionsItem}
-    {@const activeItem = openPortionsItem}
-    {@const parsedCount = Number(draftPortionCount.trim().replace(',', '.'))}
-    {@const parsedSize = Number(draftPortionSize.trim().replace(',', '.'))}
-    {@const previewTotal =
-      Number.isFinite(parsedCount) &&
-      parsedCount > 0 &&
-      Number.isFinite(parsedSize) &&
-      parsedSize > 0
-        ? roundAmount(parsedCount * parsedSize)
-        : activeItem.amount}
-    <div class="portions-head">
-      <div class="portions-head-title">
-        <strong>{activeItem.title}</strong>
-        <span class="portions-head-meta">
-          {formatAmount(previewTotal)}{draftPortionUnit.trim() ? ` ${draftPortionUnit.trim()}` : ''}
-        </span>
-      </div>
-      <div class="portions-head-actions">
-        <CopyLinkButton
-          url={buildTripUrl(tripId, {
-            tab: 'lists',
-            mode: 'buy',
-            list: activeItem.list_id,
-            item: activeItem.id,
-            itemView: 'portions'
-          })}
-          label={`Copy link to ${activeItem.title}`}
-          onCopy={onCopyUrl}
-        />
-        <button
-          type="button"
-          class="icon-btn sm"
-          aria-label="Close portions"
-          onclick={closePortions}
-        >
-          <X size={15} />
-        </button>
-      </div>
-    </div>
-
-    <form class="portions-form" onsubmit={(event) => savePortionsPopover(event, activeItem)}>
-      <div class="portions-config">
-        <label class="portions-config-lbl" for="pop-portions-count">Portions</label>
-        <input
-          id="pop-portions-count"
-          bind:this={portionCountInput}
-          class="portion-num-input"
-          name="portions"
-          inputmode="decimal"
-          aria-label={`Portions count for ${activeItem.title}`}
-          bind:value={draftPortionCount}
-          required
-        />
-      </div>
-      <div class="portions-config">
-        <label class="portions-config-lbl" for="pop-portion-size">Per portion</label>
-        <input
-          id="pop-portion-size"
-          class="portion-num-input"
-          name="portion_size"
-          inputmode="decimal"
-          aria-label={`Per portion amount for ${activeItem.title}`}
-          bind:value={draftPortionSize}
-          required
-        />
-        <input
-          class="portion-unit-input"
-          name="unit"
-          placeholder="Unit"
-          aria-label={`Unit for ${activeItem.title}`}
-          bind:value={draftPortionUnit}
-          maxlength="20"
-        />
-      </div>
-      <div class="portions-form-foot">
-        <span class="portions-head-meta">
-          {#if Number.isFinite(parsedSize) && parsedSize !== 1 && Number.isFinite(parsedCount) && parsedCount > 0}
-            {formatAmount(parsedCount)} × {formatAmount(parsedSize)}{draftPortionUnit.trim()
-              ? ` ${draftPortionUnit.trim()}`
-              : ''} = {formatAmount(previewTotal)}{draftPortionUnit.trim()
-              ? ` ${draftPortionUnit.trim()}`
-              : ''}
-          {/if}
-        </span>
-        <button class="btn primary compact" aria-label="Save portion settings">Save</button>
-      </div>
-    </form>
-  {/if}
-</div>
-
-<div
   bind:this={ownerEl}
   popover="manual"
   role="dialog"
@@ -3073,7 +2750,6 @@
     {/if}
   {/snippet}
   {#if editingShoppingItem}
-    {@const parsedModalPortions = Number(draftEditPortions.trim().replace(',', '.'))}
     <form onsubmit={saveEditedShoppingItem} class="stack">
       <label
         >Item<input
@@ -3083,15 +2759,7 @@
           maxlength="100"
         /></label
       >
-      <div class="form-grid-3">
-        <label
-          >Portions<input
-            name="portions"
-            inputmode="decimal"
-            bind:value={draftEditPortions}
-            required
-          /></label
-        >
+      <div class="form-grid">
         <label
           >Per portion<input
             name="portion_size"
@@ -3144,8 +2812,9 @@
         <div class="ing-editor-head">
           <span>Ingredients</span>
           <small>
-            Per portion{#if Number.isFinite(parsedModalPortions) && parsedModalPortions > 1}
-              · list shows ×{formatAmount(parsedModalPortions)}{/if}
+            Per portion{#if editingShoppingItem.portions > 0}
+              · list shows ×{formatAmount(editingShoppingItem.portions)}{:else}
+              · set portions in Consumption{/if}
           </small>
         </div>
 

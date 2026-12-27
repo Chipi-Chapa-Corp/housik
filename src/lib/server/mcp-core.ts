@@ -45,9 +45,19 @@ import {
   toggleShoppingItem,
   toggleShoppingSubItem,
   tripLists,
-  updateShoppingItemPortions,
+  updateShoppingItemSpec,
   updateShoppingSubItemQuantity
 } from './lists.ts';
+import {
+  addConsumptionEntry,
+  deleteConsumptionEntry,
+  deleteConsumptionSlot,
+  moveConsumptionEntry,
+  parsePortionCount,
+  saveConsumptionSlot,
+  setConsumptionPortion,
+  tripConsumption
+} from './consumption.ts';
 import {
   createNote,
   deleteNote,
@@ -347,7 +357,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'save_shopping_item',
     description:
-      'Add a shopping item or update an existing item (including portions, per-portion size, dish owner, and optional compound sub-item ingredients).',
+      'Add a shopping item or update an existing item (per-portion size, unit, dish owner, and optional compound sub-item ingredients). Portions are read-only and derived from the consumption schedule.',
     inputSchema: schema({
       itemId: { type: 'string', description: 'Existing item ID to edit; omit to add a new item.' },
       listId: {
@@ -356,19 +366,10 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
           'Target shopping list ID (required when creating; optional when moving/editing).'
       },
       title: { type: 'string', description: 'Item name (1-100 chars; required when creating).' },
-      portions: {
-        type: 'number',
-        description:
-          'Number of portions (positive number; total quantity = portions * portionSize).'
-      },
       portionSize: {
         type: 'number',
         description:
-          'Base amount per 1 portion (default 1; total quantity = portions * portionSize).'
-      },
-      amount: {
-        type: 'number',
-        description: 'Shortcut total quantity when portions is omitted (default 1 when creating).'
+          'Base amount per 1 portion (default 1; total quantity = consumption portions * portionSize).'
       },
       unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
       ownerId: {
@@ -397,16 +398,12 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'update_shopping_item_quantity',
     description:
-      'Update portions, per-portion size, total amount, and/or unit of a shopping item, or the per-portion amount/unit of a sub-item.',
+      'Update per-portion size and/or unit of a shopping item (portions are derived from consumption), or the per-portion amount/unit of a sub-item.',
     inputSchema: schema({
       itemId: { type: 'string', description: 'Shopping item ID (provide itemId or subItemId).' },
       subItemId: {
         type: 'string',
         description: 'Compound sub-item ID (provide itemId or subItemId).'
-      },
-      portions: {
-        type: 'number',
-        description: 'New positive portion count for a shopping item.'
       },
       portionSize: {
         type: 'number',
@@ -414,11 +411,97 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       },
       amount: {
         type: 'number',
-        description:
-          'New positive quantity (required for subItemId; for itemId sets portions = amount / portionSize when portions is omitted).'
+        description: 'New positive per-portion quantity (for subItemId).'
       },
       unit: { type: 'string', description: 'Optional new unit (preserves existing if omitted).' }
     })
+  },
+  {
+    name: 'get_consumption',
+    description:
+      'Get the trip consumption grid: meal/time slots by day (plus Anytime), placed shopping items with per-member portions (0+) and totals, and unscheduled shopping items.',
+    inputSchema: schema({
+      day: {
+        type: 'string',
+        description: 'Optional YYYY-MM-DD filter for a single day, or "" for Anytime slots.'
+      }
+    })
+  },
+  {
+    name: 'save_consumption_slot',
+    description: 'Create or edit a consumption slot on a trip day (or Anytime when day is "").',
+    inputSchema: schema(
+      {
+        slotId: { type: 'string', description: 'Existing slot ID to edit; omit to create.' },
+        day: {
+          type: 'string',
+          description: 'ISO date YYYY-MM-DD, or empty string "" for Anytime.'
+        },
+        title: {
+          type: 'string',
+          description: 'Slot name (1-40 chars), e.g. Breakfast, Lunch, Dinner, NYE Table.'
+        },
+        time: { type: 'string', description: 'Optional time label (max 20 chars), e.g. 11:00.' }
+      },
+      ['title']
+    )
+  },
+  {
+    name: 'delete_consumption_slot',
+    description: 'Delete a consumption slot and all placements inside it.',
+    inputSchema: schema(
+      {
+        slotId: { type: 'string', description: 'Slot ID to delete.' }
+      },
+      ['slotId']
+    )
+  },
+  {
+    name: 'save_consumption_entry',
+    description:
+      'Place a shopping item into a consumption slot, or move/annotate an existing entry.',
+    inputSchema: schema({
+      entryId: { type: 'string', description: 'Existing entry ID to move or edit note.' },
+      slotId: {
+        type: 'string',
+        description: 'Target consumption slot ID (required when creating).'
+      },
+      itemId: {
+        type: 'string',
+        description: 'Shopping item ID to place (required when creating).'
+      },
+      note: { type: 'string', description: 'Optional short note (max 120 chars).' }
+    })
+  },
+  {
+    name: 'delete_consumption_entry',
+    description:
+      'Remove an item placement from a consumption slot (keeps the item in shopping lists).',
+    inputSchema: schema(
+      {
+        entryId: { type: 'string', description: 'Consumption entry ID to remove.' }
+      },
+      ['entryId']
+    )
+  },
+  {
+    name: 'set_consumption_portion',
+    description:
+      'Set how many portions (0+) a member wants for a consumption entry. Totals automatically become the read-only portions in shopping lists.',
+    inputSchema: schema(
+      {
+        entryId: { type: 'string', description: 'Consumption entry ID.' },
+        portions: {
+          type: 'number',
+          description: 'Portion count (0 removes the member from this entry).'
+        },
+        memberId: {
+          type: 'string',
+          description: 'Optional member ID; defaults to the current authenticated user.'
+        }
+      },
+      ['entryId', 'portions']
+    )
   },
   {
     name: 'toggle_shopping_item',
@@ -1392,10 +1475,10 @@ function formatShoppingItem(
     id: item.id,
     title: item.title,
     amount: item.amount,
+    portions: item.portions,
+    scheduled: item.scheduled,
     ...(item.unit ? { unit: item.unit } : {}),
-    ...(item.portion_size !== 1
-      ? { portions: item.portions, portion_size: item.portion_size }
-      : {}),
+    ...(item.portion_size !== 1 ? { portion_size: item.portion_size } : {}),
     ...(item.owner_id
       ? {
           owner_id: item.owner_id,
@@ -1927,16 +2010,14 @@ async function executeTripTool(
       const existing = existingId
         ? (db
             .prepare(
-              'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id FROM shopping_items WHERE id=? AND trip_id=?'
+              'SELECT id,list_id,title,unit,portion_size,owner_id FROM shopping_items WHERE id=? AND trip_id=?'
             )
             .get(existingId, tripId) as
             | {
                 id: string;
                 list_id: string;
                 title: string;
-                amount: number;
                 unit: string;
-                portions: number;
                 portion_size: number;
                 owner_id: string | null;
               }
@@ -1954,11 +2035,8 @@ async function executeTripTool(
         rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
       if (!title) throw new Error('title is required.');
 
-      const portions =
-        rawArgs.portions !== undefined ? parseItemAmount(rawArgs.portions) : undefined;
       const portionSize =
         rawArgs.portionSize !== undefined ? parseItemAmount(rawArgs.portionSize) : undefined;
-      const amount = rawArgs.amount !== undefined ? parseItemAmount(rawArgs.amount) : undefined;
       const unit =
         rawArgs.unit !== undefined
           ? String(rawArgs.unit).trim().slice(0, 20)
@@ -1977,9 +2055,7 @@ async function executeTripTool(
           id: existingId,
           list_id: listId,
           title,
-          portions,
           portion_size: portionSize,
-          amount,
           unit,
           owner_id: ownerId
         });
@@ -1987,29 +2063,22 @@ async function executeTripTool(
           subItemsInput !== undefined
             ? saveShoppingSubItems(db, tripId, itemId, subItemsInput)
             : undefined;
-        const row = db
-          .prepare(
-            'SELECT amount,portions,portion_size,unit,owner_id FROM shopping_items WHERE id=?'
-          )
-          .get(itemId) as {
-          amount: number;
-          portions: number;
-          portion_size: number;
-          unit: string;
-          owner_id: string | null;
-        };
-        return { itemId, subItems, row };
+        const loaded = tripLists(db, tripId)
+          .shoppingLists.flatMap((list) => list.items)
+          .find((entry) => entry.id === itemId)!;
+        return { itemId, subItems, loaded };
       })();
 
       return jsonResult({
         id: saved.itemId,
         list_id: listId,
         title,
-        amount: saved.row.amount,
-        portions: saved.row.portions,
-        portion_size: saved.row.portion_size,
-        unit: saved.row.unit,
-        ...(saved.row.owner_id ? { owner_id: saved.row.owner_id } : {}),
+        amount: saved.loaded.amount,
+        portions: saved.loaded.portions,
+        portion_size: saved.loaded.portion_size,
+        scheduled: saved.loaded.scheduled,
+        unit: saved.loaded.unit,
+        ...(saved.loaded.owner_id ? { owner_id: saved.loaded.owner_id } : {}),
         ...(saved.subItems !== undefined ? { sub_items: saved.subItems } : {})
       });
     }
@@ -2021,9 +2090,8 @@ async function executeTripTool(
         throw new Error('Provide either itemId or subItemId.');
       if (itemId) {
         const current = db
-          .prepare('SELECT portions,portion_size,unit FROM shopping_items WHERE id=? AND trip_id=?')
-          .get(itemId, tripId) as
-          { portions: number; portion_size: number; unit: string } | undefined;
+          .prepare('SELECT portion_size,unit FROM shopping_items WHERE id=? AND trip_id=?')
+          .get(itemId, tripId) as { portion_size: number; unit: string } | undefined;
         if (!current) throw new Error('Item not found.');
         const nextPortionSize =
           rawArgs.portionSize !== undefined
@@ -2031,16 +2099,9 @@ async function executeTripTool(
             : current.portion_size > 0
               ? current.portion_size
               : 1;
-        const nextPortions =
-          rawArgs.portions !== undefined
-            ? parseItemAmount(rawArgs.portions)
-            : rawArgs.amount !== undefined
-              ? Math.round((parseItemAmount(rawArgs.amount) / nextPortionSize) * 1000) / 1000
-              : current.portions;
         const unit =
           rawArgs.unit !== undefined ? String(rawArgs.unit).trim().slice(0, 20) : current.unit;
-        const updated = updateShoppingItemPortions(db, tripId, itemId, {
-          portions: nextPortions,
+        const updated = updateShoppingItemSpec(db, tripId, itemId, {
           portion_size: nextPortionSize,
           unit
         });
@@ -2055,6 +2116,145 @@ async function executeTripTool(
         rawArgs.unit !== undefined ? String(rawArgs.unit).trim().slice(0, 20) : currentSub.unit;
       updateShoppingSubItemQuantity(db, tripId, subItemId, amount, unit);
       return jsonResult({ sub_item_id: subItemId, amount, unit });
+    }
+
+    case 'get_consumption': {
+      const snapshot = loadTripSnapshot(db, tripId);
+      const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
+      const itemsById = new Map(
+        snapshot.shoppingLists.flatMap((list) =>
+          list.items.map((item) => [item.id, { item, list_name: list.name }])
+        )
+      );
+      const slots = tripConsumption(db, tripId);
+      const dayFilter = rawArgs.day !== undefined ? String(rawArgs.day).trim() : undefined;
+      const filteredSlots =
+        dayFilter !== undefined ? slots.filter((slot) => slot.day === dayFilter) : slots;
+      const scheduledIds = new Set(
+        slots.flatMap((slot) => slot.entries.map((entry) => entry.item_id))
+      );
+      return jsonResult({
+        trip_id: tripId,
+        slots: filteredSlots.map((slot) => ({
+          id: slot.id,
+          day: slot.day,
+          title: slot.title,
+          ...(slot.time ? { time: slot.time } : {}),
+          entries: slot.entries.map((entry) => {
+            const found = itemsById.get(entry.item_id);
+            return {
+              id: entry.id,
+              item_id: entry.item_id,
+              title: found?.item.title ?? entry.item_id,
+              list_name: found?.list_name ?? '',
+              ...(entry.note ? { note: entry.note } : {}),
+              total_portions: entry.total_portions,
+              portions: entry.portions.map((portion) => ({
+                member_id: portion.member_id,
+                member_name: memberNames.get(portion.member_id) ?? portion.member_id,
+                portions: portion.portions
+              }))
+            };
+          })
+        })),
+        unscheduled_items: snapshot.shoppingLists.flatMap((list) =>
+          list.items
+            .filter((item) => !scheduledIds.has(item.id))
+            .map((item) => ({
+              id: item.id,
+              list_id: list.id,
+              list_name: list.name,
+              title: item.title
+            }))
+        )
+      });
+    }
+
+    case 'save_consumption_slot': {
+      const slotId =
+        typeof rawArgs.slotId === 'string' && rawArgs.slotId.trim()
+          ? rawArgs.slotId.trim()
+          : undefined;
+      const day = rawArgs.day !== undefined ? String(rawArgs.day).trim() : '';
+      const title = requireString(rawArgs.title, 'title', 40);
+      const time =
+        rawArgs.time !== undefined ? String(rawArgs.time).trim().slice(0, 20) : undefined;
+      const savedId = saveConsumptionSlot(db, tripId, { id: slotId, day, title, time });
+      return jsonResult({ id: savedId, day, title, ...(time ? { time } : {}) });
+    }
+
+    case 'delete_consumption_slot': {
+      const slotId = requireString(rawArgs.slotId, 'slotId', 100);
+      if (
+        !db.prepare('SELECT 1 FROM consumption_slots WHERE id=? AND trip_id=?').get(slotId, tripId)
+      )
+        throw new Error('Slot not found.');
+      deleteConsumptionSlot(db, tripId, { id: slotId });
+      return jsonResult({ deleted: true, id: slotId });
+    }
+
+    case 'save_consumption_entry': {
+      const entryId =
+        typeof rawArgs.entryId === 'string' && rawArgs.entryId.trim()
+          ? rawArgs.entryId.trim()
+          : undefined;
+      const slotId =
+        typeof rawArgs.slotId === 'string' && rawArgs.slotId.trim()
+          ? rawArgs.slotId.trim()
+          : undefined;
+      if (entryId) {
+        if (slotId) {
+          moveConsumptionEntry(db, tripId, { entry_id: entryId, target_slot_id: slotId });
+        }
+        if (rawArgs.note !== undefined) {
+          const updated = db
+            .prepare('UPDATE consumption_entries SET note=? WHERE id=? AND trip_id=?')
+            .run(String(rawArgs.note).trim().slice(0, 120), entryId, tripId);
+          if (!updated.changes) throw new Error('Entry not found.');
+        }
+        const row = db
+          .prepare(
+            'SELECT id,slot_id,item_id,note FROM consumption_entries WHERE id=? AND trip_id=?'
+          )
+          .get(entryId, tripId) as
+          { id: string; slot_id: string; item_id: string; note: string } | undefined;
+        if (!row) throw new Error('Entry not found.');
+        return jsonResult(row);
+      }
+      if (!slotId) throw new Error('slotId is required.');
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      const note = rawArgs.note !== undefined ? String(rawArgs.note) : undefined;
+      const created = addConsumptionEntry(db, tripId, { slot_id: slotId, item_id: itemId, note });
+      return jsonResult({ id: created.id, slot_id: created.slot_id, item_id: itemId });
+    }
+
+    case 'delete_consumption_entry': {
+      const entryId = requireString(rawArgs.entryId, 'entryId', 100);
+      if (
+        !db
+          .prepare('SELECT 1 FROM consumption_entries WHERE id=? AND trip_id=?')
+          .get(entryId, tripId)
+      )
+        throw new Error('Entry not found.');
+      deleteConsumptionEntry(db, tripId, entryId);
+      return jsonResult({ deleted: true, id: entryId });
+    }
+
+    case 'set_consumption_portion': {
+      const entryId = requireString(rawArgs.entryId, 'entryId', 100);
+      const memberId =
+        typeof rawArgs.memberId === 'string' && rawArgs.memberId.trim()
+          ? rawArgs.memberId.trim()
+          : ctx.memberId;
+      if (!memberId) throw new Error('Join this trip first.');
+      const updated = setConsumptionPortion(
+        db,
+        tripId,
+        entryId,
+        memberId,
+        parsePortionCount(rawArgs.portions)
+      );
+      return jsonResult(updated);
     }
 
     case 'toggle_shopping_item': {

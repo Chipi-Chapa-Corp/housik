@@ -4060,116 +4060,45 @@ dialog.flush .modal-header {
   color: var(--ink-3);
 }
 
-.buy-row.bought .portion-stepper,
-.buy-row.bought .portion-total-btn {
-  opacity: 0.55;
+.buy-row.bought .portion-ro,
+.buy-row.bought .portion-total-ro {
+  opacity: 0.52;
 }
 
-.portion-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--surface-sub);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.portion-step-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-2);
-  transition:
-    background-color 0.14s var(--ease),
-    color 0.14s var(--ease);
-}
-
-.portion-step-btn:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.portion-step-btn:disabled {
-  opacity: 0.34;
-  cursor: default;
-}
-
-.portion-val-btn {
-  min-width: 26px;
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-  transition: background-color 0.14s var(--ease);
-}
-
-.portion-val-btn:hover,
-.portion-val-btn.open {
-  background: var(--surface);
-}
-
-.portion-num-input {
-  width: 62px;
-  min-height: 28px;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 650;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.portion-total-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 30px;
-  padding: 3px 8px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  font-variant-numeric: tabular-nums;
-  text-align: left;
-  max-width: 220px;
-  transition:
-    background-color 0.14s var(--ease),
-    border-color 0.14s var(--ease);
-}
-
-.portion-total-btn.computed {
-  background: var(--surface-quiet);
-  border-color: var(--line);
-}
-
-.portion-total-btn:hover,
-.portion-total-btn.open {
-  background: var(--surface-sub);
-  border-color: var(--line-strong);
-}
-
-.portion-total-val {
+.portion-ro {
   display: inline-flex;
   align-items: baseline;
-  flex-wrap: wrap;
   gap: 3px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-sub);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.portion-ro.zero {
+  color: var(--ink-3);
+  font-weight: 550;
+}
+
+.portion-total-ro {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-height: 28px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: var(--surface-quiet);
+  border: 1px solid var(--line);
   font-size: 0.9375rem;
   font-weight: 700;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .portion-eq {
@@ -4177,109 +4106,13 @@ dialog.flush .modal-header {
   font-weight: 600;
 }
 
-.portions-popover {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  width: min(312px, calc(100vw - 24px));
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: var(--shadow-md);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.portions-popover:not(:popover-open),
 .owner-popover:not(:popover-open) {
   display: none;
 }
 
-.portions-popover:popover-open,
 .owner-popover:popover-open {
   transform-origin: top right;
   animation: menu-pop 0.15s var(--ease) both;
-}
-
-.portions-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--line-strong);
-}
-
-.portions-head-title {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.portions-head-title strong {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 170px;
-}
-
-.portions-head-meta {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.portions-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.portions-config {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 12px;
-  background: var(--surface-sub);
-}
-
-.portions-config-lbl {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--ink-2);
-  margin-right: auto;
-  white-space: nowrap;
-}
-
-.portion-unit-input {
-  width: 82px;
-  min-height: 28px;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 550;
-}
-
-.portions-form-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 2px;
 }
 
 .portions-sep {
@@ -4718,11 +4551,14 @@ dialog.flush .modal-header {
     order: 3;
     width: 100%;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .lists-heading .filters button {
     justify-content: center;
+    padding: 8px 6px;
+    font-size: 0.875rem;
+    white-space: nowrap;
   }
 
   .list-head-actions,
@@ -4769,7 +4605,7 @@ dialog.flush .modal-header {
     justify-content: flex-start;
   }
 
-  .portion-total-btn {
+  .portion-total-ro {
     max-width: 100%;
   }
 

@@ -83,9 +83,30 @@ export type ShoppingItem = {
   unit: string;
   portions: number;
   portion_size: number;
+  scheduled: boolean;
   owner_id: string | null;
   bought: boolean;
   sub_items: ShoppingSubItem[];
+};
+export type ConsumptionPortion = {
+  member_id: string;
+  portions: number;
+};
+export type ConsumptionEntry = {
+  id: string;
+  slot_id: string;
+  item_id: string;
+  note: string;
+  portions: ConsumptionPortion[];
+  total_portions: number;
+};
+export type ConsumptionSlot = {
+  id: string;
+  trip_id: string;
+  day: string;
+  title: string;
+  time: string;
+  entries: ConsumptionEntry[];
 };
 export type ShoppingList = {
   id: string;

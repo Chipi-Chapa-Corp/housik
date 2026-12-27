@@ -942,10 +942,13 @@
         {:else if tab === 'lists'}
           <TripLists
             tripId={data.trip.id}
+            tripStart={data.trip.start}
+            tripNights={data.trip.nights}
             members={data.members}
             currentMemberId={data.session.member_id}
             shoppingLists={data.shoppingLists}
             bringItems={data.bringItems}
+            consumptionSlots={data.consumptionSlots}
             {route}
             onRouteChange={updateRoute}
             onCopyUrl={copyUrl}

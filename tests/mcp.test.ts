@@ -344,9 +344,44 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
       itemId,
-      portions: 3,
       portionSize: 2
     });
+    const dinnerSlot = await callJson(client, 'save_consumption_slot', {
+      telegramUserId: 200,
+      allowedTripIds: ['trip-alp'],
+      day: '2026-12-01',
+      title: 'Dinner',
+      time: '20:00'
+    });
+    const slotId = String(dinnerSlot.data?.id);
+    const dinnerEntry = await callJson(client, 'save_consumption_entry', {
+      telegramUserId: 200,
+      allowedTripIds: ['trip-alp'],
+      slotId,
+      itemId
+    });
+    const entryId = String(dinnerEntry.data?.id);
+    await callJson(client, 'set_consumption_portion', {
+      telegramUserId: 200,
+      allowedTripIds: ['trip-alp'],
+      entryId,
+      portions: 1
+    });
+    await callJson(client, 'set_consumption_portion', {
+      telegramUserId: 100,
+      allowedTripIds: ['trip-alp'],
+      entryId,
+      portions: 2
+    });
+    const consumption = await callJson(client, 'get_consumption', {
+      telegramUserId: 100,
+      allowedTripIds: ['trip-alp']
+    });
+    assert.equal(
+      (consumption.data?.slots as Array<{ entries: Array<{ total_portions: number }> }>)[0]
+        .entries[0].total_portions,
+      3
+    );
     await callJson(client, 'save_shopping_item', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
@@ -633,7 +668,6 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
       ...chat,
       listId: saladsId,
       title: 'Оливье',
-      portions: 4,
       portionSize: 0.5,
       unit: 'кг',
       ownerId: 'm1',
@@ -704,8 +738,9 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(byNameLists.length, 1);
     assert.equal(byNameLists[0].id, homeId);
     assert.equal(byNameLists[0].items[0].id, String(napkins.data?.id));
+    assert.equal(byNameLists[0].items[0].portions, 0);
+    assert.equal(byNameLists[0].items[0].scheduled, false);
     assert.equal('unit' in byNameLists[0].items[0], false);
-    assert.equal('portions' in byNameLists[0].items[0], false);
     assert.equal('sub_items' in byNameLists[0].items[0], false);
     assert.equal('portion_size' in byNameLists[0].items[0], false);
 

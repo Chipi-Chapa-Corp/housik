@@ -147,15 +147,12 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
     new RegExp(`^${origin}/trip/${tripId}\\?tab=lists&list=[^&]+&item=[^&]+$`)
   );
 
-  // Portions popover updates URL with view=portions.
-  await saladItem.getByRole('button', { name: 'Portions for Caesar salad', exact: true }).click();
-  const portionsDialog = page.getByRole('dialog', { name: 'Portions for Caesar salad' });
-  await expect(portionsDialog).toBeVisible();
-  await expect(page).toHaveURL(/tab=lists&item=[^&]+&view=portions/);
-  await portionsDialog.getByRole('button', { name: 'Copy link to Caesar salad' }).click();
-  const portionsUrl = await lastCopied(page);
-  expect(portionsUrl).toMatch(/tab=lists&list=[^&]+&item=[^&]+&view=portions/);
-  await page.keyboard.press('Escape');
+  // Consumption mode updates URL with mode=consumption and copies cleanly.
+  await page.getByRole('tab', { name: 'Consumption', exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/trip/${tripId}?tab=lists&mode=consumption`);
+  await page.getByRole('button', { name: 'Copy section link', exact: true }).click();
+  const consumptionUrl = await lastCopied(page);
+  expect(consumptionUrl).toBe(`${origin}/trip/${tripId}?tab=lists&mode=consumption`);
 
   // Switch to To bring, add an item, and copy links to person list & unassigned list.
   await page.getByRole('tab', { name: /To bring/i }).click();
@@ -237,9 +234,9 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
     ).toBeVisible();
     await expect(guest.locator('dialog[open]')).toContainText('Shared purchase');
 
-    // Direct link to portions popover opens it automatically.
-    await guest.goto(portionsUrl);
-    await expect(guest.getByRole('dialog', { name: 'Portions for Caesar salad' })).toBeVisible();
+    // Direct link to consumption mode opens the schedule grid directly.
+    await guest.goto(consumptionUrl);
+    await expect(guest.getByRole('region', { name: 'Consumption schedule' })).toBeVisible();
 
     // Direct link to place photo opens ImageViewer directly.
     await guest.goto(photoUrl);

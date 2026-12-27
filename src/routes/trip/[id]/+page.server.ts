@@ -50,9 +50,19 @@ import {
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
-  updateShoppingItemPortions,
   updateShoppingSubItemQuantity
 } from '#lib/server/lists.ts';
+import {
+  addConsumptionEntry,
+  deleteConsumptionEntry,
+  deleteConsumptionSlot,
+  forgetConsumptionMember,
+  moveConsumptionEntry,
+  parsePortionCount,
+  saveConsumptionSlot,
+  setConsumptionPortion,
+  updateConsumptionEntryNote
+} from '#lib/server/consumption.ts';
 import {
   createNote,
   deleteNote,
@@ -175,6 +185,7 @@ export const actions: Actions = {
         db.prepare('UPDATE trips SET owner_id=? WHERE id=?').run(nextOwner.user_id, s.trip_id);
       if (s.member_id) {
         forgetVoter(db, s.member_id);
+        forgetConsumptionMember(db, s.member_id);
         const hasHistory = Boolean(
           db
             .prepare('SELECT 1 FROM expenses WHERE trip_id=? AND payer_id=? LIMIT 1')
@@ -526,20 +537,10 @@ export const actions: Actions = {
     const existingId = String(f.get('id') || '') || undefined;
     const hasSubItems = f.has('sub_items');
     const subItemsInput = hasSubItems ? parseShoppingSubItems(f.get('sub_items')) : undefined;
-    const rawPortions = f.get('portions');
-    const portions =
-      rawPortions !== null && String(rawPortions).trim() !== ''
-        ? parseItemAmount(rawPortions)
-        : undefined;
     const rawPortionSize = f.get('portion_size');
     const portionSize =
       rawPortionSize !== null && String(rawPortionSize).trim() !== ''
         ? parseItemAmount(rawPortionSize)
-        : undefined;
-    const rawAmount = f.get('amount');
-    const amount =
-      rawAmount !== null && String(rawAmount).trim() !== ''
-        ? parseItemAmount(rawAmount)
         : undefined;
     const ownerId = f.has('owner_id') ? String(f.get('owner_id') || '').trim() || null : undefined;
     const result = db.transaction(() => {
@@ -547,9 +548,7 @@ export const actions: Actions = {
         id: existingId,
         list_id: text(f, 'list_id'),
         title: text(f, 'title', 100),
-        portions,
         portion_size: portionSize,
-        amount,
         unit: String(f.get('unit') || '')
           .trim()
           .slice(0, 20),
@@ -567,25 +566,96 @@ export const actions: Actions = {
       ...(result.sub_items !== undefined ? { sub_items: result.sub_items } : {})
     };
   }),
-  shoppingItemPortions: wrap((event, f) => {
+  consumptionSlot: wrap((event, f) => {
     const s = requireSession(event);
-    const rawPortions = f.get('portions');
-    const rawPortionSize = f.get('portion_size');
-    const updated = updateShoppingItemPortions(db, s.trip_id, text(f, 'id'), {
-      ...(rawPortions !== null && String(rawPortions).trim() !== ''
-        ? { portions: parseItemAmount(rawPortions) }
-        : {}),
-      ...(rawPortionSize !== null && String(rawPortionSize).trim() !== ''
-        ? { portion_size: parseItemAmount(rawPortionSize) }
-        : {}),
-      ...(f.has('unit')
-        ? {
-            unit: String(f.get('unit') || '')
-              .trim()
-              .slice(0, 20)
-          }
-        : {})
+    const slotId = saveConsumptionSlot(db, s.trip_id, {
+      id: String(f.get('id') || '').trim() || undefined,
+      day: String(f.get('day') || '').trim(),
+      title: text(f, 'title', 40),
+      time: String(f.get('time') || '')
+        .trim()
+        .slice(0, 20),
+      seed_defaults: f.get('seed_defaults') === 'true',
+      replace_default_title: String(f.get('replace_default_title') || '').trim() || undefined
     });
+    return { success: true, id: slotId };
+  }),
+  deleteConsumptionSlot: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteConsumptionSlot(db, s.trip_id, {
+      id: String(f.get('id') || '').trim() || undefined,
+      day: String(f.get('day') || '').trim(),
+      default_title: String(f.get('default_title') || '').trim() || undefined
+    });
+  }),
+  consumptionEntry: wrap((event, f) => {
+    const s = requireSession(event);
+    const existingItemId = String(f.get('item_id') || '').trim();
+    const rawTitle = String(f.get('title') || '').trim();
+    const result = db.transaction(() => {
+      let itemId = existingItemId;
+      if (!itemId) {
+        if (!rawTitle) throw new Error('Choose an item.');
+        let listId = String(f.get('list_id') || '').trim();
+        if (!listId) {
+          const firstList = db
+            .prepare(
+              'SELECT id FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC LIMIT 1'
+            )
+            .get(s.trip_id) as { id: string } | undefined;
+          listId = firstList?.id ?? saveShoppingList(db, s.trip_id, { name: 'Groceries' });
+        }
+        itemId = saveShoppingItem(db, s.trip_id, {
+          list_id: listId,
+          title: rawTitle.slice(0, 100),
+          unit: String(f.get('unit') || '')
+            .trim()
+            .slice(0, 20)
+        });
+      }
+      const entry = addConsumptionEntry(db, s.trip_id, {
+        slot_id: String(f.get('slot_id') || '').trim() || undefined,
+        day: String(f.get('day') || '').trim(),
+        slot_title: String(f.get('slot_title') || '').trim() || undefined,
+        seed_defaults: f.get('seed_defaults') === 'true',
+        item_id: itemId,
+        note: f.has('note') ? String(f.get('note') || '') : undefined
+      });
+      return { ...entry, item_id: itemId };
+    })();
+    return { success: true, ...result };
+  }),
+  moveConsumptionEntry: wrap((event, f) => {
+    const s = requireSession(event);
+    const result = moveConsumptionEntry(db, s.trip_id, {
+      entry_id: text(f, 'entry_id'),
+      target_slot_id: String(f.get('target_slot_id') || '').trim() || undefined,
+      target_day: String(f.get('target_day') || '').trim(),
+      target_slot_title: String(f.get('target_slot_title') || '').trim() || undefined,
+      seed_defaults: f.get('seed_defaults') === 'true',
+      ordered_entry_ids: f.has('ids') ? parseReorderIds(f.get('ids')) : undefined
+    });
+    return { success: true, ...result };
+  }),
+  consumptionEntryNote: wrap((event, f) => {
+    const s = requireSession(event);
+    updateConsumptionEntryNote(db, s.trip_id, text(f, 'id'), String(f.get('note') || ''));
+  }),
+  deleteConsumptionEntry: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteConsumptionEntry(db, s.trip_id, text(f, 'id'));
+  }),
+  consumptionPortion: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
+    if (!memberId) error(403, 'Join this trip first.');
+    const updated = setConsumptionPortion(
+      db,
+      s.trip_id,
+      text(f, 'entry_id'),
+      memberId,
+      parsePortionCount(f.get('portions'))
+    );
     return { success: true, ...updated };
   }),
   shoppingItemOwner: wrap((event, f) => {

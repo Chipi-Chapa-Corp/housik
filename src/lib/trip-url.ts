@@ -12,7 +12,7 @@ export type TripTab = (typeof TRIP_TABS)[number];
 export const EXPENSE_FILTERS = ['all', 'rent', 'product', 'other'] as const;
 export type ExpenseFilter = (typeof EXPENSE_FILTERS)[number];
 
-export const LIST_MODES = ['buy', 'bring'] as const;
+export const LIST_MODES = ['buy', 'consumption', 'bring'] as const;
 export type ListMode = (typeof LIST_MODES)[number];
 
 export const BRING_FILTERS = ['all', 'mine', 'unassigned'] as const;
@@ -21,7 +21,7 @@ export type BringFilter = (typeof BRING_FILTERS)[number];
 export const TRIP_MODALS = ['', 'settings', 'invite', 'tags'] as const;
 export type TripModal = (typeof TRIP_MODALS)[number];
 
-export type ShoppingItemView = '' | 'portions' | 'edit';
+export type ShoppingItemView = '' | 'edit';
 
 export type TripRouteState = {
   tab: TripTab;
@@ -87,6 +87,7 @@ function inferTab(raw: Partial<TripRouteState>): TripTab {
   if (raw.tab && TAB_SET.has(raw.tab)) return raw.tab;
   if (
     raw.mode === 'bring' ||
+    raw.mode === 'consumption' ||
     (raw.list && raw.list !== 'all') ||
     raw.item ||
     raw.hideBought ||
@@ -123,12 +124,19 @@ export function normalizeTripRoute(input: Partial<TripRouteState>): TripRouteSta
   }
 
   if (tab === 'lists') {
-    const mode: ListMode = input.mode === 'bring' ? 'bring' : 'buy';
+    const mode: ListMode =
+      input.mode === 'bring' ? 'bring' : input.mode === 'consumption' ? 'consumption' : 'buy';
+    if (mode === 'consumption') {
+      return {
+        ...DEFAULT_TRIP_ROUTE,
+        tab,
+        mode
+      };
+    }
     if (mode === 'buy') {
       const list = cleanId(input.list) || 'all';
       const item = cleanId(input.item);
-      const itemView: ShoppingItemView =
-        item && (input.itemView === 'portions' || input.itemView === 'edit') ? input.itemView : '';
+      const itemView: ShoppingItemView = item && input.itemView === 'edit' ? 'edit' : '';
       return {
         ...DEFAULT_TRIP_ROUTE,
         tab,
@@ -226,7 +234,7 @@ export function parseTripUrl(params: SearchParamsLike): TripRouteState {
     list: rawList || 'all',
     hideBought: params.get('bought') === 'hide',
     item: rawItem,
-    itemView: rawView === 'portions' || rawView === 'edit' ? rawView : '',
+    itemView: rawView === 'edit' ? 'edit' : '',
     bringFilter: BRING_FILTER_SET.has(rawWho) ? (rawWho as BringFilter) : 'all',
     bring: rawBring,
     bringEdit: Boolean(rawBring && rawView === 'edit'),
@@ -254,7 +262,9 @@ export function buildTripUrl(tripId: string, state: Partial<TripRouteState> = {}
     else if (normalized.modal === 'settings') params.set('modal', 'settings');
     else if (normalized.note) params.set('note', normalized.note);
   } else if (normalized.tab === 'lists') {
-    if (normalized.mode === 'bring') {
+    if (normalized.mode === 'consumption') {
+      params.set('mode', 'consumption');
+    } else if (normalized.mode === 'bring') {
       params.set('mode', 'bring');
       if (normalized.bringFilter !== 'all') params.set('who', normalized.bringFilter);
       if (normalized.person) params.set('person', normalized.person);

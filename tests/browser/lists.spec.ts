@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createFixtureTrip, loginWithTelegram, selectTripTab } from './fixtures';
 
-test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and packing lists work across members', async ({
+test('consumption grid drives read-only shopping list portions across members and packing lists work', async ({
   page,
   browser
 }) => {
@@ -31,13 +31,13 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
 
     const groceriesCard = page.getByRole('region', { name: 'Groceries' });
     await groceriesCard.getByLabel('Add item to Groceries').fill('Chicken thighs');
-    await groceriesCard.getByLabel('Amount for Groceries').fill('2');
-    await groceriesCard.getByLabel('Unit for Groceries').fill('kg');
+    await groceriesCard.getByLabel('Per portion for Groceries').fill('250');
+    await groceriesCard.getByLabel('Unit for Groceries').fill('g');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(groceriesCard.getByText('Chicken thighs')).toBeVisible();
 
     await groceriesCard.getByLabel('Add item to Groceries').fill('Oat milk');
-    await groceriesCard.getByLabel('Amount for Groceries').fill('2');
+    await groceriesCard.getByLabel('Per portion for Groceries').fill('0.5');
     await groceriesCard.getByLabel('Unit for Groceries').fill('L');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(groceriesCard.getByText('Oat milk')).toBeVisible();
@@ -54,6 +54,7 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await saladItem.getByRole('button', { name: 'Actions for Caesar salad', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Add ingredients', exact: true }).click();
     const saladDialog = page.locator('dialog[open]');
+    await expect(saladDialog.getByLabel('Portions')).toHaveCount(0);
     await saladDialog.getByLabel('New ingredient name').fill('Chicken breast');
     await saladDialog.getByLabel('New ingredient amount per 1').fill('300');
     await saladDialog.getByLabel('New ingredient unit').fill('g');
@@ -67,27 +68,13 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await saladDialog.getByLabel('New ingredient unit').fill('g');
     await saladDialog.getByRole('button', { name: 'Save', exact: true }).click();
 
+    // Unscheduled items have no portion controls and no portions badge in To buy.
+    await expect(saladItem.locator('.portion-stepper')).toHaveCount(0);
+    await expect(saladItem.locator('.row-qty')).toHaveCount(0);
     await expect(saladItem.locator('.sub-row')).toHaveCount(3);
-    await expect(saladItem.locator('.sub-leader')).toHaveCount(3);
-    await expect(saladItem.locator('.portion-val-btn')).toHaveText('1');
-    await expect(saladItem.locator('.my-portion-join')).toHaveCount(0);
     await expect(
       saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
-    ).toHaveText('300g');
-
-    await saladItem
-      .getByRole('button', { name: 'Increase portions for Caesar salad', exact: true })
-      .click();
-    await expect(saladItem.locator('.portion-val-btn')).toHaveText('2');
-    await expect(
-      saladItem.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
-    ).toHaveText('600g');
-    await expect(
-      saladItem.locator('.sub-row', { hasText: 'Iceberg' }).locator('.sub-qty-btn')
-    ).toHaveText('2pcs');
-    await expect(
-      saladItem.locator('.sub-row', { hasText: 'Parmesan' }).locator('.sub-qty-btn')
-    ).toHaveText('160g');
+    ).toHaveText('0g');
 
     // Assign dish owner via 3-dot menu and verify pill appears next to title
     await saladItem.getByRole('button', { name: 'Actions for Caesar salad', exact: true }).click();
@@ -105,7 +92,6 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await parmesanRow
       .getByRole('button', { name: 'Save ingredient quantity', exact: true })
       .click();
-    await expect(parmesanRow.locator('.sub-qty-btn')).toHaveText('200g');
 
     await parmesanRow.getByRole('button', { name: 'Mark Parmesan bought', exact: true }).click();
     await expect(saladItem.locator('.sub-row').last()).toContainText('Parmesan');
@@ -118,141 +104,237 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
 
     const drinksCard = page.getByRole('region', { name: 'Drinks' });
     await drinksCard.getByLabel('Add item to Drinks').fill('Prosecco');
-    await drinksCard.getByLabel('Amount for Drinks').fill('3');
     await drinksCard.getByLabel('Unit for Drinks').fill('bottles');
     await drinksCard.getByRole('button', { name: 'Add', exact: true }).click();
 
-    const chickenRow = groceriesCard.locator('.buy-row', { hasText: 'Chicken thighs' });
-    await expect(chickenRow.locator('.portion-val-btn')).toHaveText('2');
-    await expect(chickenRow.locator('.portion-total-btn')).toHaveText('kg');
-    await chickenRow
-      .getByRole('button', { name: 'Increase portions for Chicken thighs', exact: true })
-      .click();
-    await expect(chickenRow.locator('.portion-val-btn')).toHaveText('3');
-
-    await chickenRow
-      .getByRole('button', { name: 'Actions for Chicken thighs', exact: true })
-      .click();
-    await expect(page.getByRole('menuitem', { name: 'Exclude me', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Pay in full', exact: true })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-
-    await chickenRow
-      .getByRole('button', { name: 'Portions for Chicken thighs', exact: true })
-      .click();
-    const chickenDialog = page.getByRole('dialog', { name: 'Portions for Chicken thighs' });
-    await expect(chickenDialog).toBeVisible();
-    await chickenDialog.getByLabel('Per portion amount for Chicken thighs').fill('250');
-    await chickenDialog.getByLabel('Unit for Chicken thighs').fill('g');
-    await chickenDialog.getByRole('button', { name: 'Save portion settings', exact: true }).click();
-    await expect(chickenRow.locator('.portion-val-btn')).toHaveText('3');
-    await expect(chickenRow.locator('.portion-total-val')).toHaveText('750g');
-    await chickenRow
-      .getByRole('button', { name: 'Increase portions for Chicken thighs', exact: true })
-      .click();
-    await expect(chickenRow.locator('.portion-val-btn')).toHaveText('4');
-    await expect(chickenRow.locator('.portion-total-val')).toHaveText('1000g');
-
-    await chickenRow
-      .getByRole('button', { name: 'Mark Chicken thighs bought', exact: true })
-      .click();
-    await expect(groceriesCard.locator('.buy-row').last()).toContainText('Chicken thighs');
-    await chickenRow
-      .getByRole('button', { name: 'Mark Chicken thighs not bought', exact: true })
-      .click();
-
-    const eggsRow = groceriesCard.locator('.buy-row', { hasText: 'Eggs' });
-    await eggsRow.getByRole('button', { name: 'Mark Eggs bought', exact: true }).click();
-    await expect(groceriesCard.locator('.buy-row').last()).toContainText('Eggs');
-
-    // Add long Russian titles/units to verify mobile/iOS layout never crushes titles
+    // Add long Russian non-food items that stay outside consumption (no portions).
     await groceriesCard
       .getByLabel('Add item to Groceries')
       .fill('Таблетки для посудомойки (купить, если хозяин не подтвердит запас)');
-    await groceriesCard.getByLabel('Amount for Groceries').fill('6');
-    await groceriesCard.getByLabel('Unit for Groceries').fill('шт.');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
 
     await groceriesCard
       .getByLabel('Add item to Groceries')
       .fill('Средство для ручной мойки посуды');
-    await groceriesCard.getByLabel('Amount for Groceries').fill('1');
-    await groceriesCard.getByLabel('Unit for Groceries').fill('маленький флакон');
     await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
 
+    const eggsRow = groceriesCard.locator('.buy-row', { hasText: 'Eggs' });
+    await eggsRow.getByRole('button', { name: 'Mark Eggs bought', exact: true }).click();
+    await expect(groceriesCard.locator('.buy-row').last()).toContainText('Eggs');
+
+    // Switch to Consumption tab and distribute items into the schedule grid.
+    await page.getByRole('tab', { name: 'Consumption', exact: true }).click();
+    const board = page.getByRole('region', { name: 'Consumption schedule' });
+    await expect(board).toBeVisible();
+    const unscheduledTray = page.getByRole('region', { name: 'Unscheduled items' });
+    await expect(unscheduledTray).toContainText('Caesar salad');
+    await expect(unscheduledTray).toContainText('Chicken thighs');
+
+    // Place Caesar salad & Chicken thighs into Day 1 Dinner via the slot +Add picker.
+    const day1 = board.locator('.day-row').first();
+    const day1Dinner = day1.locator('.slot-cell[data-slot-title="Dinner"]');
+    await day1Dinner.locator('.slot-add-btn').click();
+    const pickerDialog = page.locator('.picker-popover:popover-open');
+    await expect(pickerDialog).toBeVisible();
+    await pickerDialog.getByRole('button', { name: /Caesar salad/ }).click();
+    await pickerDialog.getByRole('button', { name: /Chicken thighs/ }).click();
+    await page.keyboard.press('Escape');
+
+    await expect(day1Dinner.locator('.entry-row', { hasText: 'Caesar salad' })).toBeVisible();
+    await expect(day1Dinner.locator('.entry-row', { hasText: 'Chicken thighs' })).toBeVisible();
+
+    // Place Oat milk into Day 1 Breakfast by clicking its chip in Unscheduled tray.
+    await unscheduledTray.getByRole('button', { name: 'Oat milk', exact: true }).click();
+    const assignDialog = page.locator('.assign-popover:popover-open');
+    await expect(assignDialog).toBeVisible();
+    await assignDialog
+      .locator('.assign-day-group')
+      .first()
+      .getByRole('button', { name: 'Breakfast', exact: true })
+      .click();
+    const day1Breakfast = day1.locator('.slot-cell[data-slot-title="Breakfast"]');
+    await expect(day1Breakfast.locator('.entry-row', { hasText: 'Oat milk' })).toBeVisible();
+
+    // Drag Prosecco chip from Unscheduled into Anytime row.
+    const proseccoChip = unscheduledTray.getByRole('button', { name: 'Prosecco', exact: true });
+    const anytimeSlot = board.locator('.anytime-row .slot-cell').first();
+    const chipBox = (await proseccoChip.boundingBox())!;
+    const anytimeBox = (await anytimeSlot.boundingBox())!;
+    await page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      anytimeBox.x + anytimeBox.width / 2,
+      anytimeBox.y + anytimeBox.height / 2,
+      {
+        steps: 10
+      }
+    );
+    await page.mouse.up();
+    await expect(anytimeSlot.locator('.entry-row', { hasText: 'Prosecco' })).toBeVisible();
+
+    // Also place Caesar salad in Day 2 Lunch to verify multi-slot summing!
+    const day2Lunch = board
+      .locator('.day-row')
+      .nth(1)
+      .locator('.slot-cell[data-slot-title="Lunch"]');
+    await day2Lunch.locator('.slot-add-btn').click();
+    await page
+      .locator('.picker-popover:popover-open')
+      .getByRole('button', { name: /Caesar salad/ })
+      .click();
+    await page.keyboard.press('Escape');
+    await expect(day2Lunch.locator('.entry-row', { hasText: 'Caesar salad' })).toBeVisible();
+
+    // Edit Day 1 Dinner slot to add a time label.
+    await day1Dinner.locator('.slot-edit-btn').click({ force: true });
+    const slotDialog = page.locator('dialog[open]');
+    await slotDialog.getByLabel('Time').fill('20:30');
+    await slotDialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(day1Dinner.locator('.slot-time')).toHaveText('20:30');
+
+    // Mika votes portions: Caesar salad (1 on Day 1 Dinner, 1 on Day 2 Lunch), Chicken thighs (2), Oat milk (1), Prosecco (2).
+    const mikaSalad1 = day1Dinner.locator('.entry-row', { hasText: 'Caesar salad' });
+    await mikaSalad1
+      .getByRole('button', { name: 'Take 1 portion of Caesar salad', exact: true })
+      .click();
+    await expect(mikaSalad1.locator('.me-count')).toHaveText('1');
+
+    const mikaSalad2 = day2Lunch.locator('.entry-row', { hasText: 'Caesar salad' });
+    await mikaSalad2
+      .getByRole('button', { name: 'Take 1 portion of Caesar salad', exact: true })
+      .click();
+    await expect(mikaSalad2.locator('.me-count')).toHaveText('1');
+
+    const mikaChicken = day1Dinner.locator('.entry-row', { hasText: 'Chicken thighs' });
+    await mikaChicken
+      .getByRole('button', { name: 'Take 1 portion of Chicken thighs', exact: true })
+      .click();
+    await mikaChicken
+      .getByRole('button', { name: 'Increase your portions for Chicken thighs', exact: true })
+      .click();
+    await expect(mikaChicken.locator('.me-count')).toHaveText('2');
+
+    const mikaOat = day1Breakfast.locator('.entry-row', { hasText: 'Oat milk' });
+    await mikaOat.getByRole('button', { name: 'Take 1 portion of Oat milk', exact: true }).click();
+    await expect(mikaOat.locator('.me-count')).toHaveText('1');
+
+    const mikaProsecco = anytimeSlot.locator('.entry-row', { hasText: 'Prosecco' });
+    await mikaProsecco
+      .getByRole('button', { name: 'Take 1 portion of Prosecco', exact: true })
+      .click();
+    await mikaProsecco
+      .getByRole('button', { name: 'Increase your portions for Prosecco', exact: true })
+      .click();
+    await expect(mikaProsecco.locator('.me-count')).toHaveText('2');
+
+    // Anna joins Consumption and votes her own portions.
     await guest.reload();
     await selectTripTab(guest, 'Lists');
-    const guestGroceries = guest.getByRole('region', { name: 'Groceries' });
-    const guestSalad = guestGroceries.locator('.buy-item', { hasText: 'Caesar salad' });
-    await expect(guestSalad.locator('.portion-val-btn')).toHaveText('2');
-    await expect(guestSalad.locator('.item-owner-btn')).toHaveText('Mika');
+    await guest.getByRole('tab', { name: 'Consumption', exact: true }).click();
+    const guestBoard = guest.getByRole('region', { name: 'Consumption schedule' });
+    const guestDay1Dinner = guestBoard
+      .locator('.day-row')
+      .first()
+      .locator('.slot-cell[data-slot-title="Dinner"]');
+
+    const guestSalad = guestDay1Dinner.locator('.entry-row', { hasText: 'Caesar salad' });
+    await expect(guestSalad.locator('.entry-total')).toHaveText('1');
     await guestSalad
-      .getByRole('button', { name: 'Increase portions for Caesar salad', exact: true })
+      .getByRole('button', { name: 'Take 1 portion of Caesar salad', exact: true })
       .click();
-    await expect(guestSalad.locator('.portion-val-btn')).toHaveText('3');
+    await expect(guestSalad.locator('.entry-total')).toHaveText('2');
+
+    const guestChicken = guestDay1Dinner.locator('.entry-row', { hasText: 'Chicken thighs' });
+    await guestChicken
+      .getByRole('button', { name: 'Take 1 portion of Chicken thighs', exact: true })
+      .click();
+    await guestChicken
+      .getByRole('button', { name: 'Increase your portions for Chicken thighs', exact: true })
+      .click();
+    await expect(guestChicken.locator('.entry-total')).toHaveText('4');
+
+    const guestOat = guestBoard
+      .locator('.day-row')
+      .first()
+      .locator('.slot-cell[data-slot-title="Breakfast"]')
+      .locator('.entry-row', { hasText: 'Oat milk' });
+    await guestOat.getByRole('button', { name: 'Take 1 portion of Oat milk', exact: true }).click();
+    await expect(guestOat.locator('.entry-total')).toHaveText('2');
+
+    // Open breakdown popover on Caesar salad and verify both Mika and Anna appear.
+    await guestSalad.locator('.entry-total').click();
+    const breakdownPop = guest.locator('.entry-popover:popover-open');
+    await expect(breakdownPop).toBeVisible();
+    await expect(breakdownPop).toContainText('Mika');
+    await expect(breakdownPop).toContainText('Anna');
+    await expect(breakdownPop).toContainText('3 total');
+    await guest.keyboard.press('Escape');
+
+    // Guest checks To buy: portions are strictly read-only and equal exact consumption sums!
+    await guest.getByRole('tab', { name: /To buy/i }).click();
+    const guestGroceries = guest.getByRole('region', { name: 'Groceries' });
+    const guestBuySalad = guestGroceries.locator('.buy-item', { hasText: 'Caesar salad' });
+    await expect(guestBuySalad.locator('.portion-stepper')).toHaveCount(0);
+    await expect(guestBuySalad.locator('.portion-ro')).toHaveText('3');
+    await expect(guestBuySalad.locator('.item-owner-btn')).toHaveText('Mika');
     await expect(
-      guestSalad.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
+      guestBuySalad.locator('.sub-row', { hasText: 'Chicken breast' }).locator('.sub-qty-btn')
     ).toHaveText('900g');
+    await expect(
+      guestBuySalad.locator('.sub-row', { hasText: 'Parmesan' }).locator('.sub-qty-btn')
+    ).toHaveText('300g');
 
     // Switch dish owner directly from the pill
-    await guestSalad.locator('.item-owner-btn').click();
+    await guestBuySalad.locator('.item-owner-btn').click();
     const guestOwnerDialog = guest.getByRole('dialog', { name: 'Owner for Caesar salad' });
     await guestOwnerDialog.getByRole('button', { name: 'Anna', exact: true }).click();
-    await expect(guestSalad.locator('.item-owner-btn')).toHaveText('Anna');
+    await expect(guestBuySalad.locator('.item-owner-btn')).toHaveText('Anna');
 
-    const guestOatRow = guestGroceries.locator('.buy-row', { hasText: 'Oat milk' });
-    await guestOatRow.getByRole('button', { name: 'Portions for Oat milk', exact: true }).click();
-    const guestOatDialog = guest.getByRole('dialog', { name: 'Portions for Oat milk' });
-    await guestOatDialog.getByLabel('Per portion amount for Oat milk').fill('0.5');
-    await guestOatDialog.getByLabel('Unit for Oat milk').fill('L');
-    await guestOatDialog
-      .getByRole('button', { name: 'Save portion settings', exact: true })
-      .click();
-    await expect(guestOatRow.locator('.portion-val-btn')).toHaveText('2');
-    await expect(guestOatRow.locator('.portion-total-val')).toHaveText('1L');
-
+    // Reload Mika's page on Consumption to capture light/dark screenshots.
     await page.reload();
-    await selectTripTab(page, 'Lists');
-    const refreshedSalad = page
-      .getByRole('region', { name: 'Groceries' })
-      .locator('.buy-item', { hasText: 'Caesar salad' });
-    await expect(refreshedSalad.locator('.portion-val-btn')).toHaveText('3');
-    await expect(refreshedSalad.locator('.item-owner-btn')).toHaveText('Anna');
-    await refreshedSalad
-      .getByRole('button', { name: 'Increase portions for Caesar salad', exact: true })
+    await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+    await expect(page.getByRole('region', { name: 'Consumption schedule' })).toBeVisible();
+    await page.screenshot({ path: 'test-results/consumption-light.png', fullPage: true });
+    await page
+      .getByRole('button', { name: 'Switch to dark theme', exact: true })
+      .filter({ visible: true })
       .click();
-    await expect(refreshedSalad.locator('.portion-val-btn')).toHaveText('4');
+    await page.waitForTimeout(260);
+    await page.screenshot({ path: 'test-results/consumption-dark.png', fullPage: true });
+    await page
+      .getByRole('button', { name: 'Switch to light theme', exact: true })
+      .filter({ visible: true })
+      .click();
+    await page.waitForTimeout(260);
+
+    // Switch Mika to To buy and verify read-only sums, units, and unscheduled items.
+    await page.getByRole('tab', { name: /To buy/i }).click();
+    const refreshedGroceries = page.getByRole('region', { name: 'Groceries' });
+    const refreshedSalad = refreshedGroceries.locator('.buy-item', { hasText: 'Caesar salad' });
+    await expect(refreshedSalad.locator('.portion-ro')).toHaveText('3');
+    await expect(refreshedSalad.locator('.item-owner-btn')).toHaveText('Anna');
     await expect(
       refreshedSalad.locator('.sub-row', { hasText: 'Parmesan' }).locator('.sub-qty-btn')
-    ).toHaveText('400g');
-    await refreshedSalad
-      .getByRole('button', { name: 'Decrease portions for Caesar salad', exact: true })
-      .click();
-    await expect(refreshedSalad.locator('.portion-val-btn')).toHaveText('3');
+    ).toHaveText('300g');
 
-    const oatRow = page
-      .getByRole('region', { name: 'Groceries' })
-      .locator('.buy-row', { hasText: 'Oat milk' });
-    await expect(oatRow.locator('.portion-total-val')).toHaveText('1L');
-    await expect(oatRow.locator('.split-line')).toHaveCount(0);
+    const chickenRow = refreshedGroceries.locator('.buy-row', { hasText: 'Chicken thighs' });
+    await expect(chickenRow.locator('.portion-ro')).toHaveText('4');
+    await expect(chickenRow.locator('.portion-total-ro')).toHaveText('1000g');
+
+    const oatRow = refreshedGroceries.locator('.buy-row', { hasText: 'Oat milk' });
+    await expect(oatRow.locator('.portion-ro')).toHaveText('2');
+    await expect(oatRow.locator('.portion-total-ro')).toHaveText('1L');
+
+    // Items not in Consumption have no portions displayed at all.
+    const tabsRow = refreshedGroceries.locator('.buy-row', { hasText: 'Таблетки для посудомойки' });
+    await expect(tabsRow.locator('.row-qty')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Hide bought', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Eggs')).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Parmesan')).toHaveCount(
-      0
-    );
+    await expect(refreshedGroceries.getByText('Eggs')).toHaveCount(0);
+    await expect(refreshedGroceries.getByText('Parmesan')).toHaveCount(0);
     await page.getByRole('button', { name: 'Show bought (2)', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Groceries' }).getByText('Eggs')).toBeVisible();
-    await expect(
-      page.getByRole('region', { name: 'Groceries' }).getByText('Parmesan')
-    ).toBeVisible();
-    await expect(
-      page
-        .getByRole('region', { name: 'Groceries' })
-        .locator('.buy-item', { hasText: 'Caesar salad' })
-        .locator('.sub-row', { hasText: 'Parmesan' })
-        .locator('.sub-qty-btn')
-    ).toHaveText('300g');
+    await expect(refreshedGroceries.getByText('Eggs')).toBeVisible();
+    await expect(refreshedGroceries.getByText('Parmesan')).toBeVisible();
 
     await page.screenshot({ path: 'test-results/lists-buy-light.png', fullPage: true });
     await page
@@ -332,8 +414,33 @@ test('shopping lists with quantity stepper, 3-dot split menu, bottom sort, and p
     await expect(page.locator('article[aria-label="Anna"]').getByText('Trash bags')).toBeVisible();
     await expect(page.locator('article[aria-label="Anna"]').getByText('60 L')).toBeVisible();
 
+    // Mobile checks: Consumption, To buy, and To bring all have zero horizontal overflow.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: 'test-results/lists-bring-mobile.png', fullPage: true });
+    await page.getByRole('tab', { name: 'Consumption', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Consumption schedule' })).toBeVisible();
+    const modeTabTops = await page
+      .locator('.lists-heading .filters button')
+      .evaluateAll((buttons) =>
+        buttons.map((button) => Math.round(button.getBoundingClientRect().top))
+      );
+    expect(new Set(modeTabTops).size).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true
+    );
+    await page.screenshot({ path: 'test-results/consumption-mobile-light.png', fullPage: true });
+    await page
+      .getByRole('button', { name: 'Switch to dark theme', exact: true })
+      .filter({ visible: true })
+      .click();
+    await page.waitForTimeout(260);
+    await page.screenshot({ path: 'test-results/consumption-mobile-dark.png', fullPage: true });
+    await page
+      .getByRole('button', { name: 'Switch to light theme', exact: true })
+      .filter({ visible: true })
+      .click();
+    await page.waitForTimeout(260);
+
     await page.getByRole('tab', { name: /To buy/i }).click();
     const mobileDetergentTitle = page
       .locator('.buy-row', { hasText: 'Средство для ручной мойки посуды' })
