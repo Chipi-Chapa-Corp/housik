@@ -28,6 +28,7 @@ import {
   parseFoodKind,
   parseMeal,
   placedFood,
+  plateOf,
   portionTotals,
   roundPortions,
   shoppingRows,
@@ -426,6 +427,12 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         type: 'string',
         description:
           'One emoji shown for the item. Pass only one that the person chose: without it, the item shows the first letters of its name. Pass "" to clear it.'
+      },
+      plate: {
+        type: 'string',
+        enum: ['', 'bite', 'small', 'normal', 'big', 'none'],
+        description:
+          'How big one portion of a meal or a snack is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to clear it.'
       },
       serves: {
         type: 'number',
@@ -1512,6 +1519,7 @@ function formatShoppingItem(
       : {}),
     bought: item.bought,
     ...(item.skipped ? { not_needed: true } : {}),
+    ...(plateOf(item) ? { plate: plateOf(item) } : {}),
     ...(item.sub_items.length > 0 ? { serves: item.serves } : {}),
     ...(item.batch
       ? { hint: `Ask how many portions 1 ${item.unit} makes and save it as serves.` }
@@ -2221,6 +2229,7 @@ async function executeTripTool(
           unit,
           owner_id: ownerId,
           ...(rawArgs.emoji !== undefined ? { emoji: String(rawArgs.emoji) } : {}),
+          ...(rawArgs.plate !== undefined ? { plate: String(rawArgs.plate) } : {}),
           ...(rawArgs.serves !== undefined ? { serves: parseItemAmount(rawArgs.serves) } : {})
         });
         if (subItemsInput !== undefined) saveShoppingSubItems(db, tripId, itemId, subItemsInput);

@@ -43,7 +43,15 @@ export type FoodSource = {
 export type ItemPatch = Partial<
   Pick<
     ShoppingItem,
-    'title' | 'list_id' | 'owner_id' | 'unit' | 'portions' | 'portion_size' | 'emoji' | 'serves'
+    | 'title'
+    | 'list_id'
+    | 'owner_id'
+    | 'unit'
+    | 'portions'
+    | 'portion_size'
+    | 'emoji'
+    | 'plate'
+    | 'serves'
   >
 > & { sub_items?: Pick<ShoppingSubItem, 'id' | 'title' | 'amount' | 'unit'>[] };
 
@@ -266,6 +274,7 @@ export class FoodPlan {
       owner_id: null,
       kind: list.kind,
       emoji: input.emoji,
+      plate: '',
       serves: 1,
       batch: false,
       bought: false,

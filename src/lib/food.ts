@@ -1,4 +1,11 @@
-import type { ConsumptionSlot, FoodKind, FoodPick, ShoppingItem, ShoppingList } from './types.ts';
+import type {
+  ConsumptionSlot,
+  FoodKind,
+  FoodPick,
+  PlateSize,
+  ShoppingItem,
+  ShoppingList
+} from './types.ts';
 
 export const FOOD_KINDS = ['meal', 'snack', 'drink', 'other'] as const satisfies FoodKind[];
 export const KIND_TITLES: Record<FoodKind, string> = {
@@ -567,6 +574,53 @@ const ingredientKey = (name: string) => name.trim().toLowerCase();
 export function perPortion(item: ShoppingItem, amount: number): number {
   return amount / (item.serves > 0 ? item.serves : 1);
 }
+
+// ---- How big a portion is ----------------------------------------------------------------------
+
+/** `upTo` is the most grams one portion of this size has. A recipe never gets `none`. */
+export const PLATES: { size: PlateSize; title: string; weight: string; upTo: number }[] = [
+  { size: 'bite', title: 'Bite', weight: 'up to 75', upTo: 75 },
+  { size: 'small', title: 'Small', weight: '≈ 100', upTo: 150 },
+  { size: 'normal', title: 'Normal', weight: '≈ 200', upTo: 299 },
+  { size: 'big', title: 'Big', weight: '300+', upTo: Infinity },
+  { size: 'none', title: 'No size', weight: '', upTo: Infinity }
+];
+
+export function parsePlate(value: unknown): PlateSize | '' {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  const plate = PLATES.find(({ size }) => size === text);
+  if (!plate) throw new Error('Choose how big a portion is.');
+  return plate.size;
+}
+
+/** Drinks aren't served on a plate. */
+export const hasPlate = (kind: FoodKind) => isEaten(kind) && kind !== 'drink';
+
+/**
+ * The size someone chose, or the one the recipe adds up to. A piece or a pack can weigh anything,
+ * so with one of those only a recipe that is already big without it has a size of its own.
+ */
+export function plateOf(item: ShoppingItem): PlateSize | '' {
+  if (!hasPlate(item.kind)) return '';
+  if (item.plate || item.batch) return item.plate;
+  const parts = item.sub_items.length
+    ? item.sub_items.map(({ amount, unit }) => ({ amount: perPortion(item, amount), unit }))
+    : [{ amount: item.portion_size, unit: item.unit }];
+  let grams = 0;
+  let sure = true;
+  for (const { amount, unit } of parts) {
+    if (isVagueUnit(unit)) continue;
+    const known = KNOWN_UNITS.get(plainUnit(unit));
+    if (known && known.unit in BIG_UNITS) grams += amount * known.factor;
+    else sure = false;
+  }
+  if (grams <= 0) return '';
+  const { size } = PLATES.find(({ upTo }) => Math.round(grams) <= upTo)!;
+  return sure || size === 'big' ? size : '';
+}
+
+// ---- Rows of the shopping list -----------------------------------------------------------------
 
 const byName = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
 

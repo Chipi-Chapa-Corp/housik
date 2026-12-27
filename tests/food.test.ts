@@ -13,6 +13,7 @@ import {
   mealPortions,
   mealTable,
   parseEmoji,
+  plateOf,
   placedFood,
   portionTotals,
   shoppingRows,
@@ -461,6 +462,54 @@ test('spellings of one unit add up and the text people wrote stays', () => {
   });
   assert.deepEqual([item(batch).batch, item(batch).serves, item(batch).unit], [false, 5, 'замес']);
   assert.equal(amounts()['Яйца'], '11 шт.');
+});
+
+test('a portion is as big as someone said, or as its recipe adds up to', () => {
+  const db = createDb();
+  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const drinks = saveShoppingList(db, 't1', { name: 'Drinks', kind: 'drink' });
+  const title = 'Soup';
+  const item = saveShoppingItem(db, 't1', { list_id: main, title, unit: '', serves: 2 });
+  const size = () =>
+    plateOf(
+      trip(db)
+        .lists.flatMap((list) => list.items)
+        .find((entry) => entry.id === item)!
+    );
+  const recipe = (...parts: [number, string][]) => {
+    const rows = parts.map(([amount, unit], index) => ({ title: `Part ${index}`, amount, unit }));
+    saveShoppingSubItems(db, 't1', item, rows);
+    return size();
+  };
+  const save = (patch: { plate?: string; list_id?: string; unit?: string }) =>
+    saveShoppingItem(db, 't1', { id: item, list_id: main, title, unit: '', ...patch });
+
+  assert.equal(size(), '');
+  assert.equal(recipe([150, 'г']), 'bite');
+  assert.equal(recipe([200, 'g'], [50, 'мл'], [1, 'по вкусу']), 'small');
+  assert.equal(recipe([0.4, 'кг']), 'normal');
+  assert.equal(recipe([0.6, 'л']), 'big');
+  // Nobody knows what a piece weighs, but it can't make a big portion smaller.
+  assert.equal(recipe([400, 'г'], [1, 'шт']), '');
+  assert.equal(recipe([600, 'г'], [1, 'шт']), 'big');
+  assert.equal(recipe([1, 'по вкусу']), '');
+
+  save({ plate: 'small' });
+  assert.equal(recipe([600, 'г']), 'small');
+  save({});
+  assert.equal(size(), 'small');
+  assert.throws(() => save({ plate: 'huge' }), /how big/);
+  save({ plate: 'none' });
+  assert.equal(size(), 'none');
+  save({ list_id: drinks });
+  assert.equal(size(), '');
+  save({ plate: '' });
+  assert.equal(size(), 'big');
+  // The unit of the dish itself only counts when it has no ingredients.
+  save({ unit: 'замес' });
+  assert.equal(size(), 'big');
+  recipe();
+  assert.equal(size(), '');
 });
 
 test('food shows the emoji someone chose, or letters of its name', () => {

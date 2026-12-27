@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { isBatchUnit, isEaten, listKind, parseEmoji, parseFoodKind } from '#lib/food.ts';
+import {
+  isBatchUnit,
+  isEaten,
+  listKind,
+  parseEmoji,
+  parseFoodKind,
+  parsePlate
+} from '#lib/food.ts';
 import type {
   BringItem,
   FoodKind,
@@ -277,6 +284,8 @@ function migrateFood(db: Database.Database) {
     shopping_lists: { kind: "TEXT NOT NULL DEFAULT ''" },
     shopping_items: {
       emoji: "TEXT NOT NULL DEFAULT ''",
+      // Empty until someone says how big a portion is.
+      plate: "TEXT NOT NULL DEFAULT ''",
       // Empty until someone says how many portions the ingredients are for.
       serves: 'REAL CHECK(serves > 0)',
       skipped: 'INTEGER NOT NULL DEFAULT 0',
@@ -367,7 +376,7 @@ export function tripLists(
   const kinds = new Map<string, FoodKind>(lists.map((list) => [list.id, list.kind]));
   const rawItems = db
     .prepare(
-      'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,skipped,bought_by,emoji,serves FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
+      'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,skipped,bought_by,emoji,plate,serves FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
@@ -382,6 +391,7 @@ export function tripLists(
     skipped: number;
     bought_by: string | null;
     emoji: string;
+    plate: string;
     serves: number | null;
   }[];
   const rawSubItems = db
@@ -436,6 +446,7 @@ export function tripLists(
       owner_id: row.owner_id,
       kind,
       emoji: row.emoji,
+      plate: parsePlate(row.plate),
       serves: storedAmount(row.serves) || 1,
       batch: isFood && row.serves === null && subItems.length > 0 && isBatchUnit(row.unit),
       skipped: row.skipped === 1,
@@ -539,11 +550,13 @@ export function saveShoppingItem(
     unit: string;
     owner_id?: string | null;
     emoji?: string;
+    plate?: string;
     serves?: number;
   }
 ): string {
   const look = {
     emoji: input.emoji === undefined ? undefined : parseEmoji(input.emoji),
+    plate: input.plate === undefined ? undefined : parsePlate(input.plate),
     serves: input.serves === undefined ? undefined : parseItemAmount(input.serves)
   };
   const saveLook = (itemId: string) => {

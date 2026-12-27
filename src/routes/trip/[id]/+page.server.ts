@@ -549,6 +549,7 @@ export const actions: Actions = {
           .slice(0, 20),
         owner_id: ownerId,
         ...(f.has('emoji') ? { emoji: String(f.get('emoji') || '') } : {}),
+        ...(f.has('plate') ? { plate: String(f.get('plate') || '') } : {}),
         ...(f.has('serves') ? { serves: parseItemAmount(f.get('serves')) } : {})
       });
       const subItems =
