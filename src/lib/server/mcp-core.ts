@@ -30,7 +30,6 @@ import {
   placedFood,
   portionTotals,
   roundPortions,
-  SHELVES,
   shoppingRows,
   tripNeeds,
   type ShoppingRow
@@ -566,7 +565,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_shopping_list',
     description:
-      'Get what to buy: one row per thing, with the amounts of every dish that uses it added up for the portions people picked (and the estimate for those who have not). Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
+      'Get what to buy: one row per thing in alphabetical order, with the amounts of every dish that uses it added up for the portions people picked (and the estimate for those who have not). Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
     inputSchema: schema({
       state: {
         type: 'string',
@@ -2445,29 +2444,24 @@ async function executeTripTool(
       const query = String(rawArgs.query ?? '')
         .trim()
         .toLowerCase();
-      const found = SHELVES.flatMap((shelf) =>
-        rows
-          .filter(
-            (row) =>
-              row.shelf === shelf.key &&
-              (state === 'all' || row.state === SHOPPING_STATES[state]) &&
-              row.key.includes(query)
-          )
-          .map((row) => ({
-            ...formatShoppingRow(row, memberNames),
-            shelf: shelf.title,
-            ...(rawArgs.includeUses === true
-              ? {
-                  uses: row.uses.map((use) => ({
-                    item_id: use.itemId,
-                    title: use.title,
-                    portions: use.portions,
-                    amount: use.amount
-                  }))
-                }
-              : {})
-          }))
-      );
+      const found = rows
+        .filter(
+          (row) =>
+            (state === 'all' || row.state === SHOPPING_STATES[state]) && row.key.includes(query)
+        )
+        .map((row) => ({
+          ...formatShoppingRow(row, memberNames),
+          ...(rawArgs.includeUses === true
+            ? {
+                uses: row.uses.map((use) => ({
+                  item_id: use.itemId,
+                  title: use.title,
+                  portions: use.portions,
+                  amount: use.amount
+                }))
+              }
+            : {})
+        }));
       return jsonResult(
         paginateToBudget(
           found,

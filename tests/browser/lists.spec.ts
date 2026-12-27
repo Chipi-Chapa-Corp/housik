@@ -157,12 +157,19 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     const row = guest.locator('.line', { hasText: 'Milk' });
     await expect(row).toHaveCount(1);
     await expect(row.locator('.amount')).toHaveText('1 kg + 1');
-    await row.locator('.amount').click();
+    // Anywhere but the circle shows what it is for.
+    await row.getByText('Milk', { exact: true }).first().click();
     await expect(row.locator('.uses > div')).toHaveCount(2);
+    await expect(guest.locator('.line.bought')).toHaveCount(0);
     // It only comes from the lists.
     await expect(guest.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
     await Promise.all([saved(guest, 'crossOff'), row.locator('.tick').click()]);
     await expect(guest.getByText('1 left')).toBeVisible();
+    await row.locator('.amount').click();
+    await expect(row.locator('.uses')).toHaveCount(0);
+    await row.getByText('Milk', { exact: true }).click();
+    await expect(row.locator('.uses > div')).toHaveCount(2);
+    await expect(guest.locator('.line.bought', { hasText: 'Milk' })).toBeVisible();
 
     await page.reload();
     await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
@@ -334,6 +341,7 @@ test('anyone can be set to 0, also before they have picked', async ({ page }) =>
     await expect(dish.getByRole('heading', { name: 'Olivier', exact: true })).toBeVisible();
   };
 
+  await expect(dish.getByRole('region', { name: 'Who wants it' })).toContainText('Portions');
   // Nobody else has picked, so they count as much as you.
   await expect(field('You')).toHaveValue('1');
   await expect(field('Jamie')).toHaveValue('1');

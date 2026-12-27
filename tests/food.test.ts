@@ -421,12 +421,12 @@ test('the shopping list has one row per ingredient', () => {
     return shoppingRows(lists, portionTotals(food.filter((one) => !one.guess)));
   };
   assert.deepEqual(
-    rows().map((row) => [row.name, row.amount, row.shelf, row.state, row.uses.length]),
+    rows().map((row) => [row.name, row.amount, row.state, row.uses.length]),
     [
-      ['Молоко', '1.15 л', 'dairy', 'open', 2],
-      ['Яйца', '3 шт', 'dairy', 'open', 1],
-      ['Хлеб', '300 г', 'bakery', 'open', 1],
-      ['Bags', '2 rolls', 'other', 'open', 1]
+      ['Молоко', '1.15 л', 'open', 2],
+      ['Хлеб', '300 г', 'open', 1],
+      ['Яйца', '3 шт', 'open', 1],
+      ['Bags', '2 rolls', 'open', 1]
     ]
   );
   assert.deepEqual(
@@ -536,18 +536,18 @@ test('food shows the emoji someone chose, or letters of its name', () => {
   assert.equal(shown(), '🍭');
 });
 
-test('a word inside another word does not decide the shelf', () => {
+test('the shopping list goes from A to Z, whatever was crossed off', () => {
   const db = createDb();
   const list = saveShoppingList(db, 't1', { name: 'To buy', kind: 'other' });
-  const shelf = (title: string) => {
-    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' });
-    const rows = shoppingRows(tripLists(db, 't1').shoppingLists, new Map());
-    return rows.find((row) => row.name === title)?.shelf;
-  };
-  assert.equal(shelf('Конфеты'), 'sweets');
-  assert.equal(shelf('Фета (пачка)'), 'dairy');
-  assert.equal(shelf('Eggplant'), 'produce');
-  assert.equal(shelf('Чай (зелёный)'), 'drinks');
+  const ids = ['хлеб', 'Milk', 'Ёлка', 'Арбуз', 'eggs', 'жир'].map((title) =>
+    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' })
+  );
+  const names = () =>
+    shoppingRows(tripLists(db, 't1').shoppingLists, new Map()).map((row) => row.name);
+  const sorted = ['Арбуз', 'Ёлка', 'жир', 'хлеб', 'eggs', 'Milk'];
+  assert.deepEqual(names(), sorted);
+  crossOff(db, 't1', { item_ids: [ids[3]], sub_ids: [], state: 'bought', member_id: 'm1' });
+  assert.deepEqual(names(), sorted);
 });
 
 test('nobody is stopped from picking many portions', () => {
