@@ -361,7 +361,7 @@ test('picking for one person changes nobody else', async ({ page }) => {
   await done(page);
 
   // The tile, the table and the shopping list count the same, and you see who still has to pick.
-  await expect(face('You')).toContainText('Pick');
+  await expect(face('You')).toHaveText('You');
   await expect(face('Sam')).toContainText('No picks');
   await expect(face('Robin')).toContainText('Too little');
   await face('Everyone').click();

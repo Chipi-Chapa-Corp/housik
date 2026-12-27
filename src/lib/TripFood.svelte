@@ -233,9 +233,8 @@
       {#if warn}<i><TriangleAlert size={14} /></i>{/if}
     </span>
     <b>{name}</b>
-    {#if warn}<em>{warn}</em>{:else if memberId && plan.waits(memberId)}<em
-        class={memberId === plan.me ? 'turn' : 'waits'}
-        >{memberId === plan.me ? 'Pick' : 'No picks'}</em
+    {#if warn}<em>{warn}</em>{:else if memberId && memberId !== plan.me && plan.waits(memberId)}<em
+        class="waits">No picks</em
       >{/if}
   </button>
 {/snippet}
@@ -510,10 +509,6 @@
     font-weight: 700;
     line-height: 1.15;
     color: var(--amber);
-  }
-
-  .person .turn {
-    color: var(--red);
   }
 
   .person .waits {
