@@ -2,21 +2,33 @@
   import { refreshAll } from '$app/navigation';
   import { onMount, tick, untrack } from 'svelte';
   import {
+    CalendarDays,
+    Car,
     Check,
     ChevronDown,
     ChevronRight,
+    Clock,
+    Cookie,
+    Flame,
     GripVertical,
     Minus,
+    Moon,
     Pencil,
     Plus,
     Search,
+    Sun,
+    Sunrise,
     Trash2,
+    Utensils,
+    Wine,
     X
   } from '@lucide/svelte';
+  import MemberAvatar from '#lib/MemberAvatar.svelte';
   import Modal from '#lib/Modal.svelte';
   import NameBubble from '#lib/NameBubble.svelte';
   import { tripDays } from '#lib/dates.ts';
   import { postAction as sendAction } from '#lib/post-action.ts';
+  import { slidePill } from '#lib/slide-pill.ts';
   import type {
     ConsumptionEntry,
     ConsumptionSlot,
@@ -26,9 +38,12 @@
   } from '#lib/types.ts';
 
   const DEFAULT_SLOT_TITLES = ['Breakfast', 'Lunch', 'Dinner'] as const;
+  const MAX_FACES = 3;
   const REFRESH_MS = 20_000;
 
   type DisplaySlot = ConsumptionSlot & { virtual?: boolean };
+  type SlotIconKind =
+    'sunrise' | 'sun' | 'moon' | 'snack' | 'grill' | 'road' | 'drinks' | 'clock' | 'meal';
 
   type ActiveDrag =
     | {
@@ -66,6 +81,7 @@
     currentMemberId,
     shoppingLists,
     consumptionSlots,
+    onToggleListFood,
     onNotice
   }: {
     tripId: string;
@@ -75,6 +91,7 @@
     currentMemberId: string | null;
     shoppingLists: ShoppingList[];
     consumptionSlots: ConsumptionSlot[];
+    onToggleListFood: (listId: string, isFood: boolean) => Promise<void>;
     onNotice: (text: string) => void;
   } = $props();
 
@@ -82,6 +99,7 @@
   let inFlight = 0;
   let error = $state('');
   let unscheduledCollapsed = $state(false);
+  let unscheduledTab = $state('all');
 
   $effect(() => {
     const incoming = consumptionSlots;
@@ -130,6 +148,21 @@
     return String(roundAmount(value));
   }
 
+  function slotIconKind(title: string, day: string): SlotIconKind {
+    const lower = title.trim().toLowerCase();
+    if (!day && (lower === 'anytime' || lower === 'любое время')) return 'clock';
+    if (/breakfast|brunch|morning|завтрак|бранч|утр/.test(lower)) return 'sunrise';
+    if (/lunch|midday|обед|полдн/.test(lower)) return 'sun';
+    if (/dinner|supper|evening|night|nye|ужин|вечер|стол|нг/.test(lower)) return 'moon';
+    if (/snack|tea|coffee|dessert|перекус|снэк|снек|чай|кофе|сладк|торт/.test(lower))
+      return 'snack';
+    if (/grill|bbq|shashlik|гриль|шашлык|мангал|кост/.test(lower)) return 'grill';
+    if (/road|travel|flight|drive|car|arrival|depart|дорог|прил[её]т|выезд|машин/.test(lower))
+      return 'road';
+    if (/drink|bar|wine|beer|напит|бар|алко/.test(lower)) return 'drinks';
+    return 'meal';
+  }
+
   const dayFormatter = new Intl.DateTimeFormat('en-GB', {
     weekday: 'short',
     day: 'numeric',
@@ -144,9 +177,16 @@
 
   const allItems = $derived(
     shoppingLists.flatMap((list) =>
-      list.items.map((item) => ({ item, listId: list.id, listName: list.name }))
+      list.items.map((item) => ({
+        item,
+        listId: list.id,
+        listName: list.name,
+        isFood: list.is_food
+      }))
     )
   );
+  const foodLists = $derived(shoppingLists.filter((list) => list.is_food));
+  const foodItems = $derived(allItems.filter((entry) => entry.isFood));
   const itemById = $derived(new Map(allItems.map((entry) => [entry.item.id, entry])));
   const memberById = $derived(new Map(members.map((member) => [member.id, member])));
   const orderedMembers = $derived([
@@ -231,7 +271,26 @@
     new Set(localSlots.flatMap((slot) => slot.entries.map((entry) => entry.item_id)))
   );
   const unscheduledItems = $derived(
-    allItems.filter((entry) => !scheduledItemIds.has(entry.item.id))
+    foodItems.filter((entry) => !scheduledItemIds.has(entry.item.id))
+  );
+  const unscheduledListTabs = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const entry of unscheduledItems) {
+      counts.set(entry.listId, (counts.get(entry.listId) ?? 0) + 1);
+    }
+    return foodLists
+      .filter((list) => (counts.get(list.id) ?? 0) > 0)
+      .map((list) => ({ id: list.id, name: list.name, count: counts.get(list.id) ?? 0 }));
+  });
+  const activeUnscheduledTab = $derived(
+    unscheduledTab === 'all' || unscheduledListTabs.some((tab) => tab.id === unscheduledTab)
+      ? unscheduledTab
+      : 'all'
+  );
+  const visibleUnscheduledItems = $derived(
+    activeUnscheduledTab === 'all'
+      ? unscheduledItems
+      : unscheduledItems.filter((entry) => entry.listId === activeUnscheduledTab)
   );
 
   const totalPortionsByItem = $derived.by(() => {
@@ -250,6 +309,12 @@
   function entryMemberPortions(entry: ConsumptionEntry, memberId: string | null): number {
     if (!memberId) return 0;
     return entry.portions.find((portion) => portion.member_id === memberId)?.portions ?? 0;
+  }
+
+  function entryVoters(entry: ConsumptionEntry): Member[] {
+    return entry.portions
+      .map((portion) => memberById.get(portion.member_id))
+      .filter((member): member is Member => Boolean(member));
   }
 
   function entryBreakdownTooltip(entry: ConsumptionEntry): string {
@@ -315,7 +380,8 @@
     const slot = openPickerSlot;
     const needle = pickerQuery.trim().toLowerCase();
     const inThisSlot = new Set(slot?.entries.map((entry) => entry.item_id) ?? []);
-    const matched = allItems.filter(({ item, listName }) => {
+    const pool = foodItems.length > 0 ? foodItems : allItems;
+    const matched = pool.filter(({ item, listName }) => {
       if (!needle) return true;
       return item.title.toLowerCase().includes(needle) || listName.toLowerCase().includes(needle);
     });
@@ -332,7 +398,7 @@
   const canCreateFromPicker = $derived.by(() => {
     const trimmed = pickerQuery.trim();
     if (!trimmed) return false;
-    return !allItems.some(({ item }) => item.title.trim().toLowerCase() === trimmed.toLowerCase());
+    return !foodItems.some(({ item }) => item.title.trim().toLowerCase() === trimmed.toLowerCase());
   });
 
   function positionPopover(el: HTMLElement, anchor: HTMLElement, align: 'left' | 'right' = 'left') {
@@ -720,6 +786,30 @@
   }
 </script>
 
+{#snippet slotIcon(kind: SlotIconKind)}
+  <span class="slot-ico" aria-hidden="true">
+    {#if kind === 'sunrise'}
+      <Sunrise size={14} strokeWidth={1.8} />
+    {:else if kind === 'sun'}
+      <Sun size={14} strokeWidth={1.8} />
+    {:else if kind === 'moon'}
+      <Moon size={14} strokeWidth={1.8} />
+    {:else if kind === 'snack'}
+      <Cookie size={14} strokeWidth={1.8} />
+    {:else if kind === 'grill'}
+      <Flame size={14} strokeWidth={1.8} />
+    {:else if kind === 'road'}
+      <Car size={14} strokeWidth={1.8} />
+    {:else if kind === 'drinks'}
+      <Wine size={14} strokeWidth={1.8} />
+    {:else if kind === 'clock'}
+      <Clock size={14} strokeWidth={1.8} />
+    {:else}
+      <Utensils size={14} strokeWidth={1.8} />
+    {/if}
+  </span>
+{/snippet}
+
 <svelte:window
   onpointermove={handleDragMove}
   onpointerup={finishDrag}
@@ -771,21 +861,54 @@
 
   {#if unscheduledItems.length > 0}
     <section class="unscheduled-tray" aria-label="Unscheduled items">
-      <button
-        type="button"
-        class="tray-toggle"
-        aria-expanded={!unscheduledCollapsed}
-        onclick={() => (unscheduledCollapsed = !unscheduledCollapsed)}
-      >
-        <span class="tray-title">
-          {#if unscheduledCollapsed}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
-          Unscheduled
-          <span class="tray-count">{unscheduledItems.length}</span>
-        </span>
-      </button>
+      <div class="tray-head">
+        <button
+          type="button"
+          class="tray-toggle"
+          aria-expanded={!unscheduledCollapsed}
+          onclick={() => (unscheduledCollapsed = !unscheduledCollapsed)}
+        >
+          <span class="tray-title">
+            {#if unscheduledCollapsed}<ChevronRight size={15} />{:else}<ChevronDown
+                size={15}
+              />{/if}
+            Unscheduled
+            <span class="tray-count">{unscheduledItems.length}</span>
+          </span>
+        </button>
+
+        {#if !unscheduledCollapsed && unscheduledListTabs.length > 1}
+          <div
+            class="filters tray-filters"
+            role="tablist"
+            aria-label="Unscheduled lists"
+            use:slidePill={`${activeUnscheduledTab}:${unscheduledListTabs.map((tab) => `${tab.id}:${tab.count}`).join(',')}`}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeUnscheduledTab === 'all'}
+              class:active={activeUnscheduledTab === 'all'}
+              onclick={() => (unscheduledTab = 'all')}>All</button
+            >
+            {#each unscheduledListTabs as listTab (listTab.id)}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeUnscheduledTab === listTab.id}
+                class:active={activeUnscheduledTab === listTab.id}
+                onclick={() => (unscheduledTab = listTab.id)}
+              >
+                {listTab.name}<span class="pill-count">{listTab.count}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
       {#if !unscheduledCollapsed}
         <div class="tray-chips">
-          {#each unscheduledItems as { item, listName } (item.id)}
+          {#each visibleUnscheduledItems as { item, listName } (item.id)}
             <button
               type="button"
               class="unscheduled-chip"
@@ -793,7 +916,7 @@
                 activeDrag.kind === 'unscheduled' &&
                 activeDrag.itemId === item.id}
               data-unscheduled-item-id={item.id}
-              title={shoppingLists.length > 1 ? listName : undefined}
+              title={foodLists.length > 1 ? listName : undefined}
               onpointerdown={(event) => startChipDrag(event, item)}
               onclick={(event) => {
                 if (activeDrag?.started) return;
@@ -807,6 +930,25 @@
         </div>
       {/if}
     </section>
+  {:else if foodLists.length === 0 && shoppingLists.length > 0}
+    <section class="unscheduled-tray food-prompt" aria-label="Food lists">
+      <span class="tray-title">
+        <Utensils size={14} strokeWidth={1.8} />
+        Mark food lists
+      </span>
+      <div class="tray-chips">
+        {#each shoppingLists as list (list.id)}
+          <button
+            type="button"
+            class="unscheduled-chip food-pick-chip"
+            onclick={() => onToggleListFood(list.id, true)}
+          >
+            <span>{list.name}</span>
+            <Plus size={13} />
+          </button>
+        {/each}
+      </div>
+    </section>
   {/if}
 
   <section class="consumption-board" aria-label="Consumption schedule">
@@ -815,7 +957,16 @@
       {@const isAnytime = day === ''}
       <div class="day-row" class:anytime-row={isAnytime} data-consumption-day={day || 'anytime'}>
         <div class="day-rail">
-          <div class="day-label">{formatDay(day)}</div>
+          <div class="day-label">
+            <span class="day-ico" aria-hidden="true">
+              {#if isAnytime}
+                <Clock size={14} strokeWidth={1.8} />
+              {:else}
+                <CalendarDays size={14} strokeWidth={1.8} />
+              {/if}
+            </span>
+            <span>{formatDay(day)}</span>
+          </div>
           <button
             type="button"
             class="icon-btn sm day-add-btn"
@@ -842,6 +993,7 @@
                 {#if !(isAnytime && daySlots.length === 1 && slot.title.toLowerCase() === 'anytime' && !slot.time)}
                   <div class="slot-head">
                     <div class="slot-head-label">
+                      {@render slotIcon(slotIconKind(slot.title, day))}
                       <span class="slot-title">{slot.title}</span>
                       {#if slot.time}
                         <span class="slot-time">{slot.time}</span>
@@ -864,6 +1016,7 @@
                       {@const itemMeta = itemById.get(entry.item_id)}
                       {@const title = itemMeta?.item.title ?? 'Item'}
                       {@const mine = entryMemberPortions(entry, currentMemberId)}
+                      {@const voters = entryVoters(entry)}
                       <div
                         class="entry-row"
                         class:mine-active={mine > 0}
@@ -898,13 +1051,21 @@
                         <div class="entry-controls">
                           <button
                             type="button"
-                            class="entry-total"
-                            class:zero={entry.total_portions === 0}
+                            class="entry-who"
                             title={entryBreakdownTooltip(entry)}
                             aria-label={`Total portions for ${title}: ${formatAmount(entry.total_portions)}`}
                             onclick={(event) => toggleEntryPopover(entry, event.currentTarget)}
                           >
-                            {formatAmount(entry.total_portions)}
+                            {#if voters.length > 0}
+                              <span class="entry-faces" aria-hidden="true">
+                                {#each voters.slice(-MAX_FACES) as member (member.id)}
+                                  <MemberAvatar {member} />
+                                {/each}
+                              </span>
+                            {/if}
+                            <span class="entry-total" class:zero={entry.total_portions === 0}>
+                              {formatAmount(entry.total_portions)}
+                            </span>
                           </button>
 
                           {#if currentMemberId}
@@ -1035,7 +1196,7 @@
         >
           <span class="pop-item-text">
             <span class="pop-item-title">{item.title}</span>
-            {#if shoppingLists.length > 1}
+            {#if foodLists.length > 1 || (foodLists.length === 0 && shoppingLists.length > 1)}
               <span class="pop-item-meta">{listName}</span>
             {/if}
           </span>
@@ -1047,7 +1208,7 @@
         </button>
       {:else}
         {#if !canCreateFromPicker}
-          <p class="pop-empty">No items in shopping lists yet</p>
+          <p class="pop-empty">No food items yet</p>
         {/if}
       {/each}
       {#if canCreateFromPicker}
@@ -1244,13 +1405,21 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    min-width: 0;
   }
 
-  .tray-toggle {
+  .tray-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    min-width: 0;
+  }
+
+  .tray-toggle {
+    display: inline-flex;
+    align-items: center;
     text-align: left;
   }
 
@@ -1268,6 +1437,24 @@
     font-weight: 600;
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
+  }
+
+  .tray-filters {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+  }
+
+  .tray-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tray-filters button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 5px 11px;
+    font-size: 0.8125rem;
   }
 
   .tray-chips {
@@ -1296,6 +1483,11 @@
       border-color 0.14s var(--ease);
   }
 
+  .food-pick-chip {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
   .unscheduled-chip:hover {
     background: var(--surface-sub);
     border-color: var(--line-strong);
@@ -1319,7 +1511,7 @@
 
   .day-row {
     display: grid;
-    grid-template-columns: 144px minmax(0, 1fr);
+    grid-template-columns: 158px minmax(0, 1fr);
     border-bottom: 1px solid var(--line);
   }
 
@@ -1332,7 +1524,7 @@
   }
 
   .day-rail {
-    padding: 15px 10px 15px 18px;
+    padding: 15px 10px 15px 16px;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -1340,12 +1532,23 @@
   }
 
   .day-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     font-size: 0.9375rem;
     font-weight: 700;
     letter-spacing: -0.02em;
     color: var(--ink);
     line-height: 1.35;
     white-space: nowrap;
+  }
+
+  .day-ico,
+  .slot-ico {
+    display: inline-flex;
+    align-items: center;
+    color: var(--ink-3);
+    flex-shrink: 0;
   }
 
   .anytime-row .day-label {
@@ -1395,8 +1598,8 @@
 
   .slot-head-label {
     display: flex;
-    align-items: baseline;
-    gap: 7px;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
     flex-wrap: wrap;
   }
@@ -1517,17 +1720,37 @@
     flex-shrink: 0;
   }
 
-  .entry-total {
-    min-width: 22px;
+  .entry-who {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     height: 26px;
     padding: 0 5px;
-    border-radius: 8px;
+    border-radius: 999px;
+    transition: background-color 0.14s var(--ease);
+  }
+
+  .entry-who:hover {
+    background: var(--surface-sub);
+  }
+
+  .entry-faces {
+    --avatar-size: 18px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .entry-faces > :global(* + *) {
+    margin-left: -6px;
+  }
+
+  .entry-total {
+    min-width: 14px;
     font-size: 0.875rem;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
     color: var(--ink-2);
     text-align: center;
-    transition: background-color 0.14s var(--ease);
   }
 
   .entry-total.zero {
@@ -1535,8 +1758,7 @@
     font-weight: 500;
   }
 
-  .entry-total:hover {
-    background: var(--surface-sub);
+  .entry-who:hover .entry-total {
     color: var(--ink);
   }
 

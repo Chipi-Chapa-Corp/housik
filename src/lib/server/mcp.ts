@@ -4,6 +4,7 @@ import { amountInput, convertInput } from './exchange-rates';
 import { startHousikMcpHttpServer } from './mcp-core';
 import { deleteReceipt, receiptFile } from './receipts';
 import { resolveMapLocationUrl } from './trip-location';
+import { createWeatherStore } from './weather';
 
 let started = false;
 
@@ -16,6 +17,7 @@ export function startMcpServer() {
     throw new Error(`Invalid MCP_PORT: ${rawPort}`);
   }
   const host = (env.MCP_HOST || '127.0.0.1').trim();
+  const getWeather = createWeatherStore(db, env.FORECAST_URL, env.WEATHER_ARCHIVE_URL);
   started = true;
   void startHousikMcpHttpServer(
     {
@@ -24,7 +26,8 @@ export function startMcpServer() {
       convertInput,
       readReceiptFile: receiptFile,
       deleteReceipt,
-      resolveMapLocationUrl
+      resolveMapLocationUrl,
+      getWeather
     },
     { host, port }
   ).then(

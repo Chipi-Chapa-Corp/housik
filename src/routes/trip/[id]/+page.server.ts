@@ -47,9 +47,11 @@ import {
   saveShoppingList,
   saveShoppingSubItems,
   setShoppingItemOwner,
+  setShoppingListFood,
   toggleBringItem,
   toggleShoppingItem,
   toggleShoppingSubItem,
+  updateShoppingItemSpec,
   updateShoppingSubItemQuantity
 } from '#lib/server/lists.ts';
 import {
@@ -520,9 +522,16 @@ export const actions: Actions = {
     const s = requireSession(event);
     const listId = saveShoppingList(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
-      name: text(f, 'name', 40)
+      name: text(f, 'name', 40),
+      ...(f.has('is_food') ? { is_food: f.get('is_food') === 'true' } : {})
     });
     return { success: true, id: listId };
+  }),
+  shoppingListFood: wrap((event, f) => {
+    const s = requireSession(event);
+    const isFood = f.get('is_food') === 'true';
+    setShoppingListFood(db, s.trip_id, text(f, 'id'), isFood);
+    return { success: true, is_food: isFood };
   }),
   deleteShoppingList: wrap((event, f) => {
     const s = requireSession(event);
@@ -537,10 +546,20 @@ export const actions: Actions = {
     const existingId = String(f.get('id') || '') || undefined;
     const hasSubItems = f.has('sub_items');
     const subItemsInput = hasSubItems ? parseShoppingSubItems(f.get('sub_items')) : undefined;
+    const rawPortions = f.get('portions');
+    const portions =
+      rawPortions !== null && String(rawPortions).trim() !== ''
+        ? parseItemAmount(rawPortions)
+        : undefined;
     const rawPortionSize = f.get('portion_size');
     const portionSize =
       rawPortionSize !== null && String(rawPortionSize).trim() !== ''
         ? parseItemAmount(rawPortionSize)
+        : undefined;
+    const rawAmount = f.get('amount');
+    const amount =
+      rawAmount !== null && String(rawAmount).trim() !== ''
+        ? parseItemAmount(rawAmount)
         : undefined;
     const ownerId = f.has('owner_id') ? String(f.get('owner_id') || '').trim() || null : undefined;
     const result = db.transaction(() => {
@@ -548,7 +567,9 @@ export const actions: Actions = {
         id: existingId,
         list_id: text(f, 'list_id'),
         title: text(f, 'title', 100),
+        portions,
         portion_size: portionSize,
+        amount,
         unit: String(f.get('unit') || '')
           .trim()
           .slice(0, 20),
@@ -565,6 +586,27 @@ export const actions: Actions = {
       id: result.id,
       ...(result.sub_items !== undefined ? { sub_items: result.sub_items } : {})
     };
+  }),
+  shoppingItemQuantity: wrap((event, f) => {
+    const s = requireSession(event);
+    const rawPortions = f.get('portions');
+    const rawPortionSize = f.get('portion_size');
+    const updated = updateShoppingItemSpec(db, s.trip_id, text(f, 'id'), {
+      ...(rawPortions !== null && String(rawPortions).trim() !== ''
+        ? { portions: parseItemAmount(rawPortions) }
+        : {}),
+      ...(rawPortionSize !== null && String(rawPortionSize).trim() !== ''
+        ? { portion_size: parseItemAmount(rawPortionSize) }
+        : {}),
+      ...(f.has('unit')
+        ? {
+            unit: String(f.get('unit') || '')
+              .trim()
+              .slice(0, 20)
+          }
+        : {})
+    });
+    return { success: true, ...updated };
   }),
   consumptionSlot: wrap((event, f) => {
     const s = requireSession(event);
@@ -598,12 +640,13 @@ export const actions: Actions = {
         if (!rawTitle) throw new Error('Choose an item.');
         let listId = String(f.get('list_id') || '').trim();
         if (!listId) {
-          const firstList = db
+          const firstFoodList = db
             .prepare(
-              'SELECT id FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC LIMIT 1'
+              'SELECT id FROM shopping_lists WHERE trip_id=? AND is_food=1 ORDER BY position ASC, rowid ASC LIMIT 1'
             )
             .get(s.trip_id) as { id: string } | undefined;
-          listId = firstList?.id ?? saveShoppingList(db, s.trip_id, { name: 'Groceries' });
+          listId =
+            firstFoodList?.id ?? saveShoppingList(db, s.trip_id, { name: 'Food', is_food: true });
         }
         itemId = saveShoppingItem(db, s.trip_id, {
           list_id: listId,

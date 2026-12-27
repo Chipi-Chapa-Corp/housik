@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS shopping_lists (
  id TEXT PRIMARY KEY,
  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
  name TEXT NOT NULL,
+ is_food INTEGER NOT NULL DEFAULT 0 CHECK(is_food IN (0, 1)),
  position INTEGER NOT NULL DEFAULT 0,
  UNIQUE(trip_id, name COLLATE NOCASE)
 );
@@ -147,6 +148,12 @@ CREATE TABLE IF NOT EXISTS bring_items (
     db.exec(
       'ALTER TABLE shopping_items ADD COLUMN owner_id TEXT REFERENCES members(id) ON DELETE SET NULL'
     );
+  }
+
+  const listColumns = db.prepare('PRAGMA table_info(shopping_lists)').all() as { name: string }[];
+  const hadIsFood = listColumns.some((column) => column.name === 'is_food');
+  if (!hadIsFood) {
+    db.exec('ALTER TABLE shopping_lists ADD COLUMN is_food INTEGER NOT NULL DEFAULT 0');
   }
 
   for (const table of [
@@ -237,6 +244,16 @@ ALTER TABLE shopping_items_next RENAME TO shopping_items;
   }
   db.exec('DROP TABLE IF EXISTS shopping_item_choices');
   migrateConsumption(db);
+  if (!hadIsFood) {
+    db.exec(
+      `UPDATE shopping_lists SET is_food = 1
+       WHERE id IN (
+         SELECT DISTINCT si.list_id
+         FROM consumption_entries ce
+         JOIN shopping_items si ON si.id = ce.item_id
+       )`
+    );
+  }
 }
 
 function nextShoppingListPosition(db: Database.Database, tripId: string): number {
@@ -277,9 +294,12 @@ export function assertMember(db: Database.Database, tripId: string, memberId: st
     throw new Error('Choose someone on this trip.');
 }
 
-function assertList(db: Database.Database, tripId: string, listId: string) {
-  if (!db.prepare('SELECT 1 FROM shopping_lists WHERE trip_id=? AND id=?').get(tripId, listId))
-    throw new Error('List not found.');
+function assertList(db: Database.Database, tripId: string, listId: string): { is_food: boolean } {
+  const row = db
+    .prepare('SELECT is_food FROM shopping_lists WHERE trip_id=? AND id=?')
+    .get(tripId, listId) as { is_food: number } | undefined;
+  if (!row) throw new Error('List not found.');
+  return { is_food: row.is_food === 1 };
 }
 
 export function tripLists(
@@ -291,9 +311,10 @@ export function tripLists(
 } {
   const lists = db
     .prepare(
-      'SELECT id,trip_id,name FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC'
+      'SELECT id,trip_id,name,is_food FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC'
     )
-    .all(tripId) as { id: string; trip_id: string; name: string }[];
+    .all(tripId) as { id: string; trip_id: string; name: string; is_food: number }[];
+  const foodListIds = new Set(lists.filter((list) => list.is_food === 1).map((list) => list.id));
   const rawItems = db
     .prepare(
       'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
@@ -342,9 +363,14 @@ export function tripLists(
   for (const row of rawItems) {
     const subItems = subItemsByItem.get(row.id) ?? [];
     const portionSize = row.portion_size > 0 ? row.portion_size : 1;
+    const isFood = foodListIds.has(row.list_id);
     const consumption = consumptionTotals.get(row.id);
-    const portions = consumption?.portions ?? 0;
-    const scheduled = (consumption?.slotCount ?? 0) > 0;
+    const portions = isFood
+      ? (consumption?.portions ?? 0)
+      : row.portions >= 0
+        ? roundAmount(row.portions)
+        : 0;
+    const scheduled = isFood && (consumption?.slotCount ?? 0) > 0;
     const amount = roundAmount(portions * portionSize);
     const item: ShoppingItem = {
       id: row.id,
@@ -365,7 +391,10 @@ export function tripLists(
   }
 
   const shoppingLists: ShoppingList[] = lists.map((list) => ({
-    ...list,
+    id: list.id,
+    trip_id: list.trip_id,
+    name: list.name,
+    is_food: list.is_food === 1,
     items: itemsByList.get(list.id) ?? []
   }));
 
@@ -390,7 +419,7 @@ export function tripLists(
 export function saveShoppingList(
   db: Database.Database,
   tripId: string,
-  input: { id?: string; name: string }
+  input: { id?: string; name: string; is_food?: boolean }
 ): string {
   const listId = input.id || randomUUID();
   const duplicate = db
@@ -398,20 +427,41 @@ export function saveShoppingList(
     .get(tripId, input.name, listId);
   if (duplicate) throw new Error('List name is already used.');
   if (input.id) {
-    const result = db
-      .prepare('UPDATE shopping_lists SET name=? WHERE id=? AND trip_id=?')
-      .run(input.name, input.id, tripId);
-    if (!result.changes) throw new Error('List not found.');
+    const existing = db
+      .prepare('SELECT is_food FROM shopping_lists WHERE id=? AND trip_id=?')
+      .get(input.id, tripId) as { is_food: number } | undefined;
+    if (!existing) throw new Error('List not found.');
+    const isFood = input.is_food !== undefined ? Number(input.is_food) : existing.is_food;
+    db.prepare('UPDATE shopping_lists SET name=?,is_food=? WHERE id=? AND trip_id=?').run(
+      input.name,
+      isFood,
+      input.id,
+      tripId
+    );
     return input.id;
   }
   const position = nextShoppingListPosition(db, tripId);
-  db.prepare('INSERT INTO shopping_lists(id,trip_id,name,position) VALUES(?,?,?,?)').run(
+  const isFood = Number(Boolean(input.is_food));
+  db.prepare('INSERT INTO shopping_lists(id,trip_id,name,is_food,position) VALUES(?,?,?,?,?)').run(
     listId,
     tripId,
     input.name,
+    isFood,
     position
   );
   return listId;
+}
+
+export function setShoppingListFood(
+  db: Database.Database,
+  tripId: string,
+  listId: string,
+  isFood: boolean
+) {
+  const result = db
+    .prepare('UPDATE shopping_lists SET is_food=? WHERE id=? AND trip_id=?')
+    .run(Number(isFood), listId, tripId);
+  if (!result.changes) throw new Error('List not found.');
 }
 
 export function reorderTripRows(
@@ -453,19 +503,24 @@ export function saveShoppingItem(
     id?: string;
     list_id: string;
     title: string;
+    portions?: number;
     portion_size?: number;
+    amount?: number;
     unit: string;
     owner_id?: string | null;
   }
 ): string {
-  assertList(db, tripId, input.list_id);
+  const targetList = assertList(db, tripId, input.list_id);
   const unit = input.unit.trim().slice(0, 20);
   if (input.id) {
     const itemId = input.id;
     const existing = db
-      .prepare('SELECT list_id,portion_size,owner_id FROM shopping_items WHERE id=? AND trip_id=?')
+      .prepare(
+        'SELECT list_id,portions,portion_size,owner_id FROM shopping_items WHERE id=? AND trip_id=?'
+      )
       .get(itemId, tripId) as
-      { list_id: string; portion_size: number; owner_id: string | null } | undefined;
+      | { list_id: string; portions: number; portion_size: number; owner_id: string | null }
+      | undefined;
     if (!existing) throw new Error('Item not found.');
     const portionSize =
       input.portion_size !== undefined
@@ -473,15 +528,35 @@ export function saveShoppingItem(
         : existing.portion_size > 0
           ? existing.portion_size
           : 1;
+    const portions = targetList.is_food
+      ? existing.portions
+      : input.portions !== undefined
+        ? parseItemAmount(input.portions)
+        : input.amount !== undefined
+          ? roundAmount(parseItemAmount(input.amount) / portionSize)
+          : existing.portions > 0
+            ? existing.portions
+            : 1;
+    const amount = roundAmount(portions * portionSize);
     const ownerId = input.owner_id === undefined ? existing.owner_id : input.owner_id;
     if (ownerId !== null) assertMember(db, tripId, ownerId);
     db.transaction(() => {
       const movedList = existing.list_id !== input.list_id;
       const result = db
         .prepare(
-          'UPDATE shopping_items SET list_id=?,title=?,unit=?,portion_size=?,owner_id=? WHERE id=? AND trip_id=?'
+          'UPDATE shopping_items SET list_id=?,title=?,amount=?,unit=?,portions=?,portion_size=?,owner_id=? WHERE id=? AND trip_id=?'
         )
-        .run(input.list_id, input.title, unit, portionSize, ownerId, itemId, tripId);
+        .run(
+          input.list_id,
+          input.title,
+          amount,
+          unit,
+          portions,
+          portionSize,
+          ownerId,
+          itemId,
+          tripId
+        );
       if (!result.changes) throw new Error('Item not found.');
       if (movedList) {
         db.prepare('UPDATE shopping_items SET position=? WHERE id=? AND trip_id=?').run(
@@ -494,13 +569,32 @@ export function saveShoppingItem(
     return itemId;
   }
   const portionSize = input.portion_size !== undefined ? parseItemAmount(input.portion_size) : 1;
+  const portions = targetList.is_food
+    ? 0
+    : input.portions !== undefined
+      ? parseItemAmount(input.portions)
+      : input.amount !== undefined
+        ? roundAmount(parseItemAmount(input.amount) / portionSize)
+        : 1;
+  const amount = roundAmount(portions * portionSize);
   const ownerId = input.owner_id ?? null;
   if (ownerId !== null) assertMember(db, tripId, ownerId);
   const itemId = randomUUID();
   const position = nextShoppingItemPosition(db, tripId, input.list_id);
   db.prepare(
-    'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,position) VALUES(?,?,?,?,0,?,0,?,?,0,?)'
-  ).run(itemId, tripId, input.list_id, input.title, unit, portionSize, ownerId, position);
+    'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,position) VALUES(?,?,?,?,?,?,?,?,?,0,?)'
+  ).run(
+    itemId,
+    tripId,
+    input.list_id,
+    input.title,
+    amount,
+    unit,
+    portions,
+    portionSize,
+    ownerId,
+    position
+  );
   return itemId;
 }
 
@@ -509,26 +603,48 @@ export function updateShoppingItemSpec(
   tripId: string,
   itemId: string,
   input: {
+    portions?: number;
     portion_size?: number;
     unit?: string;
   }
 ): { portions: number; portion_size: number; amount: number; unit: string } {
   const existing = db
-    .prepare('SELECT portion_size,unit FROM shopping_items WHERE id=? AND trip_id=?')
-    .get(itemId, tripId) as { portion_size: number; unit: string } | undefined;
+    .prepare(
+      `SELECT si.portions, si.portion_size, si.unit, sl.is_food
+       FROM shopping_items si
+       JOIN shopping_lists sl ON sl.id = si.list_id
+       WHERE si.id=? AND si.trip_id=?`
+    )
+    .get(itemId, tripId) as
+    { portions: number; portion_size: number; unit: string; is_food: number } | undefined;
   if (!existing) throw new Error('Item not found.');
+  const isFood = existing.is_food === 1;
+  if (isFood && input.portions !== undefined) {
+    throw new Error('Portions for food lists are set in Consumption.');
+  }
   const portionSize =
     input.portion_size !== undefined
       ? parseItemAmount(input.portion_size)
       : existing.portion_size > 0
         ? existing.portion_size
         : 1;
+  const storedPortions =
+    !isFood && input.portions !== undefined
+      ? parseItemAmount(input.portions)
+      : existing.portions > 0
+        ? existing.portions
+        : 1;
   const unit = input.unit !== undefined ? input.unit.trim().slice(0, 20) : existing.unit;
+  const storedAmount = roundAmount(storedPortions * portionSize);
   const result = db
-    .prepare('UPDATE shopping_items SET portion_size=?,unit=? WHERE id=? AND trip_id=?')
-    .run(portionSize, unit, itemId, tripId);
+    .prepare(
+      'UPDATE shopping_items SET portions=?,portion_size=?,amount=?,unit=? WHERE id=? AND trip_id=?'
+    )
+    .run(storedPortions, portionSize, storedAmount, unit, itemId, tripId);
   if (!result.changes) throw new Error('Item not found.');
-  const portions = consumptionTotalsByItem(db, tripId).get(itemId)?.portions ?? 0;
+  const portions = isFood
+    ? (consumptionTotalsByItem(db, tripId).get(itemId)?.portions ?? 0)
+    : storedPortions;
   const amount = roundAmount(portions * portionSize);
   return { portions, portion_size: portionSize, amount, unit };
 }

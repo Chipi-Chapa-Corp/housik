@@ -35,7 +35,7 @@ INSERT INTO members VALUES ('m1','t1','Mika','mika',0),('m2','t1','Anna','anna',
 
 test('consumption sums across multiple slots and members drive shopping list portions', () => {
   const db = createDb();
-  const food = saveShoppingList(db, 't1', { name: 'Food' });
+  const food = saveShoppingList(db, 't1', { name: 'Food', is_food: true });
   const salad = saveShoppingItem(db, 't1', {
     list_id: food,
     title: 'Olivier',

@@ -112,6 +112,7 @@ export type ShoppingList = {
   id: string;
   trip_id: string;
   name: string;
+  is_food: boolean;
   items: ShoppingItem[];
 };
 export type BringItem = {

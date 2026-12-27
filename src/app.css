@@ -3558,6 +3558,46 @@ dialog.flush .modal-header {
   opacity: 1;
 }
 
+.list-food-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  background: transparent;
+  border: 1px solid transparent;
+  opacity: 0;
+  transition:
+    opacity 0.14s var(--ease),
+    background-color 0.14s var(--ease),
+    color 0.14s var(--ease),
+    border-color 0.14s var(--ease);
+}
+
+.list-card-head:hover .list-food-btn,
+.list-card-head:focus-within .list-food-btn {
+  opacity: 1;
+}
+
+.list-food-btn:hover {
+  background: var(--surface-sub);
+  color: var(--ink);
+}
+
+.list-food-btn.active {
+  opacity: 1;
+  background: var(--surface-sub);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+
+.list-stack.dragging-lists .list-food-btn {
+  display: none;
+}
+
 .list-collapse-btn {
   display: inline-flex;
   align-items: center;
@@ -4061,8 +4101,64 @@ dialog.flush .modal-header {
 }
 
 .buy-row.bought .portion-ro,
-.buy-row.bought .portion-total-ro {
+.buy-row.bought .portion-total-ro,
+.buy-row.bought .qty-stepper {
   opacity: 0.52;
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface-sub);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.qty-step-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  transition:
+    background-color 0.14s var(--ease),
+    color 0.14s var(--ease);
+}
+
+.qty-step-btn:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.qty-step-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.qty-val-btn {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.14s var(--ease);
+}
+
+.qty-val-btn:hover {
+  background: var(--surface);
 }
 
 .portion-ro {
@@ -4562,6 +4658,7 @@ dialog.flush .modal-header {
   }
 
   .list-head-actions,
+  .list-food-btn,
   .card-copy-btn {
     opacity: 1;
   }
@@ -4681,6 +4778,7 @@ dialog.flush .modal-header {
 
 @media (hover: none) {
   .list-head-actions,
+  .list-food-btn,
   .card-copy-btn {
     opacity: 1;
   }

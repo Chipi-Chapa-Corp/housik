@@ -20,6 +20,7 @@
     Trash2,
     User,
     Users,
+    Utensils,
     X
   } from '@lucide/svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
@@ -223,11 +224,13 @@
   let listDragMinHeight = $state(0);
   const isDraggingLists = $derived(Boolean(activeDrag?.started && activeDrag.kind === 'list'));
   let showNewList = $state(false);
+  let newListIsFood = $state(false);
   let unassignedEverybody = $state(false);
   let unassignedCount = $state('');
   let error = $state('');
 
   let editingList = $state<ShoppingList | null>(null);
+  let editingListIsFood = $state(false);
   let deletingList = $state<ShoppingList | null>(null);
   let editingShoppingItem = $state<ShoppingItem | null>(null);
   let editingBringItem = $state<BringItem | null>(null);
@@ -254,7 +257,9 @@
     });
   }
 
+  let draftEditPortions = $state('1');
   let draftEditPortionSize = $state('1');
+  let draftEditListId = $state('');
   let draftEditOwnerId = $state('');
   let draftSubs = $state<DraftSubItem[]>([]);
   let draftNewSubTitle = $state('');
@@ -454,6 +459,60 @@
 
   function itemOwner(item: ShoppingItem): Member | null {
     return item.owner_id ? (memberById.get(item.owner_id) ?? null) : null;
+  }
+
+  function listById(listId: string): ShoppingList | undefined {
+    return localLists.find((list) => list.id === listId);
+  }
+
+  function nextQuantityCount(count: number, delta: -1 | 1): number {
+    if (delta > 0) return roundAmount(count + 1);
+    const next = roundAmount(count - 1);
+    return next > 0 ? next : count;
+  }
+
+  function canDecrementQuantity(item: ShoppingItem): boolean {
+    return nextQuantityCount(item.portions, -1) < item.portions;
+  }
+
+  async function stepItemQuantity(item: ShoppingItem, delta: -1 | 1) {
+    const nextPortions = nextQuantityCount(item.portions, delta);
+    if (nextPortions === item.portions) return;
+    const nextAmount = roundAmount(nextPortions * item.portion_size);
+    error = '';
+    localLists = localLists.map((list) =>
+      list.id === item.list_id
+        ? {
+            ...list,
+            items: list.items.map((entry) =>
+              entry.id === item.id
+                ? { ...entry, portions: nextPortions, amount: nextAmount }
+                : entry
+            )
+          }
+        : list
+    );
+    const result = await postAction('shoppingItemQuantity', {
+      id: item.id,
+      portions: String(nextPortions)
+    });
+    if (!result.ok) {
+      error = result.error;
+      await refreshAll();
+    }
+  }
+
+  async function toggleListFood(listId: string, isFood: boolean) {
+    error = '';
+    localLists = localLists.map((list) =>
+      list.id === listId ? { ...list, is_food: isFood } : list
+    );
+    const result = await postAction('shoppingListFood', {
+      id: listId,
+      is_food: String(isFood)
+    });
+    if (!result.ok) error = result.error;
+    await refreshAll();
   }
 
   function sortedShoppingItems(list: ShoppingList): ShoppingItem[] {
@@ -1069,12 +1128,14 @@
     const form = event.currentTarget as HTMLFormElement;
     const name = String(new FormData(form).get('name') || '').trim();
     if (!name) return;
+    const isFood = newListIsFood;
     error = '';
     const tempId = `temp-list-${crypto.randomUUID()}`;
-    localLists = [...localLists, { id: tempId, trip_id: tripId, name, items: [] }];
+    localLists = [...localLists, { id: tempId, trip_id: tripId, name, is_food: isFood, items: [] }];
     showNewList = false;
+    newListIsFood = false;
     form.reset();
-    const result = await postAction('shoppingList', { name });
+    const result = await postAction('shoppingList', { name, is_food: String(isFood) });
     if (!result.ok) {
       error = result.error;
       await refreshAll();
@@ -1093,14 +1154,19 @@
     ).trim();
     if (!name) return;
     const listId = editingList.id;
+    const isFood = editingListIsFood;
     error = '';
-    localLists = localLists.map((list) => (list.id === listId ? { ...list, name } : list));
+    localLists = localLists.map((list) =>
+      list.id === listId ? { ...list, name, is_food: isFood } : list
+    );
     editingList = null;
-    const result = await postAction('shoppingList', { id: listId, name });
-    if (!result.ok) {
-      error = result.error;
-      await refreshAll();
-    }
+    const result = await postAction('shoppingList', {
+      id: listId,
+      name,
+      is_food: String(isFood)
+    });
+    if (!result.ok) error = result.error;
+    await refreshAll();
   }
 
   async function confirmDeleteList(event: SubmitEvent) {
@@ -1117,21 +1183,24 @@
     } else onNotice('Removed');
   }
 
-  async function addShoppingItem(event: SubmitEvent, listId: string) {
+  async function addShoppingItem(event: SubmitEvent, list: ShoppingList) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const fd = new FormData(form);
     const title = String(fd.get('title') || '').trim();
     if (!title) return;
-    const rawSize = String(fd.get('portion_size') || '')
+    const rawNum = String(fd.get(list.is_food ? 'portion_size' : 'amount') || '')
       .trim()
       .replace(',', '.');
-    const parsed = rawSize ? Number(rawSize) : 1;
+    const parsed = rawNum ? Number(rawNum) : 1;
     if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000) {
       error = 'Enter a quantity greater than zero.';
       return;
     }
-    const portionSize = roundAmount(parsed);
+    const num = roundAmount(parsed);
+    const portionSize = list.is_food ? num : 1;
+    const portions = list.is_food ? 0 : num;
+    const amount = list.is_food ? 0 : num;
     const unit = String(fd.get('unit') || '')
       .trim()
       .slice(0, 20);
@@ -1139,25 +1208,25 @@
     const tempId = `temp-item-${crypto.randomUUID()}`;
     const nextItem: ShoppingItem = {
       id: tempId,
-      list_id: listId,
+      list_id: list.id,
       title,
-      amount: 0,
+      amount,
       unit,
-      portions: 0,
+      portions,
       portion_size: portionSize,
       scheduled: false,
       owner_id: null,
       bought: false,
       sub_items: []
     };
-    localLists = localLists.map((list) =>
-      list.id === listId ? { ...list, items: [...list.items, nextItem] } : list
+    localLists = localLists.map((entry) =>
+      entry.id === list.id ? { ...entry, items: [...entry.items, nextItem] } : entry
     );
     form.reset();
     const result = await postAction('shoppingItem', {
-      list_id: listId,
+      list_id: list.id,
       title,
-      portion_size: String(portionSize),
+      ...(list.is_food ? { portion_size: String(portionSize) } : { portions: String(portions) }),
       unit
     });
     if (!result.ok) {
@@ -1167,13 +1236,15 @@
     }
     if (typeof result.data?.id === 'string') {
       const realId = result.data.id;
-      localLists = localLists.map((list) =>
-        list.id === listId
+      localLists = localLists.map((entry) =>
+        entry.id === list.id
           ? {
-              ...list,
-              items: list.items.map((item) => (item.id === tempId ? { ...item, id: realId } : item))
+              ...entry,
+              items: entry.items.map((item) =>
+                item.id === tempId ? { ...item, id: realId } : item
+              )
             }
-          : list
+          : entry
       );
     }
   }
@@ -1289,7 +1360,9 @@
   function populateShoppingItemDraft(item: ShoppingItem) {
     error = '';
     editingShoppingItem = item;
+    draftEditPortions = formatAmount(item.portions > 0 ? item.portions : 1);
     draftEditPortionSize = formatAmount(item.portion_size);
+    draftEditListId = item.list_id;
     draftEditOwnerId = item.owner_id ?? '';
     draftSubs = item.sub_items.map((sub) => ({
       key: sub.id,
@@ -1404,17 +1477,31 @@
     const fd = new FormData(event.currentTarget as HTMLFormElement);
     const title = String(fd.get('title') || '').trim();
     const listId = String(fd.get('list_id') || '');
+    const targetList = listById(listId);
+    const isFood = Boolean(targetList?.is_food);
     const current = editingShoppingItem;
+    const rawPortions = String(fd.get('portions') || '')
+      .trim()
+      .replace(',', '.');
     const rawPortionSize = String(fd.get('portion_size') || '')
       .trim()
       .replace(',', '.');
+    const parsedPortions = isFood ? current.portions : Number(rawPortions || '1');
     const parsedSize = Number(rawPortionSize || '1');
-    if (!title || !Number.isFinite(parsedSize) || parsedSize <= 0 || parsedSize > 100_000) {
+    if (
+      !title ||
+      (!isFood &&
+        (!Number.isFinite(parsedPortions) || parsedPortions <= 0 || parsedPortions > 100_000)) ||
+      !Number.isFinite(parsedSize) ||
+      parsedSize <= 0 ||
+      parsedSize > 100_000
+    ) {
       error = 'Enter a valid item and quantity.';
       return;
     }
+    const portions = isFood ? current.portions : roundAmount(parsedPortions);
     const portionSize = roundAmount(parsedSize);
-    const amount = roundAmount(current.portions * portionSize);
+    const amount = roundAmount(portions * portionSize);
     const unit = String(fd.get('unit') || '')
       .trim()
       .slice(0, 20);
@@ -1448,6 +1535,7 @@
       title,
       amount,
       unit,
+      portions,
       portion_size: portionSize,
       owner_id: ownerId,
       sub_items: parsedSubs,
@@ -1475,6 +1563,7 @@
       id: current.id,
       list_id: listId,
       title,
+      ...(isFood ? {} : { portions: String(portions) }),
       portion_size: String(portionSize),
       unit,
       owner_id: ownerId ?? '',
@@ -1862,12 +1951,22 @@
               required
               maxlength="40"
             />
+            <button
+              type="button"
+              class="write-toggle"
+              class:active={newListIsFood}
+              aria-pressed={newListIsFood}
+              onclick={() => (newListIsFood = !newListIsFood)}
+            >
+              <Utensils size={14} />Food
+            </button>
             <button class="btn primary compact">Create</button>
             <button
               type="button"
               class="text-btn"
               onclick={() => {
                 showNewList = false;
+                newListIsFood = false;
                 error = '';
               }}>Cancel</button
             >
@@ -1933,6 +2032,21 @@
                       </button>
                     {/if}
                     <h3>{list.name}</h3>
+                    <button
+                      type="button"
+                      class="list-food-btn"
+                      class:active={list.is_food}
+                      aria-pressed={list.is_food}
+                      aria-label={list.is_food
+                        ? `Unmark ${list.name} as food`
+                        : `Mark ${list.name} as food`}
+                      title={list.is_food
+                        ? 'Food list · portions come from Consumption'
+                        : 'Mark as food list (use Consumption)'}
+                      onclick={() => toggleListFood(list.id, !list.is_food)}
+                    >
+                      <Utensils size={13} />Food
+                    </button>
                     <div class="list-head-actions">
                       <CopyLinkButton
                         url={buildTripUrl(tripId, { tab: 'lists', mode: 'buy', list: list.id })}
@@ -1945,6 +2059,7 @@
                         aria-label={`Rename ${list.name}`}
                         onclick={() => {
                           editingList = list;
+                          editingListIsFood = list.is_food;
                           error = '';
                         }}><Pencil size={14} /></button
                       >
@@ -2085,26 +2200,67 @@
                           {/if}
                         </div>
 
-                        {#if item.scheduled || item.portions > 0}
-                          <div class="row-qty" aria-label={`Portions for ${item.title}`}>
-                            {#if item.portions === 0}
-                              <span class="portion-ro zero">0</span>
-                            {:else if item.portion_size !== 1}
-                              <span class="portion-ro">{formatAmount(item.portions)}</span>
-                              <span
-                                class="portion-total-ro"
-                                title={`${formatAmount(item.portions)} × ${formatAmount(item.portion_size)}${item.unit ? ` ${item.unit}` : ''}`}
+                        {#if list.is_food}
+                          {#if item.scheduled || item.portions > 0}
+                            <div class="row-qty" aria-label={`Portions for ${item.title}`}>
+                              {#if item.portions === 0}
+                                <span class="portion-ro zero">0</span>
+                              {:else if item.portion_size !== 1}
+                                <span class="portion-ro">{formatAmount(item.portions)}</span>
+                                <span
+                                  class="portion-total-ro"
+                                  title={`${formatAmount(item.portions)} × ${formatAmount(item.portion_size)}${item.unit ? ` ${item.unit}` : ''}`}
+                                >
+                                  {#if !item.unit}<span class="portion-eq">=</span>{/if}<span
+                                    >{formatAmount(item.amount)}</span
+                                  >{#if item.unit}<span class="qty-unit">{item.unit}</span>{/if}
+                                </span>
+                              {:else}
+                                <span class="portion-ro">
+                                  <span>{formatAmount(item.portions)}</span>{#if item.unit}<span
+                                      class="qty-unit">{item.unit}</span
+                                    >{/if}
+                                </span>
+                              {/if}
+                            </div>
+                          {/if}
+                        {:else}
+                          <div class="row-qty">
+                            <div class="qty-stepper" aria-label={`Quantity for ${item.title}`}>
+                              <button
+                                type="button"
+                                class="qty-step-btn"
+                                aria-label={`Decrease quantity for ${item.title}`}
+                                disabled={!canDecrementQuantity(item)}
+                                onclick={() => stepItemQuantity(item, -1)}
                               >
+                                <Minus size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                class="qty-val-btn"
+                                aria-label={`Edit ${item.title}`}
+                                onclick={() => openEditShoppingItem(item, false)}
+                              >
+                                {formatAmount(item.portions)}
+                              </button>
+                              <button
+                                type="button"
+                                class="qty-step-btn"
+                                aria-label={`Increase quantity for ${item.title}`}
+                                onclick={() => stepItemQuantity(item, 1)}
+                              >
+                                <Plus size={13} />
+                              </button>
+                            </div>
+                            {#if item.portion_size !== 1}
+                              <span class="portion-total-ro">
                                 {#if !item.unit}<span class="portion-eq">=</span>{/if}<span
                                   >{formatAmount(item.amount)}</span
                                 >{#if item.unit}<span class="qty-unit">{item.unit}</span>{/if}
                               </span>
-                            {:else}
-                              <span class="portion-ro">
-                                <span>{formatAmount(item.portions)}</span>{#if item.unit}<span
-                                    class="qty-unit">{item.unit}</span
-                                  >{/if}
-                              </span>
+                            {:else if item.unit}
+                              <span class="qty-unit">{item.unit}</span>
                             {/if}
                           </div>
                         {/if}
@@ -2229,7 +2385,7 @@
                   <p class="list-empty-note">All items bought</p>
                 {/if}
 
-                <form onsubmit={(event) => addShoppingItem(event, list.id)} class="write-row">
+                <form onsubmit={(event) => addShoppingItem(event, list)} class="write-row">
                   <span class="write-plus" aria-hidden="true"><Plus size={16} /></span>
                   <input
                     class="write-name"
@@ -2239,14 +2395,25 @@
                     required
                     maxlength="100"
                   />
-                  <input
-                    class="write-amount"
-                    name="portion_size"
-                    inputmode="decimal"
-                    placeholder="Per 1"
-                    aria-label={`Per portion for ${list.name}`}
-                    maxlength="12"
-                  />
+                  {#if list.is_food}
+                    <input
+                      class="write-amount"
+                      name="portion_size"
+                      inputmode="decimal"
+                      placeholder="Per 1"
+                      aria-label={`Per portion for ${list.name}`}
+                      maxlength="12"
+                    />
+                  {:else}
+                    <input
+                      class="write-amount"
+                      name="amount"
+                      inputmode="decimal"
+                      placeholder="1"
+                      aria-label={`Amount for ${list.name}`}
+                      maxlength="12"
+                    />
+                  {/if}
                   <input
                     class="write-unit"
                     name="unit"
@@ -2282,6 +2449,7 @@
           {currentMemberId}
           shoppingLists={localLists}
           {consumptionSlots}
+          onToggleListFood={toggleListFood}
           {onNotice}
         />
       {:else}
@@ -2687,6 +2855,10 @@
   {#if editingList}
     <form onsubmit={renameList} class="stack">
       <label>Name<input name="name" value={editingList.name} required maxlength="40" /></label>
+      <label class="checkbox">
+        <input type="checkbox" bind:checked={editingListIsFood} />
+        Food list (portions from Consumption)
+      </label>
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <button
@@ -2750,6 +2922,7 @@
     {/if}
   {/snippet}
   {#if editingShoppingItem}
+    {@const modalListIsFood = Boolean(listById(draftEditListId)?.is_food)}
     <form onsubmit={saveEditedShoppingItem} class="stack">
       <label
         >Item<input
@@ -2759,24 +2932,46 @@
           maxlength="100"
         /></label
       >
-      <div class="form-grid">
-        <label
-          >Per portion<input
-            name="portion_size"
-            inputmode="decimal"
-            bind:value={draftEditPortionSize}
-            required
-          /></label
-        >
-        <label
-          >Unit<input
-            name="unit"
-            placeholder="g, kg, L…"
-            value={editingShoppingItem.unit}
-            maxlength="20"
-          /></label
-        >
-      </div>
+      {#if modalListIsFood}
+        <div class="form-grid">
+          <label
+            >Per portion<input
+              name="portion_size"
+              inputmode="decimal"
+              bind:value={draftEditPortionSize}
+              required
+            /></label
+          >
+          <label
+            >Unit<input
+              name="unit"
+              placeholder="g, kg, L…"
+              value={editingShoppingItem.unit}
+              maxlength="20"
+            /></label
+          >
+        </div>
+      {:else}
+        <div class="form-grid">
+          <label
+            >Quantity<input
+              name="portions"
+              inputmode="decimal"
+              bind:value={draftEditPortions}
+              required
+            /></label
+          >
+          <label
+            >Unit<input
+              name="unit"
+              placeholder="pcs, packs, L…"
+              value={editingShoppingItem.unit}
+              maxlength="20"
+            /></label
+          >
+          <input type="hidden" name="portion_size" value={draftEditPortionSize} />
+        </div>
+      {/if}
       {#if localLists.length > 1 || members.length > 0}
         <div class:form-grid={localLists.length > 1 && members.length > 0}>
           {#if members.length > 0}
@@ -2793,28 +2988,33 @@
           {/if}
           {#if localLists.length > 1}
             <label
-              >List<select name="list_id" value={editingShoppingItem.list_id}>
+              >List<select name="list_id" bind:value={draftEditListId}>
                 {#each localLists as list (list.id)}
                   <option value={list.id}>{list.name}</option>
                 {/each}
               </select></label
             >
           {:else}
-            <input type="hidden" name="list_id" value={editingShoppingItem.list_id} />
+            <input type="hidden" name="list_id" value={draftEditListId} />
           {/if}
         </div>
       {:else}
         <input type="hidden" name="owner_id" value="" />
-        <input type="hidden" name="list_id" value={editingShoppingItem.list_id} />
+        <input type="hidden" name="list_id" value={draftEditListId} />
       {/if}
 
       <div class="ing-editor">
         <div class="ing-editor-head">
           <span>Ingredients</span>
           <small>
-            Per portion{#if editingShoppingItem.portions > 0}
-              · list shows ×{formatAmount(editingShoppingItem.portions)}{:else}
-              · set portions in Consumption{/if}
+            {#if modalListIsFood}
+              Per portion{#if editingShoppingItem.portions > 0}
+                · list shows ×{formatAmount(editingShoppingItem.portions)}{:else}
+                · set portions in Consumption{/if}
+            {:else}
+              Per 1{#if Number(draftEditPortions) > 1}
+                · list shows ×{formatAmount(Number(draftEditPortions))}{/if}
+            {/if}
           </small>
         </div>
 

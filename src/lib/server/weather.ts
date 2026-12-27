@@ -3,10 +3,20 @@ import { departureDate } from '#lib/dates.ts';
 import { extractMapTarget, parseCoordinatePair } from '#lib/location-links.ts';
 import type { Trip } from './db';
 
-type WeatherTrip = Pick<
+export type WeatherTrip = Pick<
   Trip,
   'start' | 'nights' | 'location_url' | 'location_resolved_url' | 'address'
 >;
+export type WeatherDayReading = {
+  date: string;
+  historical: ('temperature' | 'chance' | 'sky')[];
+  temperature: number | null;
+  chance: number | null;
+  sky: Sky | null;
+  snow: boolean;
+};
+export type WeatherReport =
+  null | 'location' | { days: WeatherDayReading[]; nights: WeatherDayReading[]; lastYear: number };
 export type Sky = 'Clear' | 'Partly cloudy' | 'Overcast' | 'Fog' | 'Snow' | 'Thunderstorm' | 'Rain';
 
 function sky(code: unknown): Sky | null {

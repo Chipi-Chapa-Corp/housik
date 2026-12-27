@@ -21,13 +21,20 @@ test('consumption grid drives read-only shopping list portions across members an
 
     await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
     await page.getByLabel('List name').fill('Groceries');
+    await page.locator('.new-list-card').getByRole('button', { name: 'Food', exact: true }).click();
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Groceries', exact: true })).toBeVisible();
 
     await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
     await page.getByLabel('List name').fill('Drinks');
+    await page.locator('.new-list-card').getByRole('button', { name: 'Food', exact: true }).click();
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Drinks', exact: true })).toBeVisible();
+
+    await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
+    await page.getByLabel('List name').fill('Household');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Household', exact: true })).toBeVisible();
 
     const groceriesCard = page.getByRole('region', { name: 'Groceries' });
     await groceriesCard.getByLabel('Add item to Groceries').fill('Chicken thighs');
@@ -107,28 +114,68 @@ test('consumption grid drives read-only shopping list portions across members an
     await drinksCard.getByLabel('Unit for Drinks').fill('bottles');
     await drinksCard.getByRole('button', { name: 'Add', exact: true }).click();
 
-    // Add long Russian non-food items that stay outside consumption (no portions).
-    await groceriesCard
-      .getByLabel('Add item to Groceries')
-      .fill('Таблетки для посудомойки (купить, если хозяин не подтвердит запас)');
-    await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await drinksCard.getByLabel('Add item to Drinks').fill('Sparkling water');
+    await drinksCard.getByLabel('Unit for Drinks').fill('L');
+    await drinksCard.getByRole('button', { name: 'Add', exact: true }).click();
 
-    await groceriesCard
-      .getByLabel('Add item to Groceries')
+    // Non-food list items have editable quantities and stay outside Consumption.
+    const householdCard = page.getByRole('region', { name: 'Household' });
+    await householdCard
+      .getByLabel('Add item to Household')
+      .fill('Таблетки для посудомойки (купить, если хозяин не подтвердит запас)');
+    await householdCard.getByLabel('Amount for Household').fill('6');
+    await householdCard.getByLabel('Unit for Household').fill('pcs');
+    await householdCard.getByRole('button', { name: 'Add', exact: true }).click();
+
+    const tabsHouseholdRow = householdCard.locator('.buy-row', {
+      hasText: 'Таблетки для посудомойки'
+    });
+    await expect(tabsHouseholdRow.locator('.qty-val-btn')).toHaveText('6');
+    await tabsHouseholdRow
+      .getByRole('button', {
+        name: 'Increase quantity for Таблетки для посудомойки (купить, если хозяин не подтвердит запас)',
+        exact: true
+      })
+      .click();
+    await expect(tabsHouseholdRow.locator('.qty-val-btn')).toHaveText('7');
+    await tabsHouseholdRow
+      .getByRole('button', {
+        name: 'Decrease quantity for Таблетки для посудомойки (купить, если хозяин не подтвердит запас)',
+        exact: true
+      })
+      .click();
+    await expect(tabsHouseholdRow.locator('.qty-val-btn')).toHaveText('6');
+
+    await householdCard
+      .getByLabel('Add item to Household')
       .fill('Средство для ручной мойки посуды');
-    await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
+    await householdCard.getByRole('button', { name: 'Add', exact: true }).click();
 
     const eggsRow = groceriesCard.locator('.buy-row', { hasText: 'Eggs' });
     await eggsRow.getByRole('button', { name: 'Mark Eggs bought', exact: true }).click();
     await expect(groceriesCard.locator('.buy-row').last()).toContainText('Eggs');
 
-    // Switch to Consumption tab and distribute items into the schedule grid.
+    // Switch to Consumption tab and verify Unscheduled list tabs + non-food exclusion + icons.
     await page.getByRole('tab', { name: 'Consumption', exact: true }).click();
     const board = page.getByRole('region', { name: 'Consumption schedule' });
     await expect(board).toBeVisible();
+    await expect(board.locator('.day-ico svg').first()).toBeVisible();
+    await expect(board.locator('.slot-ico svg').first()).toBeVisible();
+
     const unscheduledTray = page.getByRole('region', { name: 'Unscheduled items' });
     await expect(unscheduledTray).toContainText('Caesar salad');
     await expect(unscheduledTray).toContainText('Chicken thighs');
+    await expect(unscheduledTray).toContainText('Prosecco');
+    await expect(unscheduledTray).not.toContainText('Таблетки для посудомойки');
+
+    const trayTabs = unscheduledTray.getByRole('tablist', { name: 'Unscheduled lists' });
+    await expect(trayTabs).toBeVisible();
+    await trayTabs.getByRole('tab', { name: /Drinks/ }).click();
+    await expect(unscheduledTray).toContainText('Prosecco');
+    await expect(unscheduledTray).toContainText('Sparkling water');
+    await expect(unscheduledTray).not.toContainText('Caesar salad');
+    await trayTabs.getByRole('tab', { name: 'All', exact: true }).click();
+    await expect(unscheduledTray).toContainText('Caesar salad');
 
     // Place Caesar salad & Chicken thighs into Day 1 Dinner via the slot +Add picker.
     const day1 = board.locator('.day-row').first();
@@ -239,10 +286,12 @@ test('consumption grid drives read-only shopping list portions across members an
 
     const guestSalad = guestDay1Dinner.locator('.entry-row', { hasText: 'Caesar salad' });
     await expect(guestSalad.locator('.entry-total')).toHaveText('1');
+    await expect(guestSalad.locator('.entry-faces .avatar')).toHaveCount(1);
     await guestSalad
       .getByRole('button', { name: 'Take 1 portion of Caesar salad', exact: true })
       .click();
     await expect(guestSalad.locator('.entry-total')).toHaveText('2');
+    await expect(guestSalad.locator('.entry-faces .avatar')).toHaveCount(2);
 
     const guestChicken = guestDay1Dinner.locator('.entry-row', { hasText: 'Chicken thighs' });
     await guestChicken
@@ -325,9 +374,15 @@ test('consumption grid drives read-only shopping list portions across members an
     await expect(oatRow.locator('.portion-ro')).toHaveText('2');
     await expect(oatRow.locator('.portion-total-ro')).toHaveText('1L');
 
-    // Items not in Consumption have no portions displayed at all.
-    const tabsRow = refreshedGroceries.locator('.buy-row', { hasText: 'Таблетки для посудомойки' });
-    await expect(tabsRow.locator('.row-qty')).toHaveCount(0);
+    // Non-food list items keep their editable quantity after reload.
+    const refreshedHousehold = page.getByRole('region', { name: 'Household' });
+    const tabsRow = refreshedHousehold.locator('.buy-row', {
+      hasText: 'Таблетки для посудомойки'
+    });
+    await expect(tabsRow.locator('.qty-val-btn')).toHaveText('6');
+    // Unscheduled food items have no portions displayed at all.
+    const unscheduledEggs = refreshedGroceries.locator('.buy-row', { hasText: 'Eggs' });
+    await expect(unscheduledEggs.locator('.row-qty')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Hide bought', exact: true }).click();
     await expect(refreshedGroceries.getByText('Eggs')).toHaveCount(0);

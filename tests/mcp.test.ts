@@ -146,6 +146,32 @@ function createDeps(db: Database.Database): { deps: HousikMcpDeps; deletedReceip
         deletedReceipts.push(receiptId);
       },
       resolveMapLocationUrl: async (url) => url,
+      getWeather: async (trip) => {
+        if (!trip.location_url && !trip.address) return 'location';
+        return {
+          lastYear: 2025,
+          days: [
+            {
+              date: trip.start,
+              historical: [],
+              temperature: -2,
+              chance: 40,
+              sky: 'Snow',
+              snow: true
+            }
+          ],
+          nights: [
+            {
+              date: trip.start,
+              historical: ['temperature', 'chance', 'sky'],
+              temperature: -7,
+              chance: 30,
+              sky: 'Overcast',
+              snow: true
+            }
+          ]
+        };
+      },
       now: () => new Date('2026-12-15T12:00:00.000Z')
     }
   };
@@ -307,14 +333,48 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       { id: 'm4', name: 'Artem', is_current_user: true }
     ]);
 
+    // Weather: missing location returns location_missing; after setting location returns forecast + historical.
+    const weatherMissing = await callJson(client, 'get_weather', {
+      telegramUserId: 100,
+      allowedTripIds: ['trip-alp']
+    });
+    assert.equal(weatherMissing.isError, false);
+    assert.equal(weatherMissing.data?.status, 'location_missing');
+
+    await callJson(client, 'update_trip_settings', {
+      telegramUserId: 100,
+      allowedTripIds: ['trip-alp'],
+      address: '46.50, 11.35'
+    });
+    const weatherOk = await callJson(client, 'get_weather', {
+      telegramUserId: 100,
+      allowedTripIds: ['trip-alp']
+    });
+    assert.equal(weatherOk.isError, false);
+    assert.equal(weatherOk.data?.status, 'ok');
+    assert.equal(weatherOk.data?.historical_end_year, 2025);
+    const weatherDays = weatherOk.data?.days as Array<{
+      date: string;
+      day: { temperature_c: number; sky: string; source: string };
+      night: { temperature_c: number; source: string };
+    }>;
+    assert.equal(weatherDays.length, 1);
+    assert.equal(weatherDays[0].day.temperature_c, -2);
+    assert.equal(weatherDays[0].day.sky, 'Snow');
+    assert.equal(weatherDays[0].day.source, 'forecast');
+    assert.equal(weatherDays[0].night.temperature_c, -7);
+    assert.equal(weatherDays[0].night.source, 'historical');
+
     // Shopping lists & items & sub-items & bring items full lifecycle.
     const createdList = await callJson(client, 'save_shopping_list', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
-      name: 'Groceries'
+      name: 'Groceries',
+      isFood: true
     });
     const listId = String(createdList.data?.id);
     assert.ok(listId);
+    assert.equal(createdList.data?.is_food, true);
 
     const renamedList = await callJson(client, 'save_shopping_list', {
       telegramUserId: 200,
@@ -712,9 +772,9 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
 
     const trip = await callJson(client, 'get_trip', chat);
     assert.deepEqual(trip.data?.shopping_lists, [
-      { id: saladsId, name: 'Салаты 🥗', items_count: 1, unbought_count: 1 },
-      { id: homeId, name: 'Для дома 🧻', items_count: 1, unbought_count: 1 },
-      { id: hygieneId, name: 'Гигиена 🧼', items_count: 2, unbought_count: 1 }
+      { id: saladsId, name: 'Салаты 🥗', is_food: false, items_count: 1, unbought_count: 1 },
+      { id: homeId, name: 'Для дома 🧻', is_food: false, items_count: 1, unbought_count: 1 },
+      { id: hygieneId, name: 'Гигиена 🧼', is_food: false, items_count: 2, unbought_count: 1 }
     ]);
 
     const autoSummary = await callJson(client, 'get_lists', chat);
@@ -738,7 +798,7 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(byNameLists.length, 1);
     assert.equal(byNameLists[0].id, homeId);
     assert.equal(byNameLists[0].items[0].id, String(napkins.data?.id));
-    assert.equal(byNameLists[0].items[0].portions, 0);
+    assert.equal(byNameLists[0].items[0].portions, 2);
     assert.equal(byNameLists[0].items[0].scheduled, false);
     assert.equal('unit' in byNameLists[0].items[0], false);
     assert.equal('sub_items' in byNameLists[0].items[0], false);
