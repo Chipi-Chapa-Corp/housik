@@ -82,10 +82,7 @@
   });
   const verdicts = $derived(
     new Map(
-      plan.food.map((food) => {
-        const own = food.memberId === plan.me && plan.waitsForMe;
-        return [food.memberId, judge(own ? 0 : mealPortions(food, plan.kinds), plan.need)];
-      })
+      plan.food.map((food) => [food.memberId, judge(mealPortions(food, plan.kinds), plan.need)])
     )
   );
   const group = $derived.by(() => {
@@ -218,8 +215,7 @@
   memberId: string | null,
   name: string,
   verdict: Verdict | undefined,
-  picked: boolean,
-  guess: boolean
+  picked: boolean
 )}
   {@const warn = warning(verdict, picked)}
   {@const member = memberId ? plan.member(memberId) : undefined}
@@ -228,7 +224,6 @@
     class="person"
     class:on={look === memberId}
     class:warn
-    class:guess
     aria-pressed={look === memberId}
     title={member?.name}
     onclick={() => (look = memberId)}
@@ -238,8 +233,9 @@
       {#if warn}<i><TriangleAlert size={14} /></i>{/if}
     </span>
     <b>{name}</b>
-    {#if warn}<em>{warn}</em>{:else if memberId === plan.me && plan.waitsForMe}<em class="turn"
-        >Pick</em
+    {#if warn}<em>{warn}</em>{:else if memberId && plan.waits(memberId)}<em
+        class={memberId === plan.me ? 'turn' : 'waits'}
+        >{memberId === plan.me ? 'Pick' : 'No picks'}</em
       >{/if}
   </button>
 {/snippet}
@@ -258,14 +254,13 @@
   {#if plan.members.length}
     <section class="plan" aria-label="Who eats what">
       <div class="people" role="group" aria-label="Whose food">
-        {@render face(null, 'Everyone', group, picking.size > 0, false)}
+        {@render face(null, 'Everyone', group, picking.size > 0)}
         {#each plan.members as member (member.id)}
           {@render face(
             member.id,
             member.id === plan.me ? 'You' : (shortNames.get(member.id) ?? member.name),
             verdicts.get(member.id),
-            picking.has(member.id),
-            !picking.has(member.id) && picking.size > 0 && member.id !== plan.me
+            picking.has(member.id)
           )}
         {/each}
       </div>
@@ -341,7 +336,6 @@
             type="button"
             class="tile"
             class:zero={isEaten(item.kind) && info.count <= 0}
-            class:guess={look && look !== plan.me && plan.person(look)?.guess}
             data-food-id={item.id}
             onclick={() => showItem(item.id)}
           >
@@ -522,6 +516,11 @@
     color: var(--red);
   }
 
+  .person .waits {
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
   .face {
     position: relative;
     display: grid;
@@ -545,10 +544,6 @@
     box-shadow:
       0 0 0 2.5px var(--surface),
       0 0 0 5px var(--off);
-  }
-
-  .guess .face > :global(span) {
-    opacity: 0.6;
   }
 
   .face i {
@@ -737,10 +732,6 @@
   .zero .title {
     font-weight: 500;
     color: var(--ink-3);
-  }
-
-  .tile.guess .picture > span {
-    opacity: 0.6;
   }
 
   .foot {

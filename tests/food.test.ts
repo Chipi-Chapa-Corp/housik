@@ -138,7 +138,7 @@ test('the table never holds more than someone picked', () => {
   setFoodPick(db, 't1', { ...mine, portions: 1 });
   assert.equal(trip(db).where('m1').placed.length, 1);
   setFoodPick(db, 't1', { ...mine, portions: 0 });
-  assert.deepEqual(tripPicks(db, 't1'), [{ ...mine, portions: 0 }]);
+  assert.deepEqual(tripPicks(db, 't1'), []);
   assert.deepEqual(trip(db).where('m1'), { placed: [], unplaced: {} });
   assert.throws(
     () => setFoodPick(db, 't1', { ...mine, member_id: 'x1', portions: 1 }),
@@ -273,92 +273,44 @@ test('several portions can be placed at once, and picks leave with the person', 
   assert.deepEqual(tripPicks(db, 't1'), []);
 });
 
-test('people who have not picked count as the average of those who have', () => {
-  const kinds = new Map([
-    ['a', 'meal'],
-    ['b', 'meal'],
-    ['c', 'snack'],
-    ['d', 'other']
-  ] as const);
-  const pick = (member_id: string, item_id: string, portions: number) => ({
-    member_id,
-    item_id,
-    portions
-  });
-  const nobody = everyonesFood(['m1', 'm2'], [pick('m1', 'd', 3)], kinds);
-  assert.deepEqual(
-    nobody.map((one) => [one.guess, one.portions.size]),
-    [
-      [false, 0],
-      [false, 0]
-    ]
-  );
-  const food = everyonesFood(
-    ['m1', 'm2', 'm3'],
-    [pick('m1', 'a', 5), pick('m1', 'c', 1), pick('m2', 'a', 1), pick('m2', 'b', 5)],
-    kinds
-  );
-  assert.deepEqual(
-    food.map((one) => one.guess),
-    [false, false, true]
-  );
-  assert.equal(mealPortions(food[2], kinds), 6);
-  assert.deepEqual(Object.fromEntries(portionTotals(food)), { a: 9, b: 8, c: 2 });
-});
-
-test('food set to 0 stays at 0 for people who have not picked, and the rest stays an average', () => {
+test('picking for one person changes nobody else', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const [soup, salad] = ['Soup', 'Salad'].map((title) =>
-    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' })
-  );
-  const kinds = new Map([
-    [soup, 'meal'],
-    [salad, 'meal']
-  ] as const);
-  const set = (member_id: string, item_id: string, portions: number) =>
-    setFoodPick(db, 't1', { member_id, item_id, portions });
-  const food = () =>
-    everyonesFood(['m1', 'm2'], tripPicks(db, 't1'), kinds).map((one) => [
-      one.guess,
-      one.portions.get(soup) ?? 0,
-      one.portions.get(salad) ?? 0
-    ]);
-  set('m1', soup, 1);
-  set('m1', salad, 2);
-  assert.deepEqual(food()[1], [true, 1, 2]);
-
-  // Someone who hasn't picked, and it stays so after the next start.
-  set('m2', soup, 0);
+  // From the version that kept a 0 in a table of its own.
+  db.exec(`CREATE TABLE food_refusals (
+    item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    PRIMARY KEY(item_id, member_id)
+  )`);
+  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const home = saveShoppingList(db, 't1', { name: 'Home', kind: 'other' });
+  const add = (list_id: string, title: string) =>
+    saveShoppingItem(db, 't1', { list_id, title, unit: '' });
+  const [soup, salad, bags] = [add(main, 'Soup'), add(main, 'Salad'), add(home, 'Bags')];
+  db.prepare('INSERT INTO food_refusals VALUES(?,?)').run(soup, 'm2');
   migrateLists(db);
-  assert.deepEqual(food(), [
-    [false, 1, 2],
-    [true, 0, 2]
-  ]);
-  assert.deepEqual(
-    waitsForPick('m2', tripLists(db, 't1').shoppingLists, tripPicks(db, 't1')),
-    true
-  );
+  const set = (member_id: string, item_id: string, portions: number) => {
+    setFoodPick(db, 't1', { member_id, item_id, portions });
+    return trip(db).food.map((one) => [one.portions.get(soup) ?? 0, one.portions.get(salad) ?? 0]);
+  };
+  const none = [0, 0];
 
-  // Someone who has picked, down to their last food.
-  set('m2', salad, 1);
-  set('m1', soup, 0);
-  assert.deepEqual(food(), [
-    [false, 0, 2],
-    [false, 0, 1]
-  ]);
-  set('m1', salad, 0);
-  assert.deepEqual(food()[0], [true, 0, 0]);
+  assert.deepEqual(set('m1', soup, 1), [[1, 0], none, none]);
+  assert.deepEqual(set('m1', salad, 5), [[1, 5], none, none]);
+  assert.deepEqual(set('m2', soup, 1), [[1, 5], [1, 0], none]);
+  assert.deepEqual(set('m2', soup, 0), [[1, 5], none, none]);
+  assert.deepEqual(set('m3', salad, 2), [[1, 5], none, [0, 2]]);
+  assert.deepEqual(set('m1', soup, 0), [[0, 5], none, [0, 2]]);
+  assert.deepEqual(set('m1', salad, 0), [none, none, [0, 2]]);
+  assert.deepEqual(Object.fromEntries(portionTotals(trip(db).food)), { [salad]: 2 });
 
-  // Wanting it after all.
-  set('m1', soup, 1);
-  assert.deepEqual(food()[0], [false, 1, 0]);
-  assert.equal(tripPicks(db, 't1').filter((pick) => pick.item_id === soup).length, 2);
-  forgetConsumptionMember(db, 'm1');
-  assert.deepEqual(
-    tripPicks(db, 't1').map((pick) => pick.member_id),
-    ['m2', 'm2']
-  );
+  // What is just bought is nobody's pick.
+  setFoodPick(db, 't1', { member_id: 'm2', item_id: bags, portions: 3 });
+  const { lists, food } = trip(db);
+  assert.equal(food[1].portions.size, 0);
+  const waits = ['m1', 'm2', 'm3'].map((id) => waitsForPick(id, lists, tripPicks(db, 't1')));
+  assert.deepEqual(waits, [true, true, false]);
+  db.prepare("DELETE FROM members WHERE id='m2'").run();
+  assert.equal(db.prepare('SELECT COUNT(*) FROM food_refusals').pluck().get(), 0);
 });
 
 test('a list says what its food counts as', () => {
@@ -418,7 +370,7 @@ test('the shopping list has one row per ingredient', () => {
 
   const rows = () => {
     const { lists, food } = trip(db);
-    return shoppingRows(lists, portionTotals(food.filter((one) => !one.guess)));
+    return shoppingRows(lists, portionTotals(food));
   };
   assert.deepEqual(
     rows().map((row) => [row.name, row.amount, row.state, row.uses.length]),
@@ -483,7 +435,7 @@ test('spellings of one unit add up and the text people wrote stays', () => {
   ]);
   const amounts = () => {
     const { lists, food } = trip(db);
-    const rows = shoppingRows(lists, portionTotals(food.filter((one) => !one.guess)));
+    const rows = shoppingRows(lists, portionTotals(food));
     return Object.fromEntries(rows.map((row) => [row.name, row.amount]));
   };
   assert.deepEqual(amounts(), {

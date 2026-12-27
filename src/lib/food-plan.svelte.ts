@@ -103,7 +103,6 @@ export class FoodPlan {
   totals = $derived(portionTotals(this.food));
   rows = $derived<ShoppingRow[]>(shoppingRows(this.lists, this.totals));
   openRows = $derived(this.rows.filter((row) => row.state === 'open').length);
-  waitsForMe = $derived(waitsForPick(this.me, this.lists, this.picks));
   /** The names of everything, to tell which language the units are in. */
   names = $derived(
     this.lists.flatMap((list) => [list.name, ...list.items.map((item) => item.title)]).join(' ')
@@ -131,32 +130,17 @@ export class FoodPlan {
     return this.food.find((person) => person.memberId === memberId);
   }
 
-  /** What to show for someone. Your own list starts empty, so a guess can't look like your pick. */
   portionsOf(memberId: string, itemId: string): number {
-    if (memberId === this.me && this.waitsForMe) return 0;
     return this.person(memberId)?.portions.get(itemId) ?? 0;
   }
 
-  /** What someone picked, without the guess for people who haven't. */
-  pickOf(memberId: string, itemId: string): number {
-    return (
-      this.picks.find((pick) => pick.member_id === memberId && pick.item_id === itemId)?.portions ??
-      0
-    );
+  /** Someone who still has to pick. Nothing is bought for them until then. */
+  waits(memberId: string): boolean {
+    return waitsForPick(memberId, this.lists, this.picks);
   }
 
-  /** Whether someone's portions of this food are only an average of what others picked. */
-  isGuess(memberId: string, itemId: string): boolean {
-    return (
-      memberId !== this.me &&
-      Boolean(this.person(memberId)?.guess) &&
-      !this.picks.some((pick) => pick.member_id === memberId && pick.item_id === itemId)
-    );
-  }
-
-  /** Portions without a meal. A guess has none, because nobody picked it. */
+  /** Portions without a meal. */
   freeOf(memberId: string, itemId: string): number {
-    if (this.person(memberId)?.guess) return 0;
     return this.placed.get(memberId)?.unplaced.get(itemId) ?? 0;
   }
 
@@ -198,7 +182,7 @@ export class FoodPlan {
   #writePick(memberId: string, itemId: string, portions: number) {
     this.picks = [
       ...this.picks.filter((pick) => pick.member_id !== memberId || pick.item_id !== itemId),
-      { item_id: itemId, member_id: memberId, portions }
+      ...(portions > 0 ? [{ item_id: itemId, member_id: memberId, portions }] : [])
     ];
   }
 
@@ -214,7 +198,7 @@ export class FoodPlan {
     const free = this.freeOf(memberId, itemId);
     if (!from && free <= 0) {
       if (!pick) return;
-      this.#writePick(memberId, itemId, this.pickOf(memberId, itemId) + 1);
+      this.#writePick(memberId, itemId, this.portionsOf(memberId, itemId) + 1);
     }
     this.slots = moveOne(this.days, this.slots, {
       itemId,

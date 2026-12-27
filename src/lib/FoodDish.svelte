@@ -158,7 +158,7 @@
         </div>
         {#each plan.members as member (member.id)}
           {@const portions = plan.portionsOf(member.id, item.id)}
-          <div class="person" class:none={!portions} class:guess={plan.isGuess(member.id, item.id)}>
+          <div class="person" class:none={!portions}>
             <MemberAvatar {member} />
             <span>{plan.nameOf(member.id)}</span>
             <Stepper
@@ -367,10 +367,6 @@
 
   .person > :global(.stepper) {
     margin-left: auto;
-  }
-
-  .guess > :global(span:first-child) {
-    opacity: 0.6;
   }
 
   .none > span:nth-of-type(2) {

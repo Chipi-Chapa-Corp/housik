@@ -477,7 +477,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_food_plan',
     description:
-      'Get the Food page: which meals each day has and how many portions a person eats in them, what everyone picked and whether it is enough, where picked portions are in the table of meals, and which ones still have no meal (to_place). People who have not picked anything yet are marked estimated: they count as the average of the others. Filter by memberId or day; large unfiltered responses automatically summarize.',
+      'Get the Food page: which meals each day has and how many portions a person eats in them, what everyone picked and whether it is enough, where picked portions are in the table of meals, and which ones still have no meal (to_place). People who have not picked anything yet have has_picked false, and nothing is bought for them until they do. Filter by memberId or day; large unfiltered responses automatically summarize.',
     inputSchema: schema({
       memberId: { type: 'string', description: 'Only this member.' },
       day: { type: 'string', description: 'Only this day of the table (YYYY-MM-DD).' },
@@ -490,7 +490,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'set_food_portions',
     description:
-      'Set how many portions of a food someone wants for the whole trip, for the current user or another member. Portions they add wait without a meal until place_food puts them in one; when the number goes down, portions without a meal go first, then the latest in the trip. The first food someone picks replaces their estimate. 0 only takes that food out of it.',
+      'Set how many portions of a food someone wants for the whole trip, for the current user or another member. Portions they add wait without a meal until place_food puts them in one; when the number goes down, portions without a meal go first, then the latest in the trip.',
     inputSchema: schema(
       {
         itemId: {
@@ -565,7 +565,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_shopping_list',
     description:
-      'Get what to buy: one row per thing in alphabetical order, with the amounts of every dish that uses it added up for the portions people picked (and the estimate for those who have not). Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
+      'Get what to buy: one row per thing in alphabetical order, with the amounts of every dish that uses it added up for the portions people picked. Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
     inputSchema: schema({
       state: {
         type: 'string',
@@ -1426,15 +1426,6 @@ function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSna
     kinds
   );
   const totals = portionTotals(food);
-  /** With the portions the page shows, so with the estimate for people who haven't picked. */
-  const lists = snapshot.shoppingLists.map((list) => ({
-    ...list,
-    items: list.items.map((item) => {
-      if (!isEaten(item.kind)) return item;
-      const portions = totals.get(item.id) ?? 0;
-      return { ...item, portions, amount: roundPortions(portions * item.portion_size) };
-    })
-  }));
   const people = new Map(
     food.map((person) => {
       const portions = new Map(
@@ -1448,8 +1439,9 @@ function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSna
     slots,
     table,
     people,
-    lists,
-    items: new Map(lists.flatMap((list) => list.items.map((item) => [item.id, item]))),
+    items: new Map(
+      snapshot.shoppingLists.flatMap((list) => list.items.map((item) => [item.id, item]))
+    ),
     need: tripNeeds(table),
     rows: shoppingRows(snapshot.shoppingLists, totals)
   };
@@ -1472,19 +1464,18 @@ function formatPersonFood(plan: FoodPlan, member: Member, currentMemberId: strin
     is_current_user: member.id === currentMemberId,
     meal_portions: picked,
     state: ENOUGH_FOOD[state],
-    ...(person.guess ? { estimated: true } : {})
+    ...(person.portions.size ? {} : { has_picked: false })
   };
 }
 
 /** Where one person's portions of one food are. */
 function formatPortions(plan: FoodPlan, memberId: string, itemId: string) {
   const person = plan.people.get(memberId)!;
-  const toPlace = person.guess ? 0 : (person.unplaced.get(itemId) ?? 0);
+  const toPlace = person.unplaced.get(itemId) ?? 0;
   return {
     item_id: itemId,
     title: plan.items.get(itemId)!.title,
     portions: person.portions.get(itemId) ?? 0,
-    ...(person.guess ? { estimated: true } : {}),
     meals: person.placed
       .filter((entry) => entry.itemId === itemId)
       .map(({ day, meal, portions }) => ({ day, meal, portions })),
@@ -1994,7 +1985,7 @@ async function executeTripTool(
       const requestedIds = [
         ...new Set([...(singleListId ? [singleListId] : []), ...(multiListIds ?? [])])
       ];
-      const { lists } = foodPlan(db, snapshot);
+      const lists = snapshot.shoppingLists;
       const knownListIds = new Set(lists.map((list) => list.id));
       for (const id of requestedIds) {
         if (!knownListIds.has(id)) throw new Error('List not found.');

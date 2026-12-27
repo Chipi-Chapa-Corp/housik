@@ -33,20 +33,10 @@
   /** Where a portion is: a meal of a day, or null while it waits for one. */
   type Place = MealSpot | null;
 
-  const waitsForLook = $derived(look === plan.me && plan.waitsForMe);
   const people = $derived(
-    look
-      ? plan.food
-          .filter((person) => person.memberId === look)
-          .map((person) =>
-            waitsForLook ? { ...person, guess: false, portions: new Map<string, number>() } : person
-          )
-      : plan.food
+    look ? plan.food.filter((person) => person.memberId === look) : plan.food
   );
-  const placedOf = (memberId: string) =>
-    waitsForLook ? [] : (plan.placed.get(memberId)?.placed ?? []);
-  /** A guess isn't in anyone's hands yet, so there is nothing to move. */
-  const movable = $derived(Boolean(look) && !people[0]?.guess);
+  const placedOf = (memberId: string) => plan.placed.get(memberId)?.placed ?? [];
 
   function chip(itemId: string, count: number): Chip[] {
     const item = plan.items.get(itemId);
@@ -67,7 +57,7 @@
     );
   });
   const waiting = $derived(
-    look && movable && !waitsForLook
+    look
       ? [...(plan.placed.get(look)?.unplaced ?? [])].flatMap(([id, count]) => chip(id, count))
       : []
   );
@@ -76,12 +66,11 @@
 
   /** A day isn't short of food while there is still some to place. */
   const placing = $derived(
-    !waitsForLook &&
-      people.some(({ memberId }) =>
-        [...(plan.placed.get(memberId)?.unplaced.keys() ?? [])].some(
-          (itemId) => plan.kinds.get(itemId) === 'meal'
-        )
+    people.some(({ memberId }) =>
+      [...(plan.placed.get(memberId)?.unplaced.keys() ?? [])].some(
+        (itemId) => plan.kinds.get(itemId) === 'meal'
       )
+    )
   );
 
   const rows = $derived(
@@ -148,7 +137,7 @@
   function tapChip(event: MouseEvent, itemId: string, at: Place) {
     event.stopPropagation();
     if (justDropped()) return;
-    if (!movable) onOpenItem(itemId);
+    if (!look) onOpenItem(itemId);
     else selected = isSelected(itemId, at) ? null : { itemId, at };
   }
 
@@ -195,7 +184,7 @@
   const justDropped = () => Date.now() - droppedAt < 350;
 
   function grab(event: PointerEvent, itemId: string, from: Place, emoji: string, title: string) {
-    if (event.button || drag || !movable) return;
+    if (event.button || drag || !look) return;
     drag = {
       itemId,
       from,
@@ -301,10 +290,9 @@
     class="chip"
     class:everyone={!look}
     class:on={isSelected(entry.itemId, at)}
-    class:guess={people[0]?.guess && look}
     class:held={drag?.on && drag.itemId === entry.itemId && keyOf(drag.from) === keyOf(at)}
     aria-label={`${entry.title}, ${formatCount(entry.count)}`}
-    aria-pressed={movable ? isSelected(entry.itemId, at) : undefined}
+    aria-pressed={look ? isSelected(entry.itemId, at) : undefined}
     data-name={entry.title}
     onpointerdown={(event) => grab(event, entry.itemId, at, entry.emoji, entry.title)}
     onclick={(event) => tapChip(event, entry.itemId, at)}
@@ -600,7 +588,7 @@
     touch-action: pan-y;
   }
 
-  .one .chip:not(.guess) {
+  .one .chip {
     cursor: grab;
   }
 
@@ -640,10 +628,6 @@
   .chip.on {
     background: var(--surface);
     box-shadow: 0 0 0 2px var(--ink);
-  }
-
-  .chip.guess > span {
-    opacity: 0.6;
   }
 
   .chip.held > span:last-of-type {
