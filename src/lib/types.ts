@@ -68,10 +68,7 @@ export type ViewerItem = {
   height?: number;
 };
 export type FoodKind = 'meal' | 'snack' | 'drink' | 'other';
-/**
- * How many portions of a food someone wants on the trip, whether or not it has a meal yet. 0 means
- * they don't want it, which is different from not having picked.
- */
+/** How many portions of a food someone wants on the trip, whether or not it has a meal yet. */
 export type FoodPick = {
   item_id: string;
   member_id: string;

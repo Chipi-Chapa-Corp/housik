@@ -206,69 +206,20 @@ export function judge(picked: number, need: number, max = Math.floor(need * TOO_
 
 export type PersonFood = {
   memberId: string;
-  /** Nobody has picked for this person yet, so their food is an average of the others. */
-  guess: boolean;
   portions: Map<string, number>;
 };
 
-/** Splits a whole number of portions by weight, so the parts always add up to it. */
-function share<Key>(total: number, weights: [Key, number][]): [Key, number][] {
-  const sum = weights.reduce((acc, [, weight]) => acc + weight, 0);
-  if (sum <= 0 || total <= 0) return [];
-  const parts = weights.map(([id, weight], index) => {
-    const exact = (total * weight) / sum;
-    return { id, index, whole: Math.floor(exact), rest: exact - Math.floor(exact) };
-  });
-  let left = total - parts.reduce((acc, part) => acc + part.whole, 0);
-  for (const part of [...parts].sort((a, b) => b.rest - a.rest || a.index - b.index)) {
-    if (left <= 0) break;
-    part.whole += 1;
-    left -= 1;
-  }
-  return parts.filter((part) => part.whole > 0).map((part) => [part.id, part.whole]);
-}
-
-/**
- * Everyone's portions of each food. People who haven't picked count as the average of those who
- * have, so the shopping list isn't short while they are deciding. Food they set to 0 stays at 0.
- */
+/** Everyone's portions of each food. Someone who hasn't picked has none. */
 export function everyonesFood(
   memberIds: string[],
   picks: FoodPick[],
   kinds: Map<string, FoodKind>
 ): PersonFood[] {
-  const known = new Set(memberIds);
-  const own = new Map<string, Map<string, number>>();
-  const refused = new Map<string, Set<string>>();
-  for (const pick of picks) {
-    if (!known.has(pick.member_id) || !isEaten(kinds.get(pick.item_id) ?? 'other')) continue;
-    if (pick.portions <= 0) {
-      const items = refused.get(pick.member_id) ?? new Set<string>();
-      refused.set(pick.member_id, items.add(pick.item_id));
-      continue;
-    }
-    const portions = own.get(pick.member_id) ?? new Map<string, number>();
-    portions.set(pick.item_id, pick.portions);
-    own.set(pick.member_id, portions);
-  }
-  const guess = new Map<string, number>();
-  if (own.size > 0 && own.size < memberIds.length) {
-    for (const kind of ['meal', 'snack', 'drink'] as const) {
-      const totals = new Map<string, number>();
-      for (const portions of own.values())
-        for (const [itemId, count] of portions)
-          if (kinds.get(itemId) === kind) totals.set(itemId, (totals.get(itemId) ?? 0) + count);
-      const average = [...totals.values()].reduce((sum, count) => sum + count, 0) / own.size;
-      for (const [itemId, count] of share(Math.round(average), [...totals]))
-        guess.set(itemId, count);
-    }
-  }
-  return memberIds.map((memberId) => {
-    const portions = own.get(memberId);
-    if (portions) return { memberId, guess: false, portions };
-    const wanted = [...guess].filter(([itemId]) => !refused.get(memberId)?.has(itemId));
-    return { memberId, guess: own.size > 0, portions: new Map(wanted) };
-  });
+  const food = new Map(memberIds.map((id) => [id, new Map<string, number>()]));
+  for (const pick of picks)
+    if (pick.portions > 0 && isEaten(kinds.get(pick.item_id) ?? 'other'))
+      food.get(pick.member_id)?.set(pick.item_id, pick.portions);
+  return [...food].map(([memberId, portions]) => ({ memberId, portions }));
 }
 
 /** Someone on the trip who hasn't picked any food yet, while there is something to pick. */
@@ -305,10 +256,7 @@ export function portionTotals(food: PersonFood[]): Map<string, number> {
 
 export type Placed = { day: string; meal: MealKey; itemId: string; portions: number };
 
-/**
- * Where one person's portions are. Anything that isn't in a meal of the table is `unplaced`.
- * Someone we only guess for eats a food when the others do.
- */
+/** Where one person's portions are. Anything that isn't in a meal of the table is `unplaced`. */
 export function placedFood(
   food: PersonFood,
   table: Meal[][]
@@ -326,26 +274,15 @@ export function placedFood(
     if (same) same.portions = roundPortions(same.portions + portions);
     else placed.push({ day: meal.day, meal: meal.key, itemId, portions });
   };
-  const usual = new Map<string, [Meal, number][]>();
   for (const meal of table.flat()) {
     if (!meal.on) continue;
-    for (const entry of meal.slots.flatMap((slot) => slot.entries)) {
-      if (food.guess)
-        usual.set(entry.item_id, [
-          ...(usual.get(entry.item_id) ?? []),
-          [meal, entry.total_portions]
-        ]);
-      else
-        take(
-          meal,
-          entry.item_id,
-          entry.portions.find((portion) => portion.member_id === food.memberId)?.portions ?? 0
-        );
-    }
+    for (const entry of meal.slots.flatMap((slot) => slot.entries))
+      take(
+        meal,
+        entry.item_id,
+        entry.portions.find((portion) => portion.member_id === food.memberId)?.portions ?? 0
+      );
   }
-  for (const [itemId, meals] of usual)
-    for (const [meal, portions] of share(Math.floor(left.get(itemId) ?? 0), meals))
-      take(meal, itemId, portions);
   return { placed, unplaced: new Map([...left].filter(([, count]) => count > 0)) };
 }
 

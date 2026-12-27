@@ -768,7 +768,7 @@ test('food tools follow the rules of the Food page', async () => {
       /pick the portions/
     );
 
-    // The third person hasn't picked, so they count as the average.
+    // The third person hasn't picked, so nothing is planned for them.
     const plan = await call('get_food_plan');
     assert.equal(plan.meal_portions_needed_each, 16);
     assert.deepEqual(
@@ -776,19 +776,19 @@ test('food tools follow the rules of the Food page', async () => {
         person.name,
         person.meal_portions,
         person.state,
-        person.estimated
+        person.has_picked
       ]),
       [
         ['Artem', 2, 'too_little', undefined],
         ['Zhenya', 2, 'too_little', undefined],
-        ['Vadim', 2, 'too_little', true]
+        ['Vadim', 0, 'nothing_picked', false]
       ]
     );
     const [day] = (await call('get_food_plan', { day: '2026-12-10' })).days;
     const [, , evening] = day.meals;
     assert.deepEqual(
       [evening.meal, evening.needs_each, evening.food[0].portions, evening.food[0].people.length],
-      ['dinner', 2, 6, 3]
+      ['dinner', 2, 4, 2]
     );
     const one = await call('get_food_plan', { memberId: 'm2' });
     assert.deepEqual(
@@ -815,26 +815,26 @@ test('food tools follow the rules of the Food page', async () => {
     assert.deepEqual([more.needs_each, more.meal_portions_needed_each], [2, 15]);
     assert.match((await call('set_meal', { day: '2026-12-11', meal: 'tea' })).error, /meal|on/);
 
-    // One row per thing, for the same portions as on the page: 6 of pancakes and 8 of milk.
+    // One row per thing, for the same portions as on the page: 4 of pancakes and 5 of milk.
     const rows = async (args = {}) => (await call('get_shopping_list', args)).rows;
     assert.deepEqual(await rows(), [
-      { name: 'Молоко', amount: '2.35 л', state: 'open' },
+      { name: 'Молоко', amount: '1.5 л', state: 'open' },
       { name: 'Салфетки', amount: '2 пачка', state: 'open' },
-      { name: 'Яйца', amount: '3 шт', state: 'open' }
+      { name: 'Яйца', amount: '2 шт', state: 'open' }
     ]);
     assert.deepEqual(
       (await rows({ query: 'МОЛ', includeUses: true }))[0].uses.map(
         (use: Record<string, unknown>) => [use.title, use.portions, use.amount]
       ),
       [
-        ['Блины', 6, '750 мл'],
-        ['молоко', 8, '1.6 л']
+        ['Блины', 4, '500 мл'],
+        ['молоко', 5, '1 л']
       ]
     );
     const lists = await call('get_lists', { listId: mains.id });
     assert.deepEqual(
       [lists.shopping_lists[0].items[0].portions, lists.shopping_lists[0].items[0].sub_items[0]],
-      [6, { ...pancakes.sub_items[0], total_amount: 750 }]
+      [4, { ...pancakes.sub_items[0], total_amount: 500 }]
     );
     const wrong = await call('cross_off_shopping', { names: ['МОЛОКО', 'мука'], state: 'bought' });
     assert.match(wrong.error, /мука.*Nothing was changed/);
@@ -853,7 +853,7 @@ test('food tools follow the rules of the Food page', async () => {
       [0, 0, 1]
     );
     const [open] = (await call('cross_off_shopping', { names: ['яйца'], state: 'open' })).rows;
-    assert.deepEqual(open, { name: 'Яйца', amount: '3 шт', state: 'open' });
+    assert.deepEqual(open, { name: 'Яйца', amount: '2 шт', state: 'open' });
 
     // Notes from before stay readable and can be changed.
     db.prepare(
@@ -869,9 +869,9 @@ test('food tools follow the rules of the Food page', async () => {
       member_id: 'm3',
       name: 'Vadim',
       is_current_user: false,
-      meal_portions: 2,
-      state: 'too_little',
-      estimated: true
+      meal_portions: 0,
+      state: 'nothing_picked',
+      has_picked: false
     });
   } finally {
     await client.close();

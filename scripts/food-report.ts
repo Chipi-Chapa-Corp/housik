@@ -233,20 +233,17 @@ function tripReport(
     `Notes on food: ${slots.flatMap((slot) => slot.entries).filter((entry) => entry.note).length}.`
   );
   const food = everyonesFood(memberIds, picks, kinds);
-  const guessed = food.filter((person) => person.guess).length;
   const waiting = memberIds.filter((id) => waitsForPick(id, shoppingLists, picks)).length;
-  const unplaced = food
-    .filter((person) => !person.guess)
-    .flatMap((person) => {
-      const portions = new Map(
-        [...person.portions].filter(([id]) => isPlaceable(kinds.get(id) ?? 'other'))
-      );
-      return [...placedFood({ ...person, portions }, table).unplaced.values()];
-    });
+  const unplaced = food.flatMap((person) => {
+    const portions = new Map(
+      [...person.portions].filter(([id]) => isPlaceable(kinds.get(id) ?? 'other'))
+    );
+    return [...placedFood({ ...person, portions }, table).unplaced.values()];
+  });
   lines.push(
     `Portions still to place: ${formatCount(unplaced.reduce((total, portions) => total + portions, 0))}.`,
     `Meal portions each person needs: ${formatCount(tripNeeds(table))}.`,
-    `People who still have to pick: ${waiting}. Counted as the average of the others: ${guessed}.`
+    `People who still have to pick: ${waiting}.`
   );
 
   // Amounts

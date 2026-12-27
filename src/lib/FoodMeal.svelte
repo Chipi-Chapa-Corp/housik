@@ -39,7 +39,7 @@
         title: item.title,
         emoji: item.emoji,
         fits: (item.kind === 'drink') === drinks,
-        picked: plan.pickOf(look, item.id),
+        picked: plan.portionsOf(look, item.id),
         free: plan.freeOf(look, item.id)
       }))
       .sort((a, b) => Number(b.fits) - Number(a.fits));
