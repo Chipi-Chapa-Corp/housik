@@ -359,7 +359,11 @@ export function tripLists(
       is_food: number;
       kind: string;
     }[]
-  ).map((list) => ({ ...list, kind: listKind(list.kind, list.is_food === 1, list.name) }));
+  ).map((list) => ({
+    ...list,
+    kind: listKind(list.kind, list.is_food === 1, list.name),
+    kind_set: Boolean(list.kind)
+  }));
   const kinds = new Map<string, FoodKind>(lists.map((list) => [list.id, list.kind]));
   const rawItems = db
     .prepare(
@@ -450,6 +454,7 @@ export function tripLists(
     name: list.name,
     is_food: list.is_food === 1,
     kind: list.kind,
+    kind_set: list.kind_set,
     items: itemsByList.get(list.id) ?? []
   }));
 

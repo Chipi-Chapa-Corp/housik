@@ -53,6 +53,7 @@ test('lists that nobody marked as food keep every amount', () => {
 
   const { shoppingLists } = tripLists(db, 't1');
   assert.deepEqual([...new Set(shoppingLists.map((list) => list.kind))], ['other']);
+  assert.ok(shoppingLists.every((list) => !list.kind_set));
   const items = shoppingLists.flatMap((list) => list.items);
   const old = NEW_YEAR_LISTS.flatMap((list) => list.items);
   assert.deepEqual(
@@ -169,6 +170,7 @@ test('a list changed from things to buy to food asks people for portions', () =>
   const [salads] = tripLists(db, 't1').shoppingLists;
   saveShoppingList(db, 't1', { id: salads.id, name: salads.name, kind: 'meal' });
   const changed = tripLists(db, 't1').shoppingLists[0];
+  assert.ok(changed.kind_set);
   assert.ok(changed.items.every((item) => item.amount === 0));
   saveShoppingList(db, 't1', { id: salads.id, name: salads.name, kind: 'other' });
   assert.equal(tripLists(db, 't1').shoppingLists[0].items[0].amount, 54);

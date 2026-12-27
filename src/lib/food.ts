@@ -1,6 +1,12 @@
 import type { ConsumptionSlot, FoodKind, FoodPick, ShoppingItem, ShoppingList } from './types.ts';
 
 export const FOOD_KINDS = ['meal', 'snack', 'drink', 'other'] as const satisfies FoodKind[];
+export const KIND_TITLES: Record<FoodKind, string> = {
+  meal: 'Meals',
+  snack: 'Snacks',
+  drink: 'Drinks',
+  other: 'Just buy'
+};
 
 /** Picking more than this many times what someone needs is too much. */
 export const TOO_MUCH = 1.5;
@@ -224,7 +230,7 @@ function share<Key>(total: number, weights: [Key, number][]): [Key, number][] {
 
 /**
  * Everyone's portions of each food. People who haven't picked count as the average of those who
- * have, so the shopping list isn't short while they are deciding.
+ * have, so the shopping list isn't short while they are deciding. Food they set to 0 stays at 0.
  */
 export function everyonesFood(
   memberIds: string[],
@@ -233,13 +239,14 @@ export function everyonesFood(
 ): PersonFood[] {
   const known = new Set(memberIds);
   const own = new Map<string, Map<string, number>>();
+  const refused = new Map<string, Set<string>>();
   for (const pick of picks) {
-    if (
-      pick.portions <= 0 ||
-      !known.has(pick.member_id) ||
-      !isEaten(kinds.get(pick.item_id) ?? 'other')
-    )
+    if (!known.has(pick.member_id) || !isEaten(kinds.get(pick.item_id) ?? 'other')) continue;
+    if (pick.portions <= 0) {
+      const items = refused.get(pick.member_id) ?? new Set<string>();
+      refused.set(pick.member_id, items.add(pick.item_id));
       continue;
+    }
     const portions = own.get(pick.member_id) ?? new Map<string, number>();
     portions.set(pick.item_id, pick.portions);
     own.set(pick.member_id, portions);
@@ -258,7 +265,9 @@ export function everyonesFood(
   }
   return memberIds.map((memberId) => {
     const portions = own.get(memberId);
-    return { memberId, guess: !portions && own.size > 0, portions: portions ?? new Map(guess) };
+    if (portions) return { memberId, guess: false, portions };
+    const wanted = [...guess].filter(([itemId]) => !refused.get(memberId)?.has(itemId));
+    return { memberId, guess: own.size > 0, portions: new Map(wanted) };
   });
 }
 
@@ -476,64 +485,6 @@ export function changeMeal(
 
 // ---- Shopping list -----------------------------------------------------------------------------
 
-export type ShelfKey =
-  'produce' | 'meat' | 'dairy' | 'bakery' | 'pantry' | 'sweets' | 'drinks' | 'other';
-export const SHELVES: { key: ShelfKey; title: string }[] = [
-  { key: 'produce', title: 'Vegetables and fruit' },
-  { key: 'meat', title: 'Meat and fish' },
-  { key: 'dairy', title: 'Dairy and eggs' },
-  { key: 'bakery', title: 'Bread' },
-  { key: 'pantry', title: 'Everything else to eat' },
-  { key: 'sweets', title: 'Snacks and sweets' },
-  { key: 'drinks', title: 'Drinks' },
-  { key: 'other', title: 'Other' }
-];
-const SHELF_WORDS = (
-  [
-    // Names that would otherwise match a word further down.
-    ['sweets', /чипс|estrella|taffel|маршмел|crisps|chips|marshmallow/i],
-    [
-      'drinks',
-      /(чай|вино|пиво)(\s|$)|какао|кофе|лимонад|глинтвейн|шампанск|горяч\S* шоколад|hot chocolate|pepsi|(tea|cocoa|coffee|lemonade|cola|wine|beer)(\s|$)/
-    ],
-    ['produce', /сельдере|болгарск\S* перец|celery|айсберг|iceberg/i],
-    [
-      'pantry',
-      /мускат|nutmeg|томатн\S* паст|горош|кукуруз|консерв|масло (олив|подсолн|растит)|(оливков|подсолн|растит)\S* масло|olive oil|sunflower oil|ketchup|кетчуп|майонез|mayo|соус|sauce|бульон|broth|stock/
-    ],
-    [
-      'meat',
-      /мяс|фарш|кури|свинин|говядин|баранин|индей|колбас|сосис|ветчин|бекон|рыб|лосос|форел|сельд|селед|селёд|краб|кревет|икр[аыу]|шашлык|meat|mince|chicken|pork|beef|lamb|turkey|sausage|ham(\s|$)|bacon|fish|salmon|trout|herring|crab|shrimp|prawn/
-    ],
-    [
-      'dairy',
-      /молок|сливк|слив\S* масло|масло слив|сметан|кефир|творог|йогурт|сыр(\s|$|ы)|моцарел|пармез|фет[аыу]|брынз|маскарпон|яйц|яйк|milk|cream|butter|yogh?urt|kefir|cheese|mozzarella|parmesan|feta|eggs?(\s|$)/
-    ],
-    [
-      'bakery',
-      /хлеб|батон|булк|булоч|лаваш|багет|круассан|тесто|bread|bun|baguette|toast|dough|tortilla/
-    ],
-    [
-      'produce',
-      /картоф|картош|лук|морков|свекл|свёкл|чеснок|капуст|огур|помидор|томат|перец болг|перец слад|салат|руккол|шпинат|зелен|укроп|петруш|базилик|кинз|гриб|шампин|авокадо|кабач|баклаж|яблок|банан|мандарин|апельсин|лимон|лайм|виноград|ягод|клубник|фрукт|овощ|potato|onion|carrot|beet|garlic|cabbage|cucumber|tomato|bell pepper|lettuce|salad|spinach|dill|parsley|basil|cilantro|mushroom|avocado|zucchini|eggplant|apple|banana|mandarin|orange|lemon|lime|grape|\S*berr|fruit|vegetable|olives|оливк|маслин/
-    ],
-    [
-      'pantry',
-      /(мук[аи]|сахар|соль|перец|рис)(\s|$)|сгущ|специ|спагет|макарон|лапш|(flour|sugar|salt|pepper|rice)(\s|$)|spice|spaghetti|noodle/
-    ],
-    [
-      'sweets',
-      /конфет|мармелад|зефир|печень|торт|пирожн|шокол|вафл|снек|орех|орешк|cand(y|ies)|sweets|cookie|biscuit|cake|chocolate|nuts|snack/
-    ]
-  ] satisfies [ShelfKey, RegExp][]
-).map(([shelf, words]) => [shelf, wordStart(words)] as const);
-
-function shelfFor(name: string, kind: FoodKind): ShelfKey {
-  if (kind === 'drink') return 'drinks';
-  const found = SHELF_WORDS.find(([, words]) => words.test(name))?.[0];
-  return found ?? (kind === 'other' ? 'other' : kind === 'snack' ? 'sweets' : 'pantry');
-}
-
 /** Spellings that mean the same. They only decide what adds up: the text people wrote stays. */
 const UNIT_SPELLINGS: { unit: string; factor?: number; words: string[] }[] = [
   { unit: 'г', words: ['г', 'гр', 'грамм', 'грамма', 'граммов'] },
@@ -666,7 +617,6 @@ export type ShoppingUse = {
 export type ShoppingRow = {
   key: string;
   name: string;
-  shelf: ShelfKey;
   amount: string;
   state: 'open' | 'bought' | 'skipped';
   /** Who crossed it off. */
@@ -681,11 +631,15 @@ export function perPortion(item: ShoppingItem, amount: number): number {
   return amount / (item.serves > 0 ? item.serves : 1);
 }
 
-/** One row per ingredient, however many foods use it. Food without ingredients is bought as it is. */
+const byName = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+
+/**
+ * One row per ingredient, from A to Z, however many foods use it. Food without ingredients is
+ * bought as it is.
+ */
 export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>): ShoppingRow[] {
   type Part = ShoppingUse & {
     name: string;
-    kind: FoodKind;
     raw: number;
     unit: string;
     bought: boolean;
@@ -727,7 +681,6 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
           ...part,
           itemId: item.id,
           title: item.title,
-          kind: item.kind,
           portions,
           raw: one * portions,
           each: formatAmount(one, part.unit),
@@ -735,18 +688,13 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
         });
     }
   }
-  return [...groups].map(([key, parts]) => {
+  const rows = [...groups].map(([key, parts]) => {
     const amounts: Amounts = new Map();
     for (const part of parts) addAmount(amounts, part.raw, part.unit);
     const crossed = parts.every((part) => part.bought || part.skipped);
-    const kind =
-      (['meal', 'snack', 'drink'] as const).find((option) =>
-        parts.some((part) => part.kind === option)
-      ) ?? 'other';
     return {
       key,
       name: parts[0].name,
-      shelf: shelfFor(parts[0].name, kind),
       amount: formatAmounts(amounts),
       state: !crossed ? 'open' : parts.some((part) => part.bought) ? 'bought' : 'skipped',
       by: crossed ? [...new Set(parts.flatMap((part) => (part.by ? [part.by] : [])))] : [],
@@ -760,4 +708,5 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
       }))
     } satisfies ShoppingRow;
   });
+  return rows.sort((a, b) => byName.compare(a.key, b.key));
 }

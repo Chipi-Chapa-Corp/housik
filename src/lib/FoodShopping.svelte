@@ -4,7 +4,7 @@
   import FoodPicture from '#lib/FoodPicture.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isEaten, SHELVES } from '#lib/food.ts';
+  import { formatCount, isEaten } from '#lib/food.ts';
 
   let {
     plan,
@@ -19,12 +19,6 @@
   } = $props();
 
   let open = $state('');
-  const shelves = $derived(
-    SHELVES.map((shelf) => ({
-      ...shelf,
-      rows: plan.rows.filter((row) => row.shelf === shelf.key)
-    })).filter((shelf) => shelf.rows.length)
-  );
   /** Their amounts are for whole batches, which may be far too much. */
   const batches = $derived(
     [...plan.items.values()].filter((item) => item.batch && (plan.totals.get(item.id) ?? 0) > 0)
@@ -58,73 +52,69 @@
     </section>
   {/if}
 
-  {#each shelves as shelf (shelf.key)}
-    <section aria-label={shelf.title}>
-      <h3>{shelf.title}</h3>
-      <div class="shelf">
-        {#each shelf.rows as row (row.key)}
-          {@const by = plan.member(row.by[0] ?? null)}
-          <div class="line {row.state}">
-            <button
-              type="button"
-              class="tick"
-              aria-pressed={row.state === 'bought'}
-              aria-label={`${row.name}, ${row.amount}`}
-              onclick={() => plan.crossOff(row, row.state === 'open' ? 'bought' : 'open')}
+  {#if plan.rows.length}
+    <div class="lines">
+      {#each plan.rows as row (row.key)}
+        {@const by = plan.member(row.by[0] ?? null)}
+        <div class="line {row.state}">
+          <button
+            type="button"
+            class="tick"
+            aria-pressed={row.state === 'bought'}
+            aria-label={`${row.name}: bought`}
+            onclick={() => plan.crossOff(row, row.state === 'open' ? 'bought' : 'open')}
+          >
+            <i
+              >{#if row.state === 'bought'}<Check
+                  size={16}
+                  strokeWidth={3}
+                />{:else if row.state === 'skipped'}<X size={16} strokeWidth={3} />{/if}</i
             >
-              <i
-                >{#if row.state === 'bought'}<Check
-                    size={16}
-                    strokeWidth={3}
-                  />{:else if row.state === 'skipped'}<X size={16} strokeWidth={3} />{/if}</i
-              >
-              <span
-                ><b lang={/[а-яё]/i.test(row.name) ? 'ru' : undefined}>{row.name}</b
-                >{#if row.state === 'skipped'}<small>Not needed</small>{/if}</span
-              >
-            </button>
+          </button>
+          <button
+            type="button"
+            class="about"
+            aria-expanded={open === row.key}
+            onclick={() => (open = open === row.key ? '' : row.key)}
+          >
+            <span class="name"
+              ><b lang={/[а-яё]/i.test(row.name) ? 'ru' : undefined}>{row.name}</b
+              >{#if row.state === 'skipped'}<small>Not needed</small>{/if}</span
+            >
             {#if by}<MemberAvatar member={by} />{/if}
+            <span class="amount">{row.amount}</span><ChevronDown size={15} />
+          </button>
+          {#if row.state === 'open'}
             <button
               type="button"
-              class="amount"
-              aria-expanded={open === row.key}
-              aria-label={`${row.name}: what it is for`}
-              onclick={() => (open = open === row.key ? '' : row.key)}
-              ><span>{row.amount}</span><ChevronDown size={15} /></button
+              class="icon-btn skip"
+              aria-label={`${row.name}: not needed`}
+              title="Not needed"
+              onclick={() => plan.crossOff(row, 'skipped')}><X size={17} /></button
             >
-            {#if row.state === 'open'}
-              <button
-                type="button"
-                class="icon-btn skip"
-                aria-label={`${row.name}: not needed`}
-                title="Not needed"
-                onclick={() => plan.crossOff(row, 'skipped')}><X size={17} /></button
-              >
-            {/if}
-            {#if open === row.key}
-              <div class="uses">
-                {#each row.uses as use (`${use.itemId} ${use.subId}`)}
-                  {@const item = plan.items.get(use.itemId)}
-                  <div>
-                    <i><FoodPicture emoji={item?.emoji ?? ''} title={item?.title ?? use.title} /></i
-                    >
-                    <span>{use.title}</span>
-                    <small
-                      >{#if item && isEaten(item.kind)}{formatCount(use.portions)}
-                        {use.portions === 1 ? 'portion' : 'portions'}{/if}</small
-                    >
-                    <b>{use.amount}</b>
-                  </div>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    </section>
+          {/if}
+          {#if open === row.key}
+            <div class="uses">
+              {#each row.uses as use (`${use.itemId} ${use.subId}`)}
+                {@const item = plan.items.get(use.itemId)}
+                <div>
+                  <i><FoodPicture emoji={item?.emoji ?? ''} title={item?.title ?? use.title} /></i>
+                  <span>{use.title}</span>
+                  <small
+                    >{#if item && isEaten(item.kind)}{formatCount(use.portions)}
+                      {use.portions === 1 ? 'portion' : 'portions'}{/if}</small
+                  >
+                  <b>{use.amount}</b>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
+    </div>
   {:else}
     <p class="nothing">Nothing to buy yet</p>
-  {/each}
+  {/if}
 </div>
 
 <style>
@@ -162,14 +152,7 @@
     white-space: nowrap;
   }
 
-  h3 {
-    padding: 0 4px 8px;
-    font-size: 1rem;
-    letter-spacing: -0.01em;
-    color: var(--ink-2);
-  }
-
-  .shelf {
+  .lines {
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 22px;
@@ -188,21 +171,18 @@
     border-top: 1px solid var(--line);
   }
 
+  /* Big enough to hit in the store. Everything next to it only shows what the item is for. */
   .tick {
-    flex: 1 1 0;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-    min-height: 58px;
-    padding: 7px 8px 7px 16px;
-    text-align: left;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 58px;
+    height: 58px;
   }
 
   .tick i {
     display: grid;
     place-items: center;
-    flex: none;
     width: 26px;
     height: 26px;
     border-radius: 50%;
@@ -212,19 +192,6 @@
 
   .tick:hover i {
     border-color: var(--link);
-  }
-
-  .tick b {
-    display: block;
-    font-size: 1.0625rem;
-    font-weight: 600;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-
-  .tick small {
-    font-size: 0.8125rem;
-    color: var(--ink-3);
   }
 
   .bought .tick i {
@@ -237,39 +204,65 @@
     background: var(--ink-3);
   }
 
-  .bought b,
-  .skipped .tick b,
-  .bought .amount,
-  .skipped .amount {
-    font-weight: 500;
+  .about {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 58px;
+    padding: 7px 6px 7px 0;
+    text-align: left;
+  }
+
+  .name {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-right: 8px;
+  }
+
+  .name b {
+    display: block;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .name small {
+    font-size: 0.8125rem;
     color: var(--ink-3);
   }
 
-  .bought .tick b,
-  .skipped .tick b {
-    text-decoration: line-through;
-  }
-
   .amount {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 3px;
-    max-width: 36%;
-    min-height: 44px;
-    padding: 4px 6px;
+    max-width: 45%;
+    padding-left: 6px;
     font-weight: 700;
     line-height: 1.2;
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
 
-  .amount :global(svg) {
+  .bought .name b,
+  .skipped .name b,
+  .bought .amount,
+  .skipped .amount {
+    font-weight: 500;
+    color: var(--ink-3);
+  }
+
+  .bought .name b,
+  .skipped .name b {
+    text-decoration: line-through;
+  }
+
+  .about > :global(svg) {
+    flex: none;
     color: var(--ink-3);
     transition: transform 0.18s var(--ease);
   }
 
-  .amount[aria-expanded='true'] :global(svg) {
+  .about[aria-expanded='true'] > :global(svg) {
     transform: rotate(180deg);
   }
 

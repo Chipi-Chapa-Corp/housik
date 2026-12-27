@@ -818,9 +818,9 @@ test('food tools follow the rules of the Food page', async () => {
     // One row per thing, for the same portions as on the page: 6 of pancakes and 8 of milk.
     const rows = async (args = {}) => (await call('get_shopping_list', args)).rows;
     assert.deepEqual(await rows(), [
-      { name: 'Молоко', amount: '2.35 л', state: 'open', shelf: 'Dairy and eggs' },
-      { name: 'Яйца', amount: '3 шт', state: 'open', shelf: 'Dairy and eggs' },
-      { name: 'Салфетки', amount: '2 пачка', state: 'open', shelf: 'Other' }
+      { name: 'Молоко', amount: '2.35 л', state: 'open' },
+      { name: 'Салфетки', amount: '2 пачка', state: 'open' },
+      { name: 'Яйца', amount: '3 шт', state: 'open' }
     ]);
     assert.deepEqual(
       (await rows({ query: 'МОЛ', includeUses: true }))[0].uses.map(

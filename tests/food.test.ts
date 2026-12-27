@@ -17,7 +17,8 @@ import {
   portionTotals,
   shoppingRows,
   trimPlaced,
-  tripNeeds
+  tripNeeds,
+  waitsForPick
 } from '../src/lib/food.ts';
 import {
   crossOff,
@@ -137,7 +138,8 @@ test('the table never holds more than someone picked', () => {
   setFoodPick(db, 't1', { ...mine, portions: 1 });
   assert.equal(trip(db).where('m1').placed.length, 1);
   setFoodPick(db, 't1', { ...mine, portions: 0 });
-  assert.deepEqual(tripPicks(db, 't1'), []);
+  assert.deepEqual(tripPicks(db, 't1'), [{ ...mine, portions: 0 }]);
+  assert.deepEqual(trip(db).where('m1'), { placed: [], unplaced: {} });
   assert.throws(
     () => setFoodPick(db, 't1', { ...mine, member_id: 'x1', portions: 1 }),
     /on this trip/
@@ -304,6 +306,61 @@ test('people who have not picked count as the average of those who have', () => 
   assert.deepEqual(Object.fromEntries(portionTotals(food)), { a: 9, b: 8, c: 2 });
 });
 
+test('food set to 0 stays at 0 for people who have not picked, and the rest stays an average', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const [soup, salad] = ['Soup', 'Salad'].map((title) =>
+    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' })
+  );
+  const kinds = new Map([
+    [soup, 'meal'],
+    [salad, 'meal']
+  ] as const);
+  const set = (member_id: string, item_id: string, portions: number) =>
+    setFoodPick(db, 't1', { member_id, item_id, portions });
+  const food = () =>
+    everyonesFood(['m1', 'm2'], tripPicks(db, 't1'), kinds).map((one) => [
+      one.guess,
+      one.portions.get(soup) ?? 0,
+      one.portions.get(salad) ?? 0
+    ]);
+  set('m1', soup, 1);
+  set('m1', salad, 2);
+  assert.deepEqual(food()[1], [true, 1, 2]);
+
+  // Someone who hasn't picked, and it stays so after the next start.
+  set('m2', soup, 0);
+  migrateLists(db);
+  assert.deepEqual(food(), [
+    [false, 1, 2],
+    [true, 0, 2]
+  ]);
+  assert.deepEqual(
+    waitsForPick('m2', tripLists(db, 't1').shoppingLists, tripPicks(db, 't1')),
+    true
+  );
+
+  // Someone who has picked, down to their last food.
+  set('m2', salad, 1);
+  set('m1', soup, 0);
+  assert.deepEqual(food(), [
+    [false, 0, 2],
+    [false, 0, 1]
+  ]);
+  set('m1', salad, 0);
+  assert.deepEqual(food()[0], [true, 0, 0]);
+
+  // Wanting it after all.
+  set('m1', soup, 1);
+  assert.deepEqual(food()[0], [false, 1, 0]);
+  assert.equal(tripPicks(db, 't1').filter((pick) => pick.item_id === soup).length, 2);
+  forgetConsumptionMember(db, 'm1');
+  assert.deepEqual(
+    tripPicks(db, 't1').map((pick) => pick.member_id),
+    ['m2', 'm2']
+  );
+});
+
 test('a list says what its food counts as', () => {
   assert.deepEqual(
     ['Горячее', 'Салаты', 'Закуски', 'Сладкое', 'Напитки', 'Алкоголь', 'Завтрак'].map(
@@ -364,12 +421,12 @@ test('the shopping list has one row per ingredient', () => {
     return shoppingRows(lists, portionTotals(food.filter((one) => !one.guess)));
   };
   assert.deepEqual(
-    rows().map((row) => [row.name, row.amount, row.shelf, row.state, row.uses.length]),
+    rows().map((row) => [row.name, row.amount, row.state, row.uses.length]),
     [
-      ['Молоко', '1.15 л', 'dairy', 'open', 2],
-      ['Яйца', '3 шт', 'dairy', 'open', 1],
-      ['Хлеб', '300 г', 'bakery', 'open', 1],
-      ['Bags', '2 rolls', 'other', 'open', 1]
+      ['Молоко', '1.15 л', 'open', 2],
+      ['Хлеб', '300 г', 'open', 1],
+      ['Яйца', '3 шт', 'open', 1],
+      ['Bags', '2 rolls', 'open', 1]
     ]
   );
   assert.deepEqual(
@@ -479,18 +536,18 @@ test('food shows the emoji someone chose, or letters of its name', () => {
   assert.equal(shown(), '🍭');
 });
 
-test('a word inside another word does not decide the shelf', () => {
+test('the shopping list goes from A to Z, whatever was crossed off', () => {
   const db = createDb();
   const list = saveShoppingList(db, 't1', { name: 'To buy', kind: 'other' });
-  const shelf = (title: string) => {
-    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' });
-    const rows = shoppingRows(tripLists(db, 't1').shoppingLists, new Map());
-    return rows.find((row) => row.name === title)?.shelf;
-  };
-  assert.equal(shelf('Конфеты'), 'sweets');
-  assert.equal(shelf('Фета (пачка)'), 'dairy');
-  assert.equal(shelf('Eggplant'), 'produce');
-  assert.equal(shelf('Чай (зелёный)'), 'drinks');
+  const ids = ['хлеб', 'Milk', 'Ёлка', 'Арбуз', 'eggs', 'жир'].map((title) =>
+    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' })
+  );
+  const names = () =>
+    shoppingRows(tripLists(db, 't1').shoppingLists, new Map()).map((row) => row.name);
+  const sorted = ['Арбуз', 'Ёлка', 'жир', 'хлеб', 'eggs', 'Milk'];
+  assert.deepEqual(names(), sorted);
+  crossOff(db, 't1', { item_ids: [ids[3]], sub_ids: [], state: 'bought', member_id: 'm1' });
+  assert.deepEqual(names(), sorted);
 });
 
 test('nobody is stopped from picking many portions', () => {

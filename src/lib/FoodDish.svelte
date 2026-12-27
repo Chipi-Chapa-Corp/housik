@@ -152,14 +152,13 @@
   <div class="columns" class:two={eaten}>
     {#if eaten}
       <section class="who" aria-label="Who wants it">
-        <h3>Who wants it</h3>
+        <div class="heading">
+          <h3>Who wants it</h3>
+          <span class="count">Portions</span>
+        </div>
         {#each plan.members as member (member.id)}
           {@const portions = plan.portionsOf(member.id, item.id)}
-          <div
-            class="person"
-            class:none={!portions}
-            class:guess={plan.person(member.id)?.guess && member.id !== plan.me}
-          >
+          <div class="person" class:none={!portions} class:guess={plan.isGuess(member.id, item.id)}>
             <MemberAvatar {member} />
             <span>{plan.nameOf(member.id)}</span>
             <Stepper
@@ -343,7 +342,8 @@
     margin-top: 22px;
   }
 
-  h3 {
+  h3,
+  .count {
     font-size: 0.9375rem;
     font-weight: 650;
     letter-spacing: -0.01em;
@@ -383,6 +383,12 @@
     align-items: center;
     justify-content: space-between;
     min-height: 42px;
+  }
+
+  /* As wide as the buttons and the number below it. */
+  .count {
+    width: 124px;
+    text-align: center;
   }
 
   .serves {
@@ -467,6 +473,10 @@
   }
 
   @media (min-width: 821px) {
+    .count {
+      width: 112px;
+    }
+
     .top:has(+ .two) {
       grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
     }

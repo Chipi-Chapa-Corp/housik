@@ -145,6 +145,15 @@ export class FoodPlan {
     );
   }
 
+  /** Whether someone's portions of this food are only an average of what others picked. */
+  isGuess(memberId: string, itemId: string): boolean {
+    return (
+      memberId !== this.me &&
+      Boolean(this.person(memberId)?.guess) &&
+      !this.picks.some((pick) => pick.member_id === memberId && pick.item_id === itemId)
+    );
+  }
+
   /** Portions without a meal. A guess has none, because nobody picked it. */
   freeOf(memberId: string, itemId: string): number {
     if (this.person(memberId)?.guess) return 0;
@@ -189,7 +198,7 @@ export class FoodPlan {
   #writePick(memberId: string, itemId: string, portions: number) {
     this.picks = [
       ...this.picks.filter((pick) => pick.member_id !== memberId || pick.item_id !== itemId),
-      ...(portions > 0 ? [{ item_id: itemId, member_id: memberId, portions }] : [])
+      { item_id: itemId, member_id: memberId, portions }
     ];
   }
 
@@ -346,7 +355,7 @@ export class FoodPlan {
     if (typeof id !== 'string') return null;
     this.lists = [
       ...this.lists,
-      { id, trip_id: '', name, kind, is_food: isEaten(kind), items: [] }
+      { id, trip_id: '', name, kind, kind_set: true, is_food: isEaten(kind), items: [] }
     ];
     return id;
   }
@@ -358,6 +367,7 @@ export class FoodPlan {
             ...list,
             name,
             kind,
+            kind_set: true,
             is_food: isEaten(kind),
             items: list.items.map((item) => ({ ...item, kind }))
           }

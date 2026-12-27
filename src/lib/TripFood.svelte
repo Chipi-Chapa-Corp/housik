@@ -4,6 +4,7 @@
   import FoodAdd from '#lib/FoodAdd.svelte';
   import FoodDay from '#lib/FoodDay.svelte';
   import FoodDish from '#lib/FoodDish.svelte';
+  import FoodKinds from '#lib/FoodKinds.svelte';
   import FoodListPanel from '#lib/FoodListPanel.svelte';
   import FoodMeal from '#lib/FoodMeal.svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
@@ -135,6 +136,10 @@
 
   // ---- Lists ---
 
+  /** The kinds of all lists are open to change at once. */
+  let sorting = $state(false);
+  const hasFood = $derived([...plan.items.values()].some((item) => isEaten(item.kind)));
+
   function tile(item: ShoppingItem) {
     const eaten = isEaten(item.kind);
     const count = !eaten
@@ -246,7 +251,11 @@
     <p class="form-error" role="alert">{plan.error}</p>
   {/if}
 
-  {#if plan.members.length && [...plan.items.values()].some((item) => isEaten(item.kind))}
+  {#if sorting}
+    <FoodKinds {plan} onSaved={() => (sorting = false)} />
+  {/if}
+
+  {#if plan.members.length}
     <section class="plan" aria-label="Who eats what">
       <div class="people" role="group" aria-label="Whose food">
         {@render face(null, 'Everyone', group, picking.size > 0, false)}
@@ -261,7 +270,16 @@
         {/each}
       </div>
 
-      {#if status.need > 0}
+      {#if !hasFood}
+        <p class="no-food">
+          <b>No food to pick yet</b>
+          {#if plan.lists.length && !sorting}
+            <button type="button" class="btn soft compact" onclick={() => (sorting = true)}
+              >Choose the lists with food</button
+            >
+          {/if}
+        </p>
+      {:else if status.need > 0}
         <div class="status {status.state}">
           <p>
             {#if looked}<MemberAvatar member={looked} />{:else}<Users size={20} />{/if}
@@ -368,7 +386,7 @@
 
   <button
     type="button"
-    class="btn soft new-list"
+    class="btn primary new-list"
     onclick={() => (panel = { kind: 'list', listId: '' })}><Plus size={16} />New list</button
   >
 {/if}
@@ -435,6 +453,16 @@
     border-radius: 24px;
     background: var(--surface);
     box-shadow: var(--shadow-sm);
+  }
+
+  .no-food {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    margin: 14px 2px 8px;
   }
 
   .people {
