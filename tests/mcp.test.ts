@@ -370,11 +370,11 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
       name: 'Groceries',
-      isFood: true
+      kind: 'meal'
     });
     const listId = String(createdList.data?.id);
     assert.ok(listId);
-    assert.equal(createdList.data?.is_food, true);
+    assert.equal(createdList.data?.kind, 'meal');
 
     const renamedList = await callJson(client, 'save_shopping_list', {
       telegramUserId: 200,
@@ -406,42 +406,32 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       itemId,
       portionSize: 2
     });
-    const dinnerSlot = await callJson(client, 'save_consumption_slot', {
-      telegramUserId: 200,
-      allowedTripIds: ['trip-alp'],
-      day: '2026-12-01',
-      title: 'Dinner',
-      time: '20:00'
+    const zhenya = { telegramUserId: 200, allowedTripIds: ['trip-alp'] };
+    const mine = await callJson(client, 'set_food_portions', { ...zhenya, itemId, portions: 1 });
+    assert.deepEqual(mine.data, {
+      item_id: itemId,
+      title: 'Pasta dinner',
+      portions: 1,
+      meals: [],
+      to_place: 1,
+      member: {
+        member_id: 'm2',
+        name: 'Zhenya',
+        is_current_user: true,
+        meal_portions: 1,
+        state: 'too_little'
+      },
+      meal_portions_needed_each: 16
     });
-    const slotId = String(dinnerSlot.data?.id);
-    const dinnerEntry = await callJson(client, 'save_consumption_entry', {
-      telegramUserId: 200,
-      allowedTripIds: ['trip-alp'],
-      slotId,
-      itemId
+    await callJson(client, 'set_food_portions', { ...chat, itemId, portions: 1, memberId: 'm3' });
+    const placed = await callJson(client, 'place_food', {
+      ...chat,
+      itemId,
+      toDay: '2026-12-10',
+      toMeal: 'dinner',
+      pickMore: true
     });
-    const entryId = String(dinnerEntry.data?.id);
-    await callJson(client, 'set_consumption_portion', {
-      telegramUserId: 200,
-      allowedTripIds: ['trip-alp'],
-      entryId,
-      portions: 1
-    });
-    await callJson(client, 'set_consumption_portion', {
-      telegramUserId: 100,
-      allowedTripIds: ['trip-alp'],
-      entryId,
-      portions: 2
-    });
-    const consumption = await callJson(client, 'get_consumption', {
-      telegramUserId: 100,
-      allowedTripIds: ['trip-alp']
-    });
-    assert.equal(
-      (consumption.data?.slots as Array<{ entries: Array<{ total_portions: number }> }>)[0]
-        .entries[0].total_portions,
-      3
-    );
+    assert.deepEqual(placed.data?.meals, [{ day: '2026-12-10', meal: 'dinner', portions: 1 }]);
     await callJson(client, 'save_shopping_item', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
@@ -455,11 +445,10 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       amount: 400,
       unit: 'g'
     });
-    await callJson(client, 'toggle_shopping_item', {
-      telegramUserId: 200,
-      allowedTripIds: ['trip-alp'],
-      subItemId: subItems[0].id,
-      bought: true
+    await callJson(client, 'cross_off_shopping', {
+      ...zhenya,
+      names: ['spaghetti'],
+      state: 'bought'
     });
 
     const bringAdded = await callJson(client, 'save_bring_item', {
@@ -694,6 +683,203 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
   }
 });
 
+test('food tools follow the rules of the Food page', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'housik-food-test', version: '1.0.0' });
+  const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const { isError, data, content } = await callJson(client, name, { ...chat, ...args });
+    return (isError ? { error: content[0]?.text } : data) as any;
+  };
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
+    );
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    assert.equal(new Set(names).size, names.length);
+    assert.deepEqual(
+      names.filter((name) => /poll|consumption|toggle_shopping/.test(name)),
+      []
+    );
+
+    const mains = await call('save_shopping_list', { name: 'Горячее' });
+    const drinks = await call('save_shopping_list', { name: 'Напитки' });
+    const home = await call('save_shopping_list', { name: 'Для дома' });
+    assert.deepEqual([mains.kind, drinks.kind, home.kind], ['meal', 'drink', 'other']);
+    const pancakes = await call('save_shopping_item', {
+      listId: mains.id,
+      title: 'Блины',
+      serves: 4,
+      subItems: [
+        { title: 'Молоко', amount: 500, unit: 'мл' },
+        { title: 'Яйца', amount: 2, unit: 'шт' }
+      ]
+    });
+    assert.deepEqual([pancakes.portions, pancakes.serves], [0, 4]);
+    const milk = await call('save_shopping_item', {
+      listId: drinks.id,
+      title: 'молоко',
+      portionSize: 0.2,
+      unit: 'л'
+    });
+    const napkins = await call('save_shopping_item', {
+      listId: home.id,
+      title: 'Салфетки',
+      amount: 2,
+      unit: 'пачка'
+    });
+
+    // Picked food waits for a meal, for the one who asks and for others.
+    await call('set_food_portions', { itemId: pancakes.id, portions: 4 });
+    const other = { itemId: pancakes.id, memberId: 'm2' };
+    assert.match((await call('place_food', { ...other, toDay: '2026-12-10' })).error, /toMeal/);
+    const dinner = { toDay: '2026-12-10', toMeal: 'dinner' };
+    assert.match((await call('place_food', { ...other, ...dinner })).error, /not picked yet/);
+    const anna = await call('place_food', { ...other, ...dinner, portions: 2, pickMore: true });
+    assert.deepEqual([anna.member.member_id, anna.portions, anna.to_place], ['m2', 2, undefined]);
+    const mine = await call('place_food', { itemId: pancakes.id, ...dinner, portions: 3 });
+    assert.equal(mine.to_place, 1);
+    const moved = await call('place_food', {
+      itemId: pancakes.id,
+      fromDay: '2026-12-10',
+      fromMeal: 'dinner',
+      toDay: '2026-12-11',
+      toMeal: 'breakfast'
+    });
+    assert.deepEqual(moved.meals, [
+      { day: '2026-12-10', meal: 'dinner', portions: 2 },
+      { day: '2026-12-11', meal: 'breakfast', portions: 1 }
+    ]);
+    // Fewer portions take the one without a meal, then the latest.
+    const fewer = await call('set_food_portions', { itemId: pancakes.id, portions: 2 });
+    assert.deepEqual(fewer.meals, [{ day: '2026-12-10', meal: 'dinner', portions: 2 }]);
+
+    // Drinks are only picked, and what is just bought isn't.
+    await call('set_food_portions', { itemId: milk.id, portions: 5 });
+    assert.match((await call('place_food', { itemId: milk.id, ...dinner })).error, /no place/);
+    assert.match(
+      (await call('set_food_portions', { itemId: napkins.id, portions: 1 })).error,
+      /just bought/
+    );
+    assert.match(
+      (await call('update_shopping_item_quantity', { itemId: milk.id, portions: 3 })).error,
+      /pick the portions/
+    );
+
+    // The third person hasn't picked, so they count as the average.
+    const plan = await call('get_food_plan');
+    assert.equal(plan.meal_portions_needed_each, 16);
+    assert.deepEqual(
+      plan.people.map((person: Record<string, unknown>) => [
+        person.name,
+        person.meal_portions,
+        person.state,
+        person.estimated
+      ]),
+      [
+        ['Artem', 2, 'too_little', undefined],
+        ['Zhenya', 2, 'too_little', undefined],
+        ['Vadim', 2, 'too_little', true]
+      ]
+    );
+    const [day] = (await call('get_food_plan', { day: '2026-12-10' })).days;
+    const [, , evening] = day.meals;
+    assert.deepEqual(
+      [evening.meal, evening.needs_each, evening.food[0].portions, evening.food[0].people.length],
+      ['dinner', 2, 6, 3]
+    );
+    const one = await call('get_food_plan', { memberId: 'm2' });
+    assert.deepEqual(
+      one.people.map((person: { food: unknown }) => person.food),
+      [
+        [
+          {
+            item_id: pancakes.id,
+            title: 'Блины',
+            portions: 2,
+            meals: [{ day: '2026-12-10', meal: 'dinner', portions: 2 }]
+          }
+        ]
+      ]
+    );
+    assert.equal((await call('get_food_plan', { summaryOnly: true })).people[0].food, undefined);
+    assert.match((await call('get_food_plan', { day: '2026-01-01' })).error, /day of the trip/);
+
+    // A meal nobody has makes the trip need less, and its food waits for another meal.
+    const off = await call('set_meal', { day: '2026-12-10', meal: 'dinner', on: false });
+    assert.deepEqual([off.on, off.meal_portions_needed_each], [false, 14]);
+    assert.equal((await call('get_food_plan', { memberId: 'm2' })).people[0].food[0].to_place, 2);
+    const more = await call('set_meal', { day: '2026-12-11', meal: 'lunch', needs: 2 });
+    assert.deepEqual([more.needs_each, more.meal_portions_needed_each], [2, 15]);
+    assert.match((await call('set_meal', { day: '2026-12-11', meal: 'tea' })).error, /meal|on/);
+
+    // One row per thing, for the same portions as on the page: 6 of pancakes and 8 of milk.
+    const rows = async (args = {}) => (await call('get_shopping_list', args)).rows;
+    assert.deepEqual(await rows(), [
+      { name: 'Молоко', amount: '2.35 л', state: 'open', shelf: 'Dairy and eggs' },
+      { name: 'Яйца', amount: '3 шт', state: 'open', shelf: 'Dairy and eggs' },
+      { name: 'Салфетки', amount: '2 пачка', state: 'open', shelf: 'Other' }
+    ]);
+    assert.deepEqual(
+      (await rows({ query: 'МОЛ', includeUses: true }))[0].uses.map(
+        (use: Record<string, unknown>) => [use.title, use.portions, use.amount]
+      ),
+      [
+        ['Блины', 6, '750 мл'],
+        ['молоко', 8, '1.6 л']
+      ]
+    );
+    const lists = await call('get_lists', { listId: mains.id });
+    assert.deepEqual(
+      [lists.shopping_lists[0].items[0].portions, lists.shopping_lists[0].items[0].sub_items[0]],
+      [6, { ...pancakes.sub_items[0], total_amount: 750 }]
+    );
+    const wrong = await call('cross_off_shopping', { names: ['МОЛОКО', 'мука'], state: 'bought' });
+    assert.match(wrong.error, /мука.*Nothing was changed/);
+    await call('cross_off_shopping', { names: ['МОЛОКО'], state: 'bought' });
+    await call('cross_off_shopping', { names: ['Яйца'], state: 'not_needed' });
+    assert.deepEqual(
+      Object.fromEntries(
+        (await rows()).map((row: Record<string, string>) => [row.name, row.state])
+      ),
+      { Молоко: 'bought', Яйца: 'not_needed', Салфетки: 'open' }
+    );
+    assert.equal((await rows({ state: 'open' })).length, 1);
+    const unbought = await call('get_lists', { section: 'shopping', bought: 'unbought' });
+    assert.deepEqual(
+      unbought.shopping_lists.map((list: { items: unknown[] }) => list.items.length),
+      [0, 0, 1]
+    );
+    const [open] = (await call('cross_off_shopping', { names: ['яйца'], state: 'open' })).rows;
+    assert.deepEqual(open, { name: 'Яйца', amount: '3 шт', state: 'open' });
+
+    // Notes from before stay readable and can be changed.
+    db.prepare(
+      "INSERT INTO consumption_entries(id,trip_id,slot_id,item_id,note) SELECT 'old-note','trip-alp',cs.id,si.id,'With jam' FROM consumption_slots cs, shopping_items si WHERE cs.day='2026-12-12' AND cs.title='Lunch' AND si.title='Блины'"
+    ).run();
+    const [note] = (await call('get_food_plan')).notes;
+    assert.deepEqual([note.title, note.day, note.note], ['Блины', '2026-12-12', 'With jam']);
+    await call('update_food_note', { entryId: note.entry_id, note: '' });
+    assert.deepEqual((await call('get_food_plan')).notes, []);
+
+    const trip = await call('get_trip');
+    assert.deepEqual(trip.food.people[2], {
+      member_id: 'm3',
+      name: 'Vadim',
+      is_current_user: false,
+      meal_portions: 2,
+      state: 'too_little',
+      estimated: true
+    });
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});
+
 test('Housik MCP supports filtering, pagination, and budget-aware summaries across lists, notes, receipts, expenses, and payments', async () => {
   const db = createTestDb();
   const { deps } = createDeps(db);
@@ -718,7 +904,8 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     });
     const hygieneList = await callJson(client, 'save_shopping_list', {
       ...chat,
-      name: 'Гигиена 🧼'
+      name: 'Гигиена 🧼',
+      kind: 'other'
     });
     const saladsId = String(saladsList.data?.id);
     const homeId = String(homeList.data?.id);
@@ -743,17 +930,20 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
       title: 'Салфетки бумажные',
       amount: 2
     });
-    const soap = await callJson(client, 'save_shopping_item', {
+    await callJson(client, 'save_shopping_item', {
       ...chat,
       listId: hygieneId,
       title: 'Жидкое мыло',
       amount: 1
     });
-    await callJson(client, 'toggle_shopping_item', {
+    const crossed = await callJson(client, 'cross_off_shopping', {
       ...chat,
-      itemId: String(soap.data?.id),
-      bought: true
+      names: ['жидкое мыло'],
+      state: 'bought'
     });
+    assert.deepEqual(crossed.data?.rows, [
+      { name: 'Жидкое мыло', amount: '1', state: 'bought', by: ['Artem'] }
+    ]);
     await callJson(client, 'save_shopping_item', {
       ...chat,
       listId: hygieneId,
@@ -772,9 +962,27 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
 
     const trip = await callJson(client, 'get_trip', chat);
     assert.deepEqual(trip.data?.shopping_lists, [
-      { id: saladsId, name: 'Салаты 🥗', is_food: false, items_count: 1, unbought_count: 1 },
-      { id: homeId, name: 'Для дома 🧻', is_food: false, items_count: 1, unbought_count: 1 },
-      { id: hygieneId, name: 'Гигиена 🧼', is_food: false, items_count: 2, unbought_count: 1 }
+      {
+        id: saladsId,
+        name: 'Салаты 🥗',
+        kind: 'meal',
+        items_count: 1,
+        unbought_count: 1
+      },
+      {
+        id: homeId,
+        name: 'Для дома 🧻',
+        kind: 'other',
+        items_count: 1,
+        unbought_count: 1
+      },
+      {
+        id: hygieneId,
+        name: 'Гигиена 🧼',
+        kind: 'other',
+        items_count: 2,
+        unbought_count: 1
+      }
     ]);
 
     const autoSummary = await callJson(client, 'get_lists', chat);
@@ -799,7 +1007,6 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(byNameLists[0].id, homeId);
     assert.equal(byNameLists[0].items[0].id, String(napkins.data?.id));
     assert.equal(byNameLists[0].items[0].portions, 2);
-    assert.equal(byNameLists[0].items[0].scheduled, false);
     assert.equal('unit' in byNameLists[0].items[0], false);
     assert.equal('sub_items' in byNameLists[0].items[0], false);
     assert.equal('portion_size' in byNameLists[0].items[0], false);
@@ -965,272 +1172,6 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(payPage1.data?.returned_count, 1);
     assert.equal(payPage1.data?.has_more, true);
     assert.equal(payPage1.data?.next_offset, 1);
-  } finally {
-    await client.close();
-    await httpServer.close();
-    db.close();
-  }
-});
-
-type PollResult = {
-  id: string;
-  question: string;
-  multiple: boolean;
-  closed: boolean;
-  options: {
-    id: string;
-    title: string;
-    votes: number;
-    voter_names: string[];
-  }[];
-  waiting_ids: string[];
-  waiting_names: string[];
-};
-
-test('Housik MCP adds, edits, answers, closes and removes polls and their options', async () => {
-  const db = createTestDb();
-  const { deps } = createDeps(db);
-  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
-  const client = new Client({ name: 'housik-polls-test', version: '1.0.0' });
-  const artem = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
-  const zhenya = { ...artem, telegramUserId: 200 };
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const { isError, data, content } = await callJson(client, name, args);
-    assert.equal(isError, false, content[0]?.text);
-    return data!;
-  };
-  const poll = async (name: string, args: Record<string, unknown>) =>
-    (await call(name, args)).poll as PollResult;
-  const fails = async (name: string, args: Record<string, unknown>, message: RegExp) => {
-    const { isError, content } = await callJson(client, name, args);
-    assert.equal(isError, true);
-    assert.match(content[0]?.text ?? '', message);
-  };
-
-  try {
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
-    );
-
-    const created = await poll('save_poll', {
-      ...artem,
-      question: 'Dinner?',
-      addOptions: ['Soup', 'Pasta', 'Pizza']
-    });
-    assert.equal(created.id, 'q1');
-    assert.equal(created.multiple, true);
-    assert.deepEqual(
-      created.options.map(({ id, title }) => [id, title]),
-      [
-        ['o1', 'Soup'],
-        ['o2', 'Pasta'],
-        ['o3', 'Pizza']
-      ]
-    );
-    assert.deepEqual(created.waiting_ids, ['m1', 'm2', 'm3']);
-    const pollId = created.id;
-
-    // Everyone votes only as themselves, and a new answer replaces the old one.
-    await call('answer_poll', { ...artem, pollId, optionIds: ['o1', 'o2'] });
-    const answered = await poll('answer_poll', { ...zhenya, pollId, optionIds: ['o3'] });
-    assert.deepEqual(
-      answered.options.map((option) => option.voter_names),
-      [['Artem'], ['Artem'], ['Zhenya']]
-    );
-    assert.deepEqual(answered.waiting_names, ['Vadim']);
-    const cleared = await poll('answer_poll', { ...zhenya, pollId, optionIds: [] });
-    assert.deepEqual(cleared.waiting_names, ['Zhenya', 'Vadim']);
-
-    const overview = await call('get_trip', { ...artem, telegramUserId: 300 });
-    const summary = overview.summary as Record<string, number>;
-    assert.deepEqual([summary.polls_count, summary.polls_waiting_for_me_count], [1, 1]);
-
-    // One edit can add, rename and remove options; the rest of the poll stays as it was.
-    const edited = await poll('save_poll', {
-      ...zhenya,
-      pollId,
-      addOptions: ['Sushi'],
-      updateOptions: [{ optionId: 'o1', title: 'Fish soup' }],
-      removeOptionIds: ['o3']
-    });
-    assert.equal(edited.question, 'Dinner?');
-    assert.deepEqual(
-      edited.options.map(({ title, votes }) => [title, votes]),
-      [
-        ['Fish soup', 1],
-        ['Pasta', 1],
-        ['Sushi', 0]
-      ]
-    );
-
-    const renamed = await poll('save_poll', { ...artem, pollId, question: 'Friday dinner?' });
-    assert.equal(renamed.question, 'Friday dinner?');
-    assert.deepEqual(renamed.options, edited.options);
-
-    const single = await poll('save_poll', { ...artem, pollId, multiple: false });
-    assert.equal(single.options[0].votes, 0);
-    await fails('answer_poll', { ...artem, pollId, optionIds: ['o1', 'o2'] }, /Choose one/);
-
-    // Rejected edits leave the poll alone.
-    const other = await poll('save_poll', {
-      ...artem,
-      question: 'Drinks?',
-      addOptions: ['Tea']
-    });
-    const foreign = other.options[0].id;
-    await fails('save_poll', { ...artem, question: 'Empty?' }, /at least one option/);
-    await fails('save_poll', { ...artem, addOptions: ['Tea'] }, /Write a question/);
-    await fails('save_poll', { ...artem, pollId, addOptions: ['x'.repeat(81)] }, /80 characters/);
-    await fails(
-      'save_poll',
-      { ...artem, pollId, removeOptionIds: single.options.map((option) => option.id) },
-      /at least one option/
-    );
-    await fails('save_poll', { ...artem, pollId, removeOptionIds: [foreign] }, /Option not found/);
-    await fails(
-      'save_poll',
-      { ...artem, pollId, updateOptions: [{ optionId: foreign, title: 'Mine' }] },
-      /Option not found/
-    );
-    await fails('answer_poll', { ...artem, pollId, optionIds: [foreign] }, /option was removed/);
-    assert.deepEqual(await poll('list_polls', { ...artem, pollId }), single);
-
-    assert.deepEqual(await call('close_poll', { ...artem, pollId }), { id: pollId, closed: true });
-    await fails('answer_poll', { ...artem, pollId, optionIds: ['o1'] }, /Voting is closed/);
-    await call('close_poll', { ...artem, pollId, closed: false });
-    await call('answer_poll', { ...artem, pollId, optionIds: ['o1'] });
-
-    // Outsiders, other trips and owners who are not on the trip.
-    const outsider = { ...artem, telegramUserId: 400 };
-    const privateTrip = { telegramUserId: 100, tripId: 'trip2' };
-    const attempts: [string, Record<string, unknown>][] = [
-      ['list_polls', { pollId }],
-      ['save_poll', { pollId, addOptions: ['Mine'] }],
-      ['answer_poll', { pollId, optionIds: ['o1'] }],
-      ['close_poll', { pollId }],
-      ['delete_poll', { pollId }]
-    ];
-    for (const [name, args] of attempts) {
-      await fails(name, { ...outsider, ...args }, /do not have access|No enabled/);
-      await fails(name, { ...privateTrip, ...args }, /Poll not found/);
-    }
-    db.prepare("DELETE FROM members WHERE id='m-artem-priv'").run();
-    await fails(
-      'save_poll',
-      { ...privateTrip, question: 'Alone?', addOptions: ['Yes'] },
-      /Join this trip/
-    );
-
-    deps.maxResponseBytes = 300;
-    const compact = await call('list_polls', artem);
-    assert.equal(compact.summary_only, true);
-    assert.deepEqual(
-      (compact.polls as Record<string, unknown>[]).map((entry) => entry.options_count),
-      [1, 3]
-    );
-    deps.maxResponseBytes = undefined;
-
-    await call('delete_poll', { ...artem, pollId });
-    const left = await call('list_polls', artem);
-    assert.deepEqual(
-      (left.polls as PollResult[]).map((entry) => entry.question),
-      ['Drinks?']
-    );
-    assert.equal(db.prepare('SELECT COUNT(*) FROM poll_votes').pluck().get(), 0);
-    await fails('delete_poll', { ...artem, pollId }, /Poll not found/);
-  } finally {
-    await client.close();
-    await httpServer.close();
-    db.close();
-  }
-});
-
-test('Housik MCP imports votes from a poll held elsewhere without guessing or overwriting', async () => {
-  const db = createTestDb();
-  const { deps } = createDeps(db);
-  db.exec(`
-INSERT INTO users(id,username,password,name,telegram_id) VALUES
-  ('u-anna','tg:500','','Anna','500'),('u-anna-2','tg:600','','Anna','600');
-INSERT INTO members(id,trip_id,name,username,color,user_id) VALUES
-  ('m-anna','trip-alp','Anna','tg:500',3,'u-anna'),
-  ('m-anna-two','trip-alp','Anna','tg:600',4,'u-anna-2'),
-  ('m-invited','trip-alp','Petr','petr',5,NULL);`);
-  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
-  const client = new Client({ name: 'housik-import-test', version: '1.0.0' });
-  const owner = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
-  const vote = (name: string, optionIds: string[], memberId?: string) => ({
-    name,
-    optionIds,
-    ...(memberId ? { memberId } : {})
-  });
-  const importVotes = (votes: unknown[], who: Record<string, unknown> = owner) =>
-    callJson(client, 'import_poll_votes', { ...who, pollId: 'q1', votes });
-  const votesOf = (result: Awaited<ReturnType<typeof importVotes>>) =>
-    (result.data?.poll as PollResult).options.map((option) => option.voter_names);
-
-  try {
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
-    );
-    await callJson(client, 'save_poll', {
-      ...owner,
-      question: 'Drinks?',
-      addOptions: ['Tea', 'Cocoa']
-    });
-    await callJson(client, 'answer_poll', { ...owner, pollId: 'q1', optionIds: ['o1'] });
-
-    const outsider = await importVotes([vote('Vadim', ['o1'])], { ...owner, telegramUserId: 400 });
-    assert.equal(outsider.isError, true);
-    assert.match(outsider.content[0]?.text ?? '', /do not have access|No enabled/);
-
-    const first = await importVotes(
-      [
-        vote('Artem', ['o2']),
-        vote('  zhenya ', ['o1', 'o2']),
-        vote('Vadim M', ['o2']),
-        vote('Anna', ['o2']),
-        vote('Petr', ['o2'])
-      ],
-      { ...owner, telegramUserId: 200 }
-    );
-    assert.equal(first.isError, false, first.content[0]?.text);
-    assert.deepEqual(first.data?.imported, [{ name: 'zhenya', member_id: 'm2' }]);
-    assert.deepEqual(first.data?.skipped, [
-      { name: 'Artem', reason: 'Already answered in Housik.' },
-      { name: 'Vadim M', reason: 'No member has this name.' },
-      { name: 'Anna', reason: 'Several members have this name.' },
-      { name: 'Petr', reason: 'Has not joined the trip yet.' }
-    ]);
-    assert.deepEqual(votesOf(first), [['Artem', 'Zhenya'], ['Zhenya']]);
-
-    // One bad entry leaves everything as it was.
-    for (const [votes, message] of [
-      [[vote('Vadim', ['o1']), vote('Vadim M', ['o2'], 'm3')], /Two voters/],
-      [[vote('Vadim', ['o1']), vote('Someone', ['o1'], 'm4')], /on this trip/],
-      [[vote('Vadim', [])], /Pass the options Vadim chose/]
-    ] as [unknown[], RegExp][]) {
-      const failed = await importVotes(votes);
-      assert.equal(failed.isError, true);
-      assert.match(failed.content[0]?.text ?? '', message);
-    }
-
-    // A confirmed member settles a different name, and people can change an imported vote.
-    const second = await importVotes([vote('Vadim M', ['o2'], 'm3')]);
-    assert.deepEqual(votesOf(second), [
-      ['Artem', 'Zhenya'],
-      ['Zhenya', 'Vadim']
-    ]);
-    const overview = await callJson(client, 'get_trip', { ...owner, telegramUserId: 300 });
-    assert.equal((overview.data?.summary as Record<string, number>).polls_waiting_for_me_count, 0);
-    const changed = await callJson(client, 'answer_poll', {
-      ...owner,
-      telegramUserId: 300,
-      pollId: 'q1',
-      optionIds: ['o1']
-    });
-    assert.deepEqual(votesOf(changed), [['Artem', 'Zhenya', 'Vadim'], ['Zhenya']]);
-    const again = await importVotes([vote('Vadim M', ['o2'], 'm3')]);
-    assert.deepEqual(votesOf(again), votesOf(changed));
   } finally {
     await client.close();
     await httpServer.close();

@@ -43,14 +43,7 @@ const ARGUMENT_PREFIXES = new Map<string, readonly Prefix[]>([
   ['expenseId', ['e']],
   ['removeItemIds', ['e']],
   ['paymentId', ['p']],
-  ['pollId', ['q']],
-  ['optionId', ['o']],
-  ['optionIds', ['o']],
-  ['removeOptionIds', ['o']],
-  ['slotId', ['cs']],
-  ['targetSlotId', ['cs']],
-  ['entryId', ['ce']],
-  ['entryIds', ['ce']]
+  ['entryId', ['ce']]
 ]);
 
 export function migrateShortIds(db: Database.Database) {

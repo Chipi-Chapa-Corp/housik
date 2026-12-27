@@ -115,47 +115,46 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
   // Lists: create two lists + compound recipe item with ingredients + packing items.
   await selectTripTab(page, 'Lists');
   await expect(page).toHaveURL(`${origin}/trip/${tripId}?tab=lists`);
-  await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
-  await page.getByLabel('List name').fill('Groceries');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await page.locator('.lists-heading').getByRole('button', { name: 'New list' }).click();
-  await page.getByLabel('List name').fill('Drinks');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  const dialog = page.locator('dialog[open]');
+  for (const [list, kind] of [
+    ['Groceries', /^Meals/],
+    ['Household', /^Just buy/]
+  ] as const) {
+    await page.getByRole('button', { name: 'New list', exact: true }).click();
+    await dialog.getByLabel('Name', { exact: true }).fill(list);
+    await dialog.getByRole('radio', { name: kind }).click();
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: 'Add', exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  await page.getByRole('button', { name: 'Add to Groceries', exact: true }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Caesar salad');
+  await dialog.getByRole('button', { name: 'Choose an emoji', exact: true }).click();
+  await dialog.getByRole('button', { name: '🥗', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await dialog.getByLabel('Ingredient', { exact: true }).fill('Chicken breast');
+  await dialog.getByLabel('Chicken breast: amount').fill('300');
+  await dialog.getByLabel('Chicken breast: amount').press('Tab');
 
-  const groceriesCard = page.getByRole('region', { name: 'Groceries' });
-  await groceriesCard.getByLabel('Add item to Groceries').fill('Caesar salad');
-  await groceriesCard.getByRole('button', { name: 'Add', exact: true }).click();
-  const saladItem = groceriesCard.locator('.buy-item', { hasText: 'Caesar salad' });
-  await saladItem.getByRole('button', { name: 'Actions for Caesar salad', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Add ingredients', exact: true }).click();
-  const editDialog = page.locator('dialog[open]');
-  await editDialog.getByLabel('New ingredient name').fill('Chicken breast');
-  await editDialog.getByLabel('New ingredient amount per 1').fill('300');
-  await editDialog.getByLabel('New ingredient unit').fill('g');
-  await editDialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(saladItem.locator('.sub-row')).toHaveCount(1);
-
-  // Copy link to the specific list and to the specific compound recipe item.
-  await groceriesCard.getByRole('button', { name: 'Copy link to Groceries', exact: true }).click();
+  // Copy a link to the food, to its list and to the shopping list.
+  await dialog.getByRole('button', { name: 'Copy link to Caesar salad', exact: true }).click();
+  const saladItemUrl = await lastCopied(page);
+  expect(saladItemUrl).toMatch(new RegExp(`^${origin}/trip/${tripId}\\?tab=lists&item=[^&]+$`));
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: /^Groceries: meals/ }).click();
+  await dialog.getByRole('button', { name: 'Copy link to Groceries', exact: true }).click();
   const groceriesListUrl = await lastCopied(page);
   expect(groceriesListUrl).toMatch(new RegExp(`^${origin}/trip/${tripId}\\?tab=lists&list=[^&]+$`));
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await page.getByRole('button', { name: 'Copy link to the shopping list', exact: true }).click();
+  const shoppingUrl = await lastCopied(page);
+  expect(shoppingUrl).toBe(`${origin}/trip/${tripId}?tab=lists&view=shopping`);
+  await page.getByRole('button', { name: 'Back to Lists', exact: true }).click();
 
-  await saladItem.getByRole('button', { name: 'Actions for Caesar salad', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
-  const saladItemUrl = await lastCopied(page);
-  expect(saladItemUrl).toMatch(
-    new RegExp(`^${origin}/trip/${tripId}\\?tab=lists&list=[^&]+&item=[^&]+$`)
-  );
-
-  // Consumption mode updates URL with mode=consumption and copies cleanly.
-  await page.getByRole('tab', { name: 'Consumption', exact: true }).click();
-  await expect(page).toHaveURL(`${origin}/trip/${tripId}?tab=lists&mode=consumption`);
-  await page.getByRole('button', { name: 'Copy section link', exact: true }).click();
-  const consumptionUrl = await lastCopied(page);
-  expect(consumptionUrl).toBe(`${origin}/trip/${tripId}?tab=lists&mode=consumption`);
-
-  // Switch to To bring, add an item, and copy links to person list & unassigned list.
-  await page.getByRole('tab', { name: /To bring/i }).click();
+  // Switch to Bring, add an item, and copy links to person list & unassigned list.
+  await page.getByRole('tab', { name: 'Bring', exact: true }).click();
   await expect(page).toHaveURL(`${origin}/trip/${tripId}?tab=lists&mode=bring`);
   const mikaCard = page.locator('article[aria-label="Mika"]');
   await mikaCard.getByLabel('Add item for Mika').fill('Headlamp');
@@ -212,14 +211,9 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
     await expect(guest).toHaveURL(saladItemUrl);
     await guest.getByRole('button', { name: 'Join trip', exact: true }).click();
     await expect(guest).toHaveURL(saladItemUrl);
-    await expect(guest.getByRole('region', { name: 'Groceries' })).toBeVisible();
-    await expect(guest.getByRole('region', { name: 'Drinks' })).toHaveCount(0);
-    await expect(
-      guest
-        .getByRole('region', { name: 'Groceries' })
-        .locator('.buy-item', { hasText: 'Caesar salad' })
-        .locator('.sub-row', { hasText: 'Chicken breast' })
-    ).toBeVisible();
+    const salad = guest.locator('dialog[open]');
+    await expect(salad.getByRole('heading', { name: 'Caesar salad', exact: true })).toBeVisible();
+    await expect(salad.getByLabel('Ingredient', { exact: true })).toHaveValue('Chicken breast');
 
     // Direct link to specific receipt opens receipt modal immediately.
     await guest.goto(receiptUrl);
@@ -234,18 +228,21 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
     ).toBeVisible();
     await expect(guest.locator('dialog[open]')).toContainText('Shared purchase');
 
-    // Direct link to consumption mode opens the schedule grid directly.
-    await guest.goto(consumptionUrl);
-    await expect(guest.getByRole('region', { name: 'Consumption schedule' })).toBeVisible();
+    // Direct link to the shopping list, and links from before it had its own page.
+    await guest.goto(shoppingUrl);
+    await expect(guest.getByRole('heading', { name: 'Shopping list' })).toBeVisible();
+    for (const old of ['tab=lists&mode=consumption', 'tab=lists&mode=buy', 'tab=polls']) {
+      await guest.goto(`/trip/${tripId}?${old}`);
+      await expect(guest.getByRole('region', { name: 'Who eats what' })).toBeVisible();
+    }
 
     // Direct link to place photo opens ImageViewer directly.
     await guest.goto(photoUrl);
     await expect(guest.locator('dialog.image-viewer[open]')).toBeVisible();
 
-    // Direct link to specific shopping list filters to that list.
+    // Direct link to one list scrolls to it.
     await guest.goto(groceriesListUrl);
-    await expect(guest.getByRole('region', { name: 'Groceries' })).toBeVisible();
-    await expect(guest.getByRole('region', { name: 'Drinks' })).toHaveCount(0);
+    await expect(guest.getByRole('region', { name: 'Groceries' })).toBeInViewport();
 
     // Direct link to person packing list, person card, and payment.
     await guest.goto(mikaBringUrl);
