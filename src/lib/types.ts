@@ -85,6 +85,8 @@ export type ShoppingSubItem = {
   skipped: boolean;
   bought_by: string | null;
 };
+/** `none` is for food whose portion is hard to describe. */
+export type PlateSize = 'none' | 'bite' | 'small' | 'normal' | 'big';
 export type ShoppingItem = {
   id: string;
   list_id: string;
@@ -96,6 +98,8 @@ export type ShoppingItem = {
   owner_id: string | null;
   kind: FoodKind;
   emoji: string;
+  /** How big one portion is, or empty when nobody has said. */
+  plate: PlateSize | '';
   /** Ingredients are for this many portions. */
   serves: number;
   /** Measured in something that may feed several people, and nobody has said how many. */

@@ -408,6 +408,57 @@ test('people choose the emoji of food, any emoji they like', async ({ page, cont
   await expect(tile(page, 'Конфеты').locator('.picture')).toContainText('🇫🇮');
 });
 
+test('a dish says how big its portion is', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true
+  });
+  const page = await context.newPage();
+  try {
+    await loginWithTelegram(page, 'Mika', { telegramId: '710000031' });
+    await createFixtureTrip(page, { people: false });
+    await page.reload();
+    await selectTripTab(page, 'Lists');
+    await addList(page, 'Hot food', 'Meals');
+    await addList(page, 'Drinks', 'Drinks');
+
+    const dish = await addFood(page, 'Hot food', 'Stew');
+    const plate = (name: string) => dish.getByRole('button', { name: new RegExp(`^${name}`) });
+    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'false');
+    await dish.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+    await dish.getByLabel('Ingredient', { exact: true }).fill('Beans');
+    await dish.getByLabel('Beans: amount').fill('200');
+    await Promise.all([saved(page, 'shoppingItem'), dish.getByLabel('Beans: amount').press('Tab')]);
+    // The recipe says it until someone does.
+    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'true');
+    await Promise.all([saved(page, 'shoppingItem'), plate('Big').click()]);
+    await expect(plate('Big')).toHaveAttribute('aria-pressed', 'true');
+    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'false');
+    expect(await fits(page)).toBe(true);
+    await done(page);
+    // The size stays in the dish.
+    await expect(tile(page, 'Stew')).not.toContainText('Big');
+    await page.reload();
+    await selectTripTab(page, 'Lists');
+    await tile(page, 'Stew').click();
+    await expect(plate('Big')).toHaveAttribute('aria-pressed', 'true');
+
+    // Tapping it again goes back to the recipe.
+    await Promise.all([saved(page, 'shoppingItem'), plate('Big').click()]);
+    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'true');
+    // Whatever the recipe says, a dish can have no size.
+    await Promise.all([saved(page, 'shoppingItem'), plate('No size').click()]);
+    await expect(plate('No size')).toHaveAttribute('aria-pressed', 'true');
+    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'false');
+    await done(page);
+
+    await addFood(page, 'Drinks', 'Juice');
+    await expect(dish.getByText('One portion is')).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test('dragging food scrolls the page only at the edge of the window', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1200, height: 480 } });
   const page = await context.newPage();

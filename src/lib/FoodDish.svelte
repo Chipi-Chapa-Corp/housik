@@ -3,12 +3,22 @@
   import { tick, untrack } from 'svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
+  import FoodPlate from '#lib/FoodPlate.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import Modal from '#lib/Modal.svelte';
   import Stepper from '#lib/Stepper.svelte';
   import UnitSelect from '#lib/UnitSelect.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isEaten, isVagueUnit, MAX_PORTIONS, roundPortions } from '#lib/food.ts';
+  import {
+    formatCount,
+    hasPlate,
+    isEaten,
+    isVagueUnit,
+    MAX_PORTIONS,
+    PLATES,
+    plateOf,
+    roundPortions
+  } from '#lib/food.ts';
   import type { ShoppingItem } from '#lib/types.ts';
 
   let {
@@ -29,6 +39,8 @@
 
   const itemId = untrack(() => item.id);
   const eaten = $derived(isEaten(item.kind));
+  const plate = $derived(plateOf(item));
+  const grams = $derived(plan.names.match(/[а-яё]/i) ? 'г' : 'g');
   let ingredients = $state<Ingredient[]>(
     untrack(() => item.sub_items.map((sub) => ({ ...sub, amount: formatCount(sub.amount) })))
   );
@@ -88,8 +100,7 @@
   }
 
   async function addIngredient() {
-    const unit = plan.names.match(/[а-яё]/i) ? 'г' : 'g';
-    ingredients.push({ id: crypto.randomUUID(), title: '', amount: '', unit });
+    ingredients.push({ id: crypto.randomUUID(), title: '', amount: '', unit: grams });
     await tick();
     list?.querySelector<HTMLInputElement>('.ingredient:last-of-type input')?.focus();
   }
@@ -148,6 +159,24 @@
       </select></label
     >
   </div>
+
+  {#if hasPlate(item.kind)}
+    <section class="plates" aria-labelledby="{itemId}-plate">
+      <h3 id="{itemId}-plate">One portion is</h3>
+      <div>
+        {#each PLATES as { size, title, weight } (size)}
+          <button
+            type="button"
+            aria-pressed={plate === size}
+            onclick={() => plan.saveItem(itemId, { plate: item.plate === size ? '' : size })}
+            ><FoodPlate {size} /><b>{title}</b><span
+              >{weight ? `${weight} ${grams}` : 'hard to say'}</span
+            ></button
+          >
+        {/each}
+      </div>
+    </section>
+  {/if}
 
   <div class="columns" class:two={eaten}>
     {#if eaten}
@@ -266,7 +295,7 @@
       >
       {#if showsPortion}
         <div class="one">
-          <h3>One portion</h3>
+          <h3>{hasPlate(item.kind) ? 'To buy per portion' : 'One portion'}</h3>
           <div class="ingredient" class:vague={isVagueUnit(item.unit)}>
             {#if !isVagueUnit(item.unit)}
               <input
@@ -334,6 +363,55 @@
 
   .top label:nth-of-type(2) {
     grid-column: 1 / 3;
+  }
+
+  .plates {
+    margin-top: 22px;
+  }
+
+  .plates > div {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .plates button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 12px 4px 10px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--surface-sub);
+    font-size: 0.8125rem;
+    color: var(--ink-2);
+  }
+
+  .plates button[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--link) 12%, var(--surface));
+    box-shadow: inset 0 0 0 2px var(--link);
+  }
+
+  .plates button:last-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 6px;
+  }
+
+  .plates button:last-child b {
+    margin: 0;
+  }
+
+  .plates b {
+    margin-top: 4px;
+    font-size: 0.9375rem;
+    font-weight: 650;
+    color: var(--ink);
   }
 
   .columns {
@@ -469,15 +547,30 @@
   }
 
   @media (min-width: 821px) {
+    .plates > div {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .plates button:last-child {
+      grid-column: auto;
+      flex-direction: column;
+      gap: 2px;
+      padding: 12px 4px 10px;
+    }
+
+    .plates button:last-child b {
+      margin-top: 4px;
+    }
+
     .count {
       width: 112px;
     }
 
-    .top:has(+ .two) {
+    .top:has(~ .two) {
       grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
     }
 
-    .top:has(+ .two) label {
+    .top:has(~ .two) label {
       grid-column: auto;
     }
 
