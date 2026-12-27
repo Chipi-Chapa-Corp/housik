@@ -787,7 +787,7 @@
 </script>
 
 {#snippet slotIcon(kind: SlotIconKind)}
-  <span class="slot-ico" aria-hidden="true">
+  <span class="slot-ico" data-kind={kind} aria-hidden="true">
     {#if kind === 'sunrise'}
       <Sunrise size={14} strokeWidth={1.8} />
     {:else if kind === 'sun'}
@@ -958,7 +958,7 @@
       <div class="day-row" class:anytime-row={isAnytime} data-consumption-day={day || 'anytime'}>
         <div class="day-rail">
           <div class="day-label">
-            <span class="day-ico" aria-hidden="true">
+            <span class="day-ico" data-kind={isAnytime ? 'anytime' : 'day'} aria-hidden="true">
               {#if isAnytime}
                 <Clock size={14} strokeWidth={1.8} />
               {:else}
@@ -1549,6 +1549,48 @@
     align-items: center;
     color: var(--ink-3);
     flex-shrink: 0;
+  }
+
+  .day-ico[data-kind='day'] {
+    color: var(--ico-day);
+  }
+
+  .day-ico[data-kind='anytime'],
+  .slot-ico[data-kind='clock'] {
+    color: var(--ico-anytime);
+  }
+
+  .slot-ico[data-kind='sunrise'] {
+    color: var(--ico-sunrise);
+  }
+
+  .slot-ico[data-kind='sun'] {
+    color: var(--ico-sun);
+  }
+
+  .slot-ico[data-kind='moon'] {
+    color: var(--ico-moon);
+  }
+
+  .slot-ico[data-kind='snack'] {
+    color: var(--ico-snack);
+  }
+
+  .slot-ico[data-kind='grill'] {
+    color: var(--ico-grill);
+  }
+
+  .slot-ico[data-kind='road'] {
+    color: var(--ico-road);
+  }
+
+  .slot-ico[data-kind='drinks'] {
+    color: var(--ico-drinks);
+  }
+
+  .slot-ico[data-kind='meal'],
+  .food-prompt .tray-title :global(svg) {
+    color: var(--ico-meal);
   }
 
   .anytime-row .day-label {

@@ -46,6 +46,16 @@
   --weather-day-fg: #b46a0d;
   --weather-night-fg: #5c53a8;
   --weather-precip: #2c5a8a;
+  --ico-day: #3f6ab8;
+  --ico-anytime: #167a82;
+  --ico-sunrise: #d96b1f;
+  --ico-sun: #c68608;
+  --ico-moon: #6658b8;
+  --ico-snack: #a8621c;
+  --ico-grill: #c83e2b;
+  --ico-road: #2563eb;
+  --ico-drinks: #a83268;
+  --ico-meal: #167a50;
 
   --shadow-sm: 0 1px 2px rgba(16, 18, 22, 0.05), 0 4px 12px rgba(16, 18, 22, 0.04);
   --shadow-md: 0 2px 6px rgba(16, 18, 22, 0.06), 0 14px 34px rgba(16, 18, 22, 0.08);
@@ -119,6 +129,16 @@
   --weather-day-fg: #f7ba63;
   --weather-night-fg: #b9b2f7;
   --weather-precip: #7ec0f8;
+  --ico-day: #8cb4f5;
+  --ico-anytime: #5eead4;
+  --ico-sunrise: #fb923c;
+  --ico-sun: #facc15;
+  --ico-moon: #a79ff0;
+  --ico-snack: #f5b971;
+  --ico-grill: #f87171;
+  --ico-road: #60a5fa;
+  --ico-drinks: #f472b6;
+  --ico-meal: #4ade95;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 12px rgba(0, 0, 0, 0.2);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35), 0 18px 42px rgba(0, 0, 0, 0.42);
@@ -3592,6 +3612,11 @@ dialog.flush .modal-header {
   background: var(--surface-sub);
   border-color: var(--line);
   color: var(--ink-2);
+}
+
+.list-food-btn.active svg,
+.new-list-card .write-toggle.active svg {
+  color: var(--ico-meal);
 }
 
 .list-stack.dragging-lists .list-food-btn {
