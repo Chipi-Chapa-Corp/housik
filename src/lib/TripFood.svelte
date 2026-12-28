@@ -43,18 +43,18 @@
 
   type Panel =
     | { kind: 'day'; day: string }
-    | { kind: 'meal'; spot: MealSpot }
+    | { kind: 'meal'; spot: MealSpot | 'anytime' }
     | { kind: 'list'; listId: string }
-    | { kind: 'add'; listId: string; spot: MealSpot | null };
+    | { kind: 'add'; listId: string; spot: MealSpot | 'anytime' | null };
   let panel = $state<Panel | null>(null);
   /** Where a new list should lead back to. */
-  let pendingSpot: MealSpot | null = null;
+  let pendingSpot: MealSpot | 'anytime' | null = null;
 
-  /** Whose food is on the page, or null for everyone's. */
-  let look = $state<string | null>(untrack(() => plan.me));
+  /** Whose food is on the page, or null for everyone's shared board (default). */
+  let look = $state<string | null>(null);
   const looked = $derived(look ? plan.member(look) : undefined);
   $effect(() => {
-    if (look && !looked) look = plan.me;
+    if (look && !looked) look = null;
   });
 
   const openItem = $derived(plan.items.get(route.item) ?? null);
@@ -132,7 +132,7 @@
     const items = [...plan.items.values()];
     const card = (group: Group, name: string) => {
       const own = items.filter((item) => groupOf(item) === group);
-      const drawn = own.filter((item) => item.emoji);
+      const drawn = own.filter((item) => item.image || item.emoji);
       const pictures = drawn.slice(0, own.length > PICTURES ? PICTURES - 1 : PICTURES);
       return {
         group,
@@ -202,7 +202,8 @@
   }
 
   /** The list someone most likely wants when they add something new. */
-  function likelyList({ meal }: MealSpot): string {
+  function likelyList(spot: MealSpot | 'anytime'): string {
+    const meal = spot === 'anytime' ? 'snacks' : spot.meal;
     const usual = meal === 'snacks' ? 'snack' : meal === 'drinks' ? 'drink' : 'meal';
     const named =
       meal === 'breakfast'
@@ -217,7 +218,7 @@
 
   async function addItem(input: { title: string; list_id: string; kind: FoodKind; emoji: string }) {
     const spot = panel?.kind === 'add' ? panel.spot : null;
-    const id = await plan.addItem(input, look, spot ?? undefined);
+    const id = await plan.addItem(input, wisher, spot ?? undefined);
     if (!id) return false;
     kept = new Set([...kept, id]);
     showItem(id);
@@ -313,6 +314,7 @@
       <FoodTable
         {plan}
         {look}
+        {shortNames}
         onOpenItem={showItem}
         onAdd={(spot) => (panel = { kind: 'meal', spot })}
         onEditDay={(day) => (panel = { kind: 'day', day })}
@@ -336,7 +338,9 @@
               >{/if}{card.name} <small>{card.count}</small></b
           >
           <span class="pictures" aria-hidden="true">
-            {#each card.pictures as item (item.id)}<span>{item.emoji}</span>{/each}
+            {#each card.pictures as item (item.id)}<span
+                ><FoodPicture emoji={item.emoji} image={item.image} title={item.title} /></span
+              >{/each}
             {#if card.more}<small>+{card.more}</small>{/if}
           </span>
         </button>
@@ -389,7 +393,12 @@
                   onclick={() => showItem(item.id)}
                 >
                   <span class="picture"
-                    ><span><FoodPicture emoji={item.emoji} title={item.title} /></span
+                    ><span
+                      ><FoodPicture
+                        emoji={item.emoji}
+                        image={item.image}
+                        title={item.title}
+                      /></span
                     >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
                   >
                   <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
@@ -456,7 +465,7 @@
 <FoodDay {plan} day={panel?.kind === 'day' ? panel.day : null} onClose={() => (panel = null)} />
 <FoodMeal
   {plan}
-  {look}
+  actor={wisher}
   spot={panel?.kind === 'meal' ? panel.spot : null}
   onNew={(spot) => (panel = { kind: 'add', listId: likelyList(spot), spot })}
   onClose={() => {
@@ -487,7 +496,7 @@
   <FoodAdd
     {plan}
     {listId}
-    meal={spot?.meal ?? null}
+    meal={spot === 'anytime' ? 'snacks' : (spot?.meal ?? null)}
     onNewList={() => {
       pendingSpot = spot;
       panel = { kind: 'list', listId: '' };
@@ -499,6 +508,7 @@
 {#if openItem}
   {#key openItem.id}
     <FoodDish
+      {tripId}
       {plan}
       item={openItem}
       {onCopyUrl}

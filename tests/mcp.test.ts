@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { cents } from '../src/lib/money.ts';
-import { migrateLists } from '../src/lib/server/lists.ts';
+import { migrateLists, setShoppingItemImage } from '../src/lib/server/lists.ts';
 import { migrateNotes } from '../src/lib/server/notes.ts';
 import { migratePolls } from '../src/lib/server/polls.ts';
 import { migrateShortIds } from '../src/lib/server/short-ids.ts';
@@ -1218,6 +1218,64 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(payPage1.data?.returned_count, 1);
     assert.equal(payPage1.data?.has_more, true);
     assert.equal(payPage1.data?.next_offset, 1);
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});
+
+test('MCP sets and clears custom dish images via set_shopping_item_image', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  const removed: string[] = [];
+  let seq = 0;
+  deps.saveFoodImage = async (tripId, itemId, input) => {
+    assert.ok(input.length > 0);
+    const image = `img-${++seq}`;
+    const prev = setShoppingItemImage(db, tripId, itemId, image);
+    if (prev) removed.push(prev);
+    return { image, url: `/trip/${tripId}/food-image/${image}` };
+  };
+  deps.clearFoodImage = async (tripId, itemId) => {
+    const prev = setShoppingItemImage(db, tripId, itemId, '');
+    if (prev) removed.push(prev);
+  };
+  deps.removeFoodImages = async (ids) => {
+    removed.push(...ids);
+  };
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
+  );
+  try {
+    const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+    const list = await callJson(client, 'save_shopping_list', { ...chat, name: 'Salads' });
+    const item = await callJson(client, 'add_shopping_item', {
+      ...chat,
+      listId: list.data?.id,
+      title: 'Crab salad',
+      kind: 'meal',
+      emoji: '🦀'
+    });
+    const itemId = String(item.data?.id);
+    const set = await callJson(client, 'set_shopping_item_image', {
+      ...chat,
+      itemId,
+      imageBase64: Buffer.from('fake-png-bytes').toString('base64')
+    });
+    assert.equal(set.isError, false);
+    assert.equal(set.data?.image_url, '/trip/trip-alp/food-image/img-1');
+
+    const cleared = await callJson(client, 'set_shopping_item_image', {
+      ...chat,
+      itemId,
+      clear: true
+    });
+    assert.equal(cleared.isError, false);
+    assert.equal(cleared.data?.image_url, '');
+    assert.deepEqual(removed, ['img-1']);
   } finally {
     await client.close();
     await httpServer.close();

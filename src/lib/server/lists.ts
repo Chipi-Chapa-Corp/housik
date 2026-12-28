@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
+  foodImageUrl,
   isBatchUnit,
   isEaten,
   listKind,
@@ -286,6 +287,7 @@ function migrateFood(db: Database.Database) {
     shopping_items: {
       kind: "TEXT NOT NULL DEFAULT ''",
       emoji: "TEXT NOT NULL DEFAULT ''",
+      image: "TEXT NOT NULL DEFAULT ''",
       // Empty until someone says how big a portion is.
       plate: "TEXT NOT NULL DEFAULT ''",
       // Empty until someone says how many portions the ingredients are for.
@@ -400,7 +402,7 @@ export function tripLists(
     .all(tripId) as { id: string; trip_id: string; name: string }[];
   const rawItems = db
     .prepare(
-      'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,skipped,bought_by,kind,emoji,plate,serves FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
+      'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,skipped,bought_by,kind,emoji,image,plate,serves FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
@@ -416,6 +418,7 @@ export function tripLists(
     bought_by: string | null;
     kind: string;
     emoji: string;
+    image: string;
     plate: string;
     serves: number | null;
   }[];
@@ -471,6 +474,7 @@ export function tripLists(
       owner_id: row.owner_id,
       kind,
       emoji: row.emoji,
+      image: foodImageUrl(tripId, row.image),
       plate: parsePlate(row.plate),
       serves: storedAmount(row.serves) || 1,
       batch: isFood && row.serves === null && subItems.length > 0 && isBatchUnit(row.unit),
@@ -560,8 +564,18 @@ export function reorderShoppingLists(db: Database.Database, tripId: string, list
   );
 }
 
-export function deleteShoppingList(db: Database.Database, tripId: string, listId: string) {
+export function deleteShoppingList(
+  db: Database.Database,
+  tripId: string,
+  listId: string
+): string[] {
+  const images = (
+    db
+      .prepare("SELECT image FROM shopping_items WHERE trip_id=? AND list_id=? AND image!=''")
+      .all(tripId, listId) as { image: string }[]
+  ).map((row) => row.image);
   db.prepare('DELETE FROM shopping_lists WHERE id=? AND trip_id=?').run(listId, tripId);
+  return images;
 }
 
 export function saveShoppingItem(
@@ -708,7 +722,7 @@ function matchIngredients(db: Database.Database, itemId: string, hadIngredients:
   if (!hasIngredients(db, itemId)) return;
   db.prepare(
     `UPDATE shopping_items SET ${hadIngredients ? 'portions=COALESCE(serves,1)' : 'serves=portions'}
-     WHERE id=? AND kind='other'`
+     WHERE id=? AND kind IN ('food','other')`
   ).run(itemId);
 }
 
@@ -931,8 +945,30 @@ export function crossOff(
   })();
 }
 
-export function deleteShoppingItem(db: Database.Database, tripId: string, itemId: string) {
+export function setShoppingItemImage(
+  db: Database.Database,
+  tripId: string,
+  itemId: string,
+  imageId: string
+): string {
+  const existing = db
+    .prepare('SELECT image FROM shopping_items WHERE id=? AND trip_id=?')
+    .get(itemId, tripId) as { image: string } | undefined;
+  if (!existing) throw new Error('Item not found.');
+  db.prepare('UPDATE shopping_items SET image=? WHERE id=? AND trip_id=?').run(
+    imageId,
+    itemId,
+    tripId
+  );
+  return existing.image;
+}
+
+export function deleteShoppingItem(db: Database.Database, tripId: string, itemId: string): string {
+  const existing = db
+    .prepare('SELECT image FROM shopping_items WHERE id=? AND trip_id=?')
+    .get(itemId, tripId) as { image: string } | undefined;
   db.prepare('DELETE FROM shopping_items WHERE id=? AND trip_id=?').run(itemId, tripId);
+  return existing?.image ?? '';
 }
 
 export function saveBringItem(

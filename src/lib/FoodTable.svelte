@@ -1,60 +1,122 @@
 <script lang="ts">
-  import { EllipsisVertical, Minus, Plus, X } from '@lucide/svelte';
+  import { Clock, EllipsisVertical, Minus, Plus, X } from '@lucide/svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import MealIcon from '#lib/MealIcon.svelte';
-  import { EDGE, edgeScroll } from '#lib/edge-scroll.ts';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, MEALS, type Meal, type MealKey, type MealSpot } from '#lib/food.ts';
+  import {
+    formatCount,
+    isEaten,
+    MEALS,
+    roundPortions,
+    type Meal,
+    type MealKey,
+    type MealSpot
+  } from '#lib/food.ts';
+  import type { FoodKind } from '#lib/types.ts';
 
   let {
     plan,
     look,
+    shortNames,
     onOpenItem,
     onAdd,
     onEditDay
   }: {
     plan: FoodPlan;
-    /** Whose food to show, or null for everyone's. */
+    /** Whose food to show, or null for everyone's shared board. */
     look: string | null;
+    shortNames: Map<string, string>;
     onOpenItem: (itemId: string) => void;
-    onAdd: (spot: MealSpot) => void;
+    onAdd: (spot: MealSpot | 'anytime') => void;
     onEditDay: (day: string) => void;
   } = $props();
 
-  type Chip = { itemId: string; emoji: string; title: string; count: number };
-  /** Where a portion is: a meal of a day, or null while it waits for one. */
   type Place = MealSpot | null;
+  type Chip = {
+    itemId: string;
+    emoji: string;
+    image: string;
+    title: string;
+    kind: FoodKind;
+    total: number;
+    mine: number;
+    people: { memberId: string; name: string; count: number }[];
+  };
 
-  const people = $derived(
-    look ? plan.food.filter((person) => person.memberId === look) : plan.food
+  /** Who board edits apply to: the viewed person, or the signed-in user on the shared board. */
+  const actor = $derived(look ?? plan.me);
+  const members = $derived(
+    look ? plan.members.filter((member) => member.id === look) : plan.members
   );
-  const placedOf = (memberId: string) => plan.placed.get(memberId)?.placed ?? [];
 
-  function chip(itemId: string, count: number): Chip[] {
-    const item = plan.items.get(itemId);
-    if (!item) return [];
-    return [{ itemId, count, title: item.title, emoji: item.emoji }];
+  const labelFor = (memberId: string) =>
+    memberId === plan.me ? 'You' : (shortNames.get(memberId) ?? plan.nameOf(memberId));
+
+  function buildChips(byItem: Map<string, Map<string, number>>): Chip[] {
+    const out: Chip[] = [];
+    for (const [itemId, perMember] of byItem) {
+      const item = plan.items.get(itemId);
+      if (!item) continue;
+      let total = 0;
+      const people: Chip['people'] = [];
+      for (const [memberId, count] of perMember) {
+        if (count <= 0) continue;
+        total = roundPortions(total + count);
+        people.push({ memberId, name: labelFor(memberId), count });
+      }
+      if (total <= 0) continue;
+      out.push({
+        itemId,
+        emoji: item.emoji,
+        image: item.image ?? '',
+        title: item.title,
+        kind: item.kind,
+        total,
+        mine: actor ? (perMember.get(actor) ?? 0) : 0,
+        people
+      });
+    }
+    return out;
   }
 
-  const chips = $derived.by(() => {
-    const cells = new Map<string, Map<string, number>>();
-    for (const { memberId } of people)
-      for (const { day, meal, itemId, portions } of placedOf(memberId)) {
-        const cell = cells.get(`${day} ${meal}`) ?? new Map<string, number>();
-        cell.set(itemId, (cell.get(itemId) ?? 0) + portions);
-        cells.set(`${day} ${meal}`, cell);
-      }
-    return new Map(
-      [...cells].map(([key, cell]) => [key, [...cell].flatMap(([id, count]) => chip(id, count))])
-    );
-  });
-  const waiting = $derived(
-    look
-      ? [...(plan.placed.get(look)?.unplaced ?? [])].flatMap(([id, count]) => chip(id, count))
-      : []
-  );
+  const keyOf = (place: Place) => (place ? `${place.day} ${place.meal}` : 'anytime');
 
-  const keyOf = (place: Place) => (place ? `${place.day} ${place.meal}` : 'none');
+  const chips = $derived.by(() => {
+    const cells = new Map<string, Map<string, Map<string, number>>>();
+    for (const member of members) {
+      for (const { day, meal, itemId, portions } of plan.placed.get(member.id)?.placed ?? []) {
+        const key = `${day} ${meal}`;
+        let cell = cells.get(key);
+        if (!cell) {
+          cell = new Map();
+          cells.set(key, cell);
+        }
+        let perMember = cell.get(itemId);
+        if (!perMember) {
+          perMember = new Map();
+          cell.set(itemId, perMember);
+        }
+        perMember.set(member.id, roundPortions((perMember.get(member.id) ?? 0) + portions));
+      }
+    }
+    return new Map([...cells].map(([key, cell]) => [key, buildChips(cell)]));
+  });
+
+  const anytime = $derived.by(() => {
+    const byItem = new Map<string, Map<string, number>>();
+    for (const member of members) {
+      for (const [itemId, count] of plan.placed.get(member.id)?.unplaced ?? []) {
+        if (count <= 0) continue;
+        let perMember = byItem.get(itemId);
+        if (!perMember) {
+          perMember = new Map();
+          byItem.set(itemId, perMember);
+        }
+        perMember.set(member.id, count);
+      }
+    }
+    return buildChips(byItem);
+  });
 
   const rows = $derived(
     plan.table.map((meals) => {
@@ -71,215 +133,114 @@
   );
   const titleOf = (key: MealKey) => MEALS.find((meal) => meal.key === key)!.title;
 
-  // ---- One tapped emoji ---
+  // ---- Anchored portion popover ----
 
-  let selected = $state<{ itemId: string; at: Place } | null>(null);
-  const bar = $derived.by(() => {
-    if (!selected || !look) return null;
-    const { itemId, at } = selected;
-    const found = (at ? (chips.get(keyOf(at)) ?? []) : waiting).find(
-      (entry) => entry.itemId === itemId
-    );
-    if (!found) return null;
-    return {
-      ...found,
-      all: plan.portionsOf(look, itemId),
-      free: plan.freeOf(look, itemId)
-    };
+  let active = $state<{ itemId: string; at: Place; x: number; y: number; bottom: number } | null>(
+    null
+  );
+  let popoverEl = $state<HTMLElement | null>(null);
+
+  const activeChip = $derived.by(() => {
+    if (!active) return null;
+    const list = active.at ? (chips.get(keyOf(active.at)) ?? []) : anytime;
+    return list.find((entry) => entry.itemId === active!.itemId) ?? null;
   });
 
   $effect(() => {
     void look;
-    selected = null;
+    active = null;
   });
 
-  const isSelected = (itemId: string, at: Place) =>
-    Boolean(bar) && selected?.itemId === itemId && keyOf(selected.at) === keyOf(at);
+  $effect(() => {
+    if (active && !activeChip) active = null;
+  });
 
-  function tapChip(event: MouseEvent, itemId: string, at: Place) {
+  const isActive = (itemId: string, at: Place) =>
+    Boolean(activeChip) && active?.itemId === itemId && keyOf(active.at) === keyOf(at);
+
+  function openChip(event: MouseEvent, itemId: string, at: Place) {
     event.stopPropagation();
-    if (justDropped()) return;
-    if (!look) onOpenItem(itemId);
-    else selected = isSelected(itemId, at) ? null : { itemId, at };
+    if (isActive(itemId, at)) {
+      active = null;
+      return;
+    }
+    const button = event.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
+    active = {
+      itemId,
+      at,
+      x: rect.left + rect.width / 2,
+      y: rect.top,
+      bottom: rect.bottom
+    };
   }
 
   function tapCell(meal: Meal) {
-    if (justDropped()) return;
-    const spot = { day: meal.day, meal: meal.key };
+    active = null;
     if (!meal.on) {
-      selected = null;
       onEditDay(meal.day);
-    } else if (bar && selected) {
-      if (keyOf(selected.at) === keyOf(spot)) selected = null;
-      else move(selected.itemId, selected.at, spot);
-    } else if (look) onAdd(spot);
-  }
-
-  function move(itemId: string, from: Place, to: Place) {
-    if (!look || keyOf(from) === keyOf(to)) return;
-    plan.move(look, itemId, { from: from ?? undefined, to: to ?? undefined });
-    if (selected) selected = { itemId, at: to };
-  }
-
-  // ---- Dragging ---
-
-  type Drag = {
-    itemId: string;
-    from: Place;
-    emoji: string;
-    title: string;
-    pointerId: number;
-    touch: boolean;
-    startX: number;
-    startY: number;
-    x: number;
-    y: number;
-    on: boolean;
-    over: string;
-  };
-  let drag = $state<Drag | null>(null);
-  let droppedAt = 0;
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
-  let table = $state<HTMLElement | null>(null);
-  let tray = $state<HTMLElement | null>(null);
-
-  const justDropped = () => Date.now() - droppedAt < 350;
-
-  function grab(event: PointerEvent, itemId: string, from: Place, emoji: string, title: string) {
-    if (event.button || drag || !look) return;
-    drag = {
-      itemId,
-      from,
-      emoji,
-      title,
-      pointerId: event.pointerId,
-      touch: event.pointerType !== 'mouse',
-      startX: event.clientX,
-      startY: event.clientY,
-      x: event.clientX,
-      y: event.clientY,
-      on: false,
-      over: ''
-    };
-    if (drag.touch) holdTimer = setTimeout(lift, 220);
-  }
-
-  function lift() {
-    if (!drag || drag.on) return;
-    clearTimeout(holdTimer);
-    drag.on = true;
-    selected = null;
-    if (drag.touch) navigator.vibrate?.(12);
-    edge.start(drag.y);
-  }
-
-  function aim() {
-    if (!drag) return;
-    const cell = document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>('[data-at]');
-    drag.over = cell && table?.contains(cell) ? (cell.dataset.at ?? '') : '';
-  }
-
-  const edge = edgeScroll({
-    // Only rows of the table are worth scrolling to, and not from the place without a meal.
-    left(side) {
-      const rows = table?.querySelectorAll('.row');
-      if (!rows?.length || !tray || drag?.over === 'none') return 0;
-      return side < 0
-        ? EDGE + 30 - rows[0].getBoundingClientRect().top
-        : rows[rows.length - 1].getBoundingClientRect().bottom +
-            12 -
-            tray.getBoundingClientRect().top;
-    },
-    onScroll: aim
-  });
-
-  function dragMove(event: PointerEvent) {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    drag.x = event.clientX;
-    drag.y = event.clientY;
-    if (drag.on) {
-      aim();
-      edge.move(drag.y);
-      return;
+    } else if (actor) {
+      onAdd({ day: meal.day, meal: meal.key });
     }
-    const x = Math.abs(drag.x - drag.startX);
-    const y = Math.abs(drag.y - drag.startY);
-    if (drag.touch ? x > 9 && x > y * 1.4 : x + y > 5) lift();
-    else if (drag.touch && y > 9) stopDrag();
   }
 
-  function stopDrag() {
-    clearTimeout(holdTimer);
-    edge.stop();
-    drag = null;
+  function adjust(delta: number) {
+    if (!active || !activeChip || !actor) return;
+    const next = Math.max(0, roundPortions(activeChip.mine + delta));
+    plan.setCellPortion(actor, active.itemId, active.at, next);
   }
 
-  function drop(event: PointerEvent) {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    const { on, over, itemId, from } = drag;
-    stopDrag();
-    if (!on) return;
-    droppedAt = Date.now();
-    if (!over || over === keyOf(from)) return;
-    const [day, meal] = over.split(' ');
-    move(itemId, from, over === 'none' ? null : { day, meal: meal as MealKey });
+  function toggleBuyable() {
+    if (!active || !activeChip || !actor) return;
+    plan.setCellPortion(actor, active.itemId, active.at, activeChip.mine > 0 ? 0 : 1);
   }
 
-  /** Touch would scroll the page instead of moving the food. */
-  function holdPage(node: HTMLElement) {
-    const hold = (event: TouchEvent) => {
-      if (drag?.on && event.cancelable) event.preventDefault();
-    };
-    node.addEventListener('touchmove', hold, { passive: false });
-    return () => node.removeEventListener('touchmove', hold);
-  }
+  const popoverStyle = $derived.by(() => {
+    if (!active) return '';
+    const width = 268;
+    const margin = 12;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
+    const left = Math.max(margin, Math.min(vw - width - margin, active.x - width / 2));
+    const placeAbove = active.bottom + 170 > vh && active.y > 180;
+    return placeAbove
+      ? `left:${left}px;bottom:${vh - active.y + 8}px;width:${width}px;`
+      : `left:${left}px;top:${active.bottom + 8}px;width:${width}px;`;
+  });
 </script>
 
 <svelte:window
-  onpointermove={dragMove}
-  onpointerup={drop}
-  onpointercancel={stopDrag}
+  onpointerdown={(event) => {
+    if (!active) return;
+    const target = event.target as HTMLElement | null;
+    if (popoverEl?.contains(target) || target?.closest('.chip')) return;
+    active = null;
+  }}
   onkeydown={(event) => {
-    if (event.key !== 'Escape') return;
-    stopDrag();
-    selected = null;
+    if (event.key === 'Escape') active = null;
   }}
 />
 
 {#snippet food(entry: Chip, at: Place)}
+  {@const mine = !look && entry.mine > 0}
   <button
     type="button"
     class="chip"
-    class:everyone={!look}
-    class:on={isSelected(entry.itemId, at)}
-    class:held={drag?.on && drag.itemId === entry.itemId && keyOf(drag.from) === keyOf(at)}
-    aria-label={`${entry.title}, ${formatCount(entry.count)}`}
-    aria-pressed={look ? isSelected(entry.itemId, at) : undefined}
+    class:mine
+    class:open={isActive(entry.itemId, at)}
+    aria-label={`${entry.title}, ${formatCount(entry.total)}`}
+    aria-expanded={isActive(entry.itemId, at)}
     data-name={entry.title}
-    onpointerdown={(event) => grab(event, entry.itemId, at, entry.emoji, entry.title)}
-    onclick={(event) => tapChip(event, entry.itemId, at)}
-    oncontextmenu={(event) => {
-      if (drag?.touch) event.preventDefault();
-    }}
+    onclick={(event) => openChip(event, entry.itemId, at)}
   >
-    {#if look && entry.count > 1}<span class="twin"
-        ><FoodPicture emoji={entry.emoji} title={entry.title} /></span
-      >{/if}
-    <span><FoodPicture emoji={entry.emoji} title={entry.title} /></span>
-    {#if !look || entry.count !== 1}<i>{formatCount(entry.count)}</i>{/if}
+    <span class="pic"
+      ><FoodPicture emoji={entry.emoji} image={entry.image} title={entry.title} /></span
+    >
+    {#if !look || entry.total !== 1}<i class:badge={mine}>{formatCount(entry.total)}</i>{/if}
   </button>
 {/snippet}
 
-<div
-  class="table"
-  class:one={look}
-  class:dragging={drag?.on}
-  style:--meals={MEALS.length}
-  bind:this={table}
-  {@attach holdPage}
-  role="group"
-  aria-label="Meals"
->
+<div class="table" style:--meals={MEALS.length} role="group" aria-label="Meals">
   <div class="row head">
     <span></span>
     {#each MEALS as meal (meal.key)}
@@ -296,7 +257,7 @@
         class="day"
         aria-label={`${row.weekday} ${row.date}: change its meals`}
         onclick={() => {
-          selected = null;
+          active = null;
           onEditDay(row.day);
         }}
       >
@@ -315,19 +276,22 @@
             class="cell {meal.key}"
             class:empty={!list.length}
             class:gone={!meal.on}
-            class:target={bar && meal.on && keyOf(selected?.at ?? null) !== key}
-            class:over={drag?.on && drag.over === key}
+            class:editable={Boolean(actor)}
             data-at={meal.on ? key : undefined}
             onclick={() => tapCell(meal)}
           >
             {#each list as entry (entry.itemId)}{@render food(entry, spot)}{/each}
-            {#if meal.on && look}
+            {#if meal.on && actor}
               <button
                 type="button"
                 class="add"
-                class:shown={!list.length && !bar}
+                class:inline={list.length > 0}
                 aria-label={`${row.weekday} ${row.date}, ${titleOf(meal.key)}: add`}
-                ><Plus size={16} /></button
+                onclick={(event) => {
+                  event.stopPropagation();
+                  active = null;
+                  onAdd(spot);
+                }}><Plus size={15} /></button
               >
             {/if}
           </div>
@@ -338,47 +302,112 @@
     </div>
   {/each}
 
-  {#if waiting.length || drag?.on}
-    <div class="tray" class:over={drag?.on && drag.over === 'none'} data-at="none" bind:this={tray}>
-      <b>Still to place</b>
-      <div>
-        {#each waiting as entry (entry.itemId)}{@render food(entry, null)}{/each}
-      </div>
+  <div class="row anytime-row">
+    <span class="anytime-label"><Clock size={14} /><span>Anytime</span></span>
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div
+      class="cell anytime"
+      class:empty={!anytime.length}
+      class:editable={Boolean(actor)}
+      data-at="anytime"
+      onclick={() => {
+        active = null;
+        if (actor) onAdd('anytime');
+      }}
+    >
+      {#each anytime as entry (entry.itemId)}{@render food(entry, null)}{/each}
+      {#if actor}
+        <button
+          type="button"
+          class="add"
+          class:inline={anytime.length > 0}
+          aria-label="Anytime: add"
+          onclick={(event) => {
+            event.stopPropagation();
+            active = null;
+            onAdd('anytime');
+          }}><Plus size={15} /></button
+        >
+      {/if}
     </div>
-  {/if}
+  </div>
 </div>
 
-{#if drag?.on}
-  <div class="ghost" style:left={`${drag.x}px`} style:top={`${drag.y}px`} aria-hidden="true">
-    <span><FoodPicture emoji={drag.emoji} title={drag.title} /></span><b>{drag.title}</b>
-  </div>
-{/if}
+{#if active && activeChip}
+  {@const portioned = isEaten(activeChip.kind)}
+  <div
+    class="pop"
+    style={popoverStyle}
+    bind:this={popoverEl}
+    role="dialog"
+    aria-label={activeChip.title}
+  >
+    <div class="pop-head">
+      <button
+        type="button"
+        class="pop-title"
+        onclick={() => {
+          const id = activeChip.itemId;
+          active = null;
+          onOpenItem(id);
+        }}
+      >
+        <span class="pop-pic"
+          ><FoodPicture
+            emoji={activeChip.emoji}
+            image={activeChip.image}
+            title={activeChip.title}
+          /></span
+        >
+        <b>{activeChip.title}</b>
+      </button>
+      <button type="button" class="icon-btn" aria-label="Close" onclick={() => (active = null)}
+        ><X size={16} /></button
+      >
+    </div>
 
-{#if bar && selected && look}
-  {@const { itemId, at } = selected}
-  <div class="bar" role="group" aria-label={bar.title}>
-    <span><FoodPicture emoji={bar.emoji} title={bar.title} /></span>
-    <button type="button" class="name" onclick={() => onOpenItem(itemId)}>
-      <b>{bar.title}</b><small>{plan.nameOf(look)} picked {formatCount(bar.all)}</small>
-    </button>
-    <button
-      type="button"
-      class="round"
-      aria-label="Take one off this meal"
-      disabled={!at}
-      onclick={() => plan.move(look, itemId, { from: at ?? undefined })}><Minus size={18} /></button
-    >
-    <b class="count">{formatCount(bar.count)} of {formatCount(bar.all)}</b>
-    <button
-      type="button"
-      class="round"
-      aria-label="One more here"
-      disabled={!at || bar.free <= 0}
-      onclick={() => at && plan.move(look, itemId, { to: at })}><Plus size={18} /></button
-    >
-    <button type="button" class="icon-btn" aria-label="Close" onclick={() => (selected = null)}
-      ><X size={18} /></button
-    >
+    {#if !look && activeChip.people.length}
+      <p class="pop-who">
+        {#each activeChip.people as person, idx (person.memberId)}
+          {#if idx > 0}
+            ·
+          {/if}<span
+            >{person.name}{#if portioned && person.count !== 1}
+              ×{formatCount(person.count)}{/if}</span
+          >
+        {/each}
+      </p>
+    {/if}
+
+    {#if actor}
+      <div class="pop-ctrl">
+        <span>{actor === plan.me ? 'Your portions' : plan.nameOf(actor)}</span>
+        {#if portioned}
+          <div class="stepper">
+            <button
+              type="button"
+              class="round"
+              aria-label="Fewer portions"
+              disabled={activeChip.mine <= 0}
+              onclick={() => adjust(-1)}><Minus size={16} /></button
+            >
+            <b>{formatCount(activeChip.mine)}</b>
+            <button type="button" class="round" aria-label="More portions" onclick={() => adjust(1)}
+              ><Plus size={16} /></button
+            >
+          </div>
+        {:else}
+          <button
+            type="button"
+            class="toggle-btn"
+            class:on={activeChip.mine > 0}
+            onclick={toggleBuyable}
+          >
+            {activeChip.mine > 0 ? 'Remove' : 'I want this'}
+          </button>
+        {/if}
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -444,18 +473,42 @@
     color: var(--ink);
   }
 
+  .anytime-row {
+    margin-top: 4px;
+  }
+
+  .anytime-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 46px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
   .cell {
     position: relative;
     display: flex;
     flex-wrap: wrap;
     align-content: center;
+    align-items: center;
     justify-content: center;
-    gap: 2px 1px;
+    gap: 4px;
     min-width: 0;
     min-height: 54px;
-    padding: 4px 1px;
+    padding: 5px 4px;
     border-radius: 12px;
     background: var(--surface-sub);
+  }
+
+  .cell.anytime {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+    min-height: 46px;
+    padding: 6px 10px;
+    background: var(--surface-quiet);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
 
   .cell.breakfast:not(.empty) {
@@ -471,7 +524,7 @@
     background: var(--meal-snacks);
   }
 
-  .one .cell,
+  .cell.editable,
   .cell.gone {
     cursor: pointer;
   }
@@ -484,119 +537,112 @@
     box-shadow: inset 0 0 0 1.5px var(--line-strong);
   }
 
-  .cell.target {
-    box-shadow: inset 0 0 0 2px var(--ink-2);
-  }
-
-  .dragging .cell:not(.gone) {
-    box-shadow: inset 0 0 0 1.5px var(--ink-3);
-  }
-
-  .dragging .cell.over {
-    background: var(--surface);
-    box-shadow: inset 0 0 0 3px var(--ink);
-  }
-
   .chip {
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 32px;
+    padding: 2px 6px 2px 4px;
+    border-radius: 99px;
+    font-size: 1.1875rem;
+    line-height: 1;
+    color: var(--ink);
+    transition:
+      background-color 0.14s var(--ease),
+      box-shadow 0.14s var(--ease),
+      transform 0.12s var(--ease);
+  }
+
+  .chip:hover {
+    background: rgba(255, 255, 255, 0.34);
+  }
+
+  :global(:root[data-theme='dark']) .chip:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .chip.mine {
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow:
+      0 1px 3px rgba(16, 18, 22, 0.1),
+      inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  }
+
+  :global(:root[data-theme='dark']) .chip.mine {
+    background: rgba(255, 255, 255, 0.13);
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.32),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  .chip.open {
+    box-shadow:
+      0 0 0 2px var(--link),
+      0 2px 8px rgba(16, 18, 22, 0.14);
+  }
+
+  .chip .pic {
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 32px;
-    border-radius: 9px;
-    font-size: 1.3125rem;
-    line-height: 1;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-touch-callout: none;
-    touch-action: pan-y;
-  }
-
-  .one .chip {
-    cursor: grab;
-  }
-
-  .chip > span {
-    grid-area: 1 / 1;
     pointer-events: none;
-  }
-
-  .twin {
-    transform: translate(5px, -4px);
-  }
-
-  /* The one in front has the letters. */
-  .twin + span :global(small) {
-    visibility: hidden;
   }
 
   .chip > i {
-    position: absolute;
-    right: -4px;
-    bottom: -2px;
-    display: grid;
-    place-items: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 4px;
-    border-radius: 9px;
-    background: var(--ink);
-    color: var(--canvas);
     font-size: 0.8125rem;
     font-style: normal;
     font-weight: 700;
-    line-height: 1;
+    line-height: 1.1;
+    color: var(--ink-2);
     pointer-events: none;
   }
 
-  .chip.on {
-    background: var(--surface);
-    box-shadow: 0 0 0 2px var(--ink);
+  .chip > i.badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: var(--link);
+    color: #ffffff;
+    font-size: 0.8125rem;
   }
 
-  .chip.held > span:last-of-type {
-    opacity: 0.25;
-  }
-
-  .chip.everyone {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    width: auto;
-    height: 28px;
-    font-size: 1.125rem;
-  }
-
-  .chip.everyone > i {
-    position: static;
-    min-width: 0;
-    height: auto;
-    padding: 0;
-    background: none;
-    color: var(--ink);
+  :global(:root[data-theme='dark']) .chip > i.badge {
+    color: #0f1013;
   }
 
   .add {
-    position: absolute;
-    inset: 0;
     display: grid;
     place-items: center;
-    border-radius: inherit;
+    width: 28px;
+    height: 28px;
+    border-radius: 99px;
     color: var(--ink-3);
-    opacity: 0;
-    pointer-events: none;
+    opacity: 0.8;
+    transition:
+      background-color 0.14s var(--ease),
+      color 0.14s var(--ease),
+      opacity 0.14s var(--ease);
   }
 
-  .add.shown {
-    opacity: 1;
+  .add.inline {
+    width: 26px;
+    height: 26px;
+    opacity: 0.55;
   }
 
+  .cell:hover .add,
   .add:focus-visible {
     opacity: 1;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.38);
   }
 
-  .dragging .add {
-    visibility: hidden;
+  :global(:root[data-theme='dark']) .cell:hover .add,
+  :global(:root[data-theme='dark']) .add:focus-visible {
+    background: rgba(255, 255, 255, 0.1);
   }
 
   .no-meals {
@@ -608,141 +654,116 @@
     text-align: left;
   }
 
-  .tray {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 56px;
-    margin-top: 8px;
-    padding: 8px 14px;
-    border-radius: 14px;
-    border: 1.5px dashed var(--link);
-    background: var(--pill-0-bg);
-  }
-
-  .tray > b {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--link);
-    white-space: nowrap;
-  }
-
-  .tray > div {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-  }
-
-  .tray .chip {
-    width: 34px;
-    height: 38px;
-    font-size: 1.625rem;
-  }
-
-  .dragging .tray {
-    position: sticky;
-    z-index: 4;
-    bottom: calc(96px + env(safe-area-inset-bottom));
+  .pop {
+    position: fixed;
+    z-index: 50;
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 18px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
     box-shadow: var(--shadow-md);
   }
 
-  /* On a phone it floats over the place to drop food. */
-  @media (max-width: 820px) {
-    :global(body:has(.table.dragging) .shopping-button) {
-      visibility: hidden;
-    }
+  .pop-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
-  .tray.over {
-    border-color: var(--ink);
-    background: var(--surface);
-  }
-
-  .ghost {
-    position: fixed;
-    z-index: 60;
-    pointer-events: none;
-  }
-
-  .ghost span {
-    position: absolute;
-    transform: translate(-50%, -64%);
-    font-size: 2.75rem;
-    line-height: 1;
-    filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.27));
-  }
-
-  .ghost b {
-    position: absolute;
-    bottom: 46px;
-    transform: translateX(-50%);
-    padding: 4px 10px;
-    border-radius: 99px;
-    background: var(--ink);
-    color: var(--canvas);
-    font-size: 0.875rem;
-    white-space: nowrap;
-  }
-
-  .bar {
-    position: fixed;
-    z-index: 34;
-    left: 12px;
-    right: 12px;
-    bottom: calc(88px + env(safe-area-inset-bottom));
+  .pop-title {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 60px;
-    padding: 6px 6px 6px 16px;
-    border-radius: 99px;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    box-shadow: var(--shadow-dock);
-  }
-
-  .bar > span {
-    font-size: 1.625rem;
-    line-height: 1;
-  }
-
-  .name {
-    display: grid;
-    flex: 1;
-    min-width: 0;
-    line-height: 1.2;
     text-align: left;
   }
 
-  .name b {
+  .pop-title b {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 0.9375rem;
+    font-weight: 650;
   }
 
-  .name:hover b {
+  .pop-title:hover b {
     text-decoration: underline;
   }
 
-  .name small {
+  .pop-pic {
+    flex: none;
+    font-size: 1.5rem;
+    line-height: 1;
+  }
+
+  .pop-who {
+    margin: 0;
     font-size: 0.8125rem;
     color: var(--ink-3);
+    line-height: 1.35;
+  }
+
+  .pop-ctrl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--ink-2);
+  }
+
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .stepper b {
+    min-width: 22px;
+    text-align: center;
+    font-size: 1rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
   }
 
   .round {
     display: grid;
     place-items: center;
-    flex: none;
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     background: var(--surface-sub);
-    color: var(--ink-2);
+    color: var(--ink);
   }
 
-  .count {
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
+  .round:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .toggle-btn {
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 99px;
+    background: var(--link);
+    color: #ffffff;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  :global(:root[data-theme='dark']) .toggle-btn {
+    color: #0f1013;
+  }
+
+  .toggle-btn.on {
+    background: var(--surface-sub);
+    color: var(--ink);
   }
 
   @media (min-width: 821px) {
@@ -784,66 +805,21 @@
       align-items: center;
     }
 
+    .anytime-label {
+      font-size: 0.875rem;
+    }
+
     .cell {
       min-height: 58px;
-      gap: 2px 8px;
+      gap: 6px;
+      padding: 6px 8px;
     }
 
     .chip {
-      width: 38px;
-      height: 44px;
-      font-size: 1.75rem;
-    }
-
-    .chip.everyone {
-      height: 38px;
-      font-size: 1.5rem;
-    }
-
-    .twin {
-      transform: translate(8px, -5px);
-    }
-
-    .chip:hover::after {
-      content: attr(data-name);
-      position: absolute;
-      z-index: 5;
-      left: 50%;
-      bottom: calc(100% + 2px);
-      transform: translateX(-50%);
-      width: max-content;
-      padding: 4px 10px;
-      border-radius: 99px;
-      background: var(--ink);
-      color: var(--canvas);
-      font-size: 0.8125rem;
-      font-weight: 600;
-      pointer-events: none;
-    }
-
-    .dragging .chip::after {
-      display: none;
-    }
-
-    .add.shown {
-      opacity: 0;
-    }
-
-    .cell:hover .add.shown,
-    .add:focus-visible {
-      opacity: 1;
-    }
-
-    .dragging .tray {
-      bottom: 24px;
-    }
-
-    .bar {
-      left: 50%;
-      right: auto;
-      bottom: 28px;
-      width: 460px;
-      transform: translateX(-50%);
+      height: 36px;
+      padding: 3px 8px 3px 5px;
+      font-size: 1.4375rem;
+      gap: 4px;
     }
   }
 </style>

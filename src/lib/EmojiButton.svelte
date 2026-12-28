@@ -1,23 +1,32 @@
 <script lang="ts">
-  import { Pencil, SmilePlus } from '@lucide/svelte';
+  import { ImagePlus, Pencil, SmilePlus, Trash2 } from '@lucide/svelte';
   import { EMOJI_CHOICES, emojisIn } from '#lib/food.ts';
   import FoodPicture from '#lib/FoodPicture.svelte';
 
   let {
     emoji,
+    image = '',
     name,
     open = $bindable(false),
     missing = false,
-    onChange
+    uploading = false,
+    onChange,
+    onUploadImage,
+    onRemoveImage
   }: {
     emoji: string;
+    image?: string;
     name: string;
     open?: boolean;
     missing?: boolean;
+    uploading?: boolean;
     onChange: (emoji: string) => void;
+    onUploadImage?: (file: File) => void;
+    onRemoveImage?: () => void;
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
+  let fileInput = $state<HTMLInputElement | null>(null);
   let text = $state('');
   let composing = false;
   const wrong = $derived(text.trim() !== '' && !emojisIn(text).length);
@@ -62,20 +71,56 @@
   <button
     type="button"
     class="current"
-    class:none={!emoji && !name}
+    class:none={!image && !emoji && !name}
     class:missing
-    aria-label={name ? `Change the emoji of ${name}` : 'Choose an emoji'}
+    aria-label={name ? `Change the picture or emoji of ${name}` : 'Choose an emoji'}
     aria-expanded={open}
     onclick={() => {
       open = !open;
       text = '';
     }}
   >
-    {#if emoji || name}<FoodPicture {emoji} title={name} /><i><Pencil size={13} /></i
+    {#if image || emoji || name}<FoodPicture {emoji} {image} title={name} /><i
+        ><Pencil size={13} /></i
       >{:else}<SmilePlus size={26} />{/if}
   </button>
   {#if open}
-    <span class="picker" role="group" aria-label="Emojis">
+    <span class="picker" role="group" aria-label="Picture or emoji">
+      {#if onUploadImage}
+        <span class="image-bar">
+          <input
+            bind:this={fileInput}
+            type="file"
+            accept="image/png,image/webp,image/jpeg,image/gif"
+            hidden
+            onchange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (!file) return;
+              open = false;
+              onUploadImage(file);
+            }}
+          />
+          <button
+            type="button"
+            class="img-btn"
+            disabled={uploading}
+            onclick={() => fileInput?.click()}
+            ><ImagePlus size={15} />{image ? 'Change picture' : 'Upload picture'}</button
+          >
+          {#if image && onRemoveImage}
+            <button
+              type="button"
+              class="img-btn remove"
+              disabled={uploading}
+              onclick={() => {
+                open = false;
+                onRemoveImage();
+              }}><Trash2 size={15} />Use emoji</button
+            >
+          {/if}
+        </span>
+      {/if}
       <input
         bind:value={text}
         class:wrong
@@ -186,5 +231,28 @@
   .choices button:hover,
   .choices .selected {
     background: var(--surface-sub);
+  }
+
+  .image-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .img-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: var(--surface-sub);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .img-btn.remove {
+    color: var(--red);
   }
 </style>

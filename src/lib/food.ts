@@ -8,10 +8,11 @@ import type {
   ShoppingList
 } from './types.ts';
 
-export const FOOD_KINDS = ['meal', 'snack', 'drink', 'other'] as const satisfies FoodKind[];
+export const FOOD_KINDS = ['meal', 'snack', 'food', 'drink', 'other'] as const satisfies FoodKind[];
 export const KIND_TITLES: Record<FoodKind, string> = {
   meal: 'Meal',
   snack: 'Snack',
+  food: 'Food to buy',
   drink: 'Drink',
   other: 'Just buy'
 };
@@ -53,12 +54,15 @@ export function parseFoodKind(value: unknown): FoodKind {
   return kind as FoodKind;
 }
 
-/** Food is picked in portions. Everything else is bought in the amount on the item itself. */
-export const isEaten = (kind: FoodKind) => kind !== 'other';
+/** Food picked in portions. Everything else is bought in the amount on the item itself. */
+export const isEaten = (kind: FoodKind) => kind === 'meal' || kind === 'snack' || kind === 'drink';
 
-/** Food that can go to a meal of a day. */
+/** Food that can go to a meal of a day or Anytime. */
 export const isPlaceable = (kind: FoodKind) =>
-  isEaten(kind) && (DRINKS_IN_TABLE || kind !== 'drink');
+  kind === 'meal' || kind === 'snack' || kind === 'food' || (DRINKS_IN_TABLE && kind === 'drink');
+
+export const foodImageUrl = (tripId: string, imageId: string | null | undefined) =>
+  imageId ? `/trip/${tripId}/food-image/${imageId}` : '';
 
 // ---- Emojis ------------------------------------------------------------------------------------
 
@@ -127,7 +131,8 @@ export const DRINKS_IN_TABLE: boolean = false;
 
 export const KIND_NOTES: Record<FoodKind, string> = {
   meal: 'Counts as portions',
-  snack: 'In the table, but not counted',
+  snack: 'In the table, picked in portions',
+  food: 'In the table, bought in one amount',
   drink: DRINKS_IN_TABLE ? 'In the table, but not counted' : 'Only picked, not in the table',
   other: 'Only on the shopping list'
 };
@@ -394,6 +399,47 @@ export function trimPlaced(
   return slots;
 }
 
+/** The table after one person's portions in one meal were set to `portions` (0 removes it). */
+export function setCellPortion(
+  days: string[],
+  before: ConsumptionSlot[],
+  change: { itemId: string; memberId: string; spot: MealSpot; portions: number }
+): { slots: ConsumptionSlot[]; delta: number } {
+  const slots = filledSlots(days, before);
+  const matching = slots.filter(
+    (slot) => slot.day === change.spot.day && !slot.off && mealFor(slot.title) === change.spot.meal
+  );
+  if (!matching.length) return { slots: before, delta: 0 };
+  const current = roundPortions(
+    matching.reduce(
+      (sum, slot) =>
+        sum +
+        (slot.entries
+          .find(({ item_id }) => item_id === change.itemId)
+          ?.portions.find(({ member_id }) => member_id === change.memberId)?.portions ?? 0),
+      0
+    )
+  );
+  const target = Math.max(0, Math.min(MAX_PORTIONS, roundPortions(change.portions)));
+  const delta = roundPortions(target - current);
+  if (delta === 0) return { slots: before, delta: 0 };
+  const next =
+    delta > 0
+      ? moveOne(days, slots, {
+          itemId: change.itemId,
+          memberId: change.memberId,
+          to: change.spot,
+          amount: delta
+        })
+      : moveOne(days, slots, {
+          itemId: change.itemId,
+          memberId: change.memberId,
+          from: change.spot,
+          amount: -delta
+        });
+  return { slots: next, delta };
+}
+
 /** The table after a meal was turned on or off. */
 export function changeMeal(
   days: string[],
@@ -623,8 +669,8 @@ export function parsePlate(value: unknown): SavedPlate {
   return plate.size;
 }
 
-/** Drinks aren't served on a plate. */
-export const hasPlate = (kind: FoodKind) => isEaten(kind) && kind !== 'drink';
+/** Only portioned meals and snacks are served on a plate. */
+export const hasPlate = (kind: FoodKind) => kind === 'meal' || kind === 'snack';
 
 /**
  * What the recipe of one portion weighs. A piece or a pack can weigh anything, so with one of

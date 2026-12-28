@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import sharp from 'sharp';
 import { createFixtureTrip, loginWithTelegram, selectTripTab } from './fixtures';
 
 const fits = (page: Page) =>
@@ -19,7 +20,10 @@ async function addList(page: Page, name: string) {
 async function pickEmoji(page: Page, button: string, emoji: string) {
   const dialog = page.locator('dialog[open]');
   await dialog.getByRole('button', { name: button, exact: true }).click();
-  await dialog.getByRole('group', { name: 'Emojis' }).getByRole('button', { name: emoji }).click();
+  await dialog
+    .getByRole('group', { name: 'Picture or emoji' })
+    .getByRole('button', { name: emoji })
+    .click();
 }
 
 /** Chooses what something is in the open window. */
@@ -77,7 +81,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(dish.getByLabel('You: how many')).toHaveValue('24');
     await done(page);
     await expect(tile(page, 'Pancakes')).toContainText('×24');
-    await expect(page.getByText('You picked 24 meal portions')).toBeVisible();
+    await expect(page.getByText('24 meal portions picked')).toBeVisible();
 
     // Only a real number counts.
     await tile(page, 'Pancakes').click();
@@ -92,8 +96,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     // Drinks are picked, but have no day.
     const cola = await addFood(page, 'Drinks', 'Cola', 'Drink');
     await done(page);
-    await expect(page.locator('.tray')).toContainText('Still to place');
-    await expect(page.locator('.tray .chip')).toHaveCount(1);
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
     await expect(page.locator('.row.head')).not.toContainText('Drinks');
 
     // What is just bought has one amount for everyone and joins the milk of the recipe.
@@ -101,34 +104,53 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(milk.getByText('Portions', { exact: true })).toHaveCount(0);
     await done(page);
 
-    // Tap a meal to add what still has no place, then drag it to another one.
+    // Tap a meal on the shared board to add a dish, then adjust portions via the popover.
     await meal(page, '2026-11-20', 'dinner').click();
-    await page
-      .locator('dialog[open]')
-      .getByRole('button', { name: /Pancakes/ })
-      .click();
-    const pancakes = meal(page, '2026-11-20', 'dinner').getByRole('button', { name: /Pancakes/ });
-    await expect(pancakes).toBeVisible();
-    const from = (await pancakes.boundingBox())!;
-    const target = (await meal(page, '2026-11-21', 'breakfast').boundingBox())!;
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
-    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
-    await expect(
-      meal(page, '2026-11-21', 'breakfast').getByRole('button', { name: 'Pancakes, 1' })
-    ).toBeVisible();
-    await expect(pancakes).toHaveCount(0);
-    await expect(tile(page, 'Pancakes')).toContainText('×3');
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      page
+        .locator('dialog[open]')
+        .getByRole('button', { name: /Pancakes/ })
+        .click()
+    ]);
+    const dinnerPancakes = meal(page, '2026-11-20', 'dinner').getByRole('button', {
+      name: 'Pancakes, 1'
+    });
+    await expect(dinnerPancakes).toBeVisible();
+    await expect(tile(page, 'Pancakes')).toContainText('×4');
 
-    // One portion more waits for a place. Taking it back leaves the table as it was.
+    // Removing it from the meal removes it completely without putting it into Anytime.
+    await dinnerPancakes.click();
+    const pop = page.getByRole('dialog', { name: 'Pancakes' });
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      pop.getByRole('button', { name: 'Fewer portions' }).click()
+    ]);
+    await expect(dinnerPancakes).toHaveCount(0);
+    await expect(tile(page, 'Pancakes')).toContainText('×3');
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
+
+    // Add to breakfast and bump up to 2 portions from the shared board.
+    await meal(page, '2026-11-21', 'breakfast').click();
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      page
+        .locator('dialog[open]')
+        .getByRole('button', { name: /Pancakes/ })
+        .click()
+    ]);
+    const bfPancakes = meal(page, '2026-11-21', 'breakfast').getByRole('button', {
+      name: 'Pancakes, 1'
+    });
+    await expect(bfPancakes).toBeVisible();
+    await expect(tile(page, 'Pancakes')).toContainText('×4');
+
+    // Trim back down in the dish view: Anytime shrinks first, breakfast stays placed.
     await tile(page, 'Pancakes').click();
-    await page.getByRole('button', { name: 'You: one more' }).click();
-    await expect(page.locator('.tray .chip i')).toHaveText('3');
     await page.getByRole('button', { name: 'You: one less' }).click();
     await done(page);
-    await expect(page.locator('.tray .chip i')).toHaveText('2');
-    await expect(page.locator('.cell .chip')).toHaveCount(1);
+    await expect(page.locator('[data-at="anytime"] .chip i')).toHaveText('2');
+    await expect(meal(page, '2026-11-21', 'breakfast').locator('.chip')).toHaveCount(1);
 
     // A meal can be turned off for everyone. Nobody is told how much to pick.
     await page.getByRole('button', { name: /^Mon 23 Nov: change/ }).click();
@@ -140,21 +162,30 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(meal(page, '2026-11-23', 'dinner')).toHaveCount(0);
     await expect(page.getByText(/too (little|few|much|many)|enough|short/i)).toHaveCount(0);
 
-    // Someone else sees that it is their turn, and nobody's food counts as theirs.
+    // Someone else opens the shared board, sees Mika's breakfast, and joins right from the chip.
     await guest.goto('/');
     await expect(guest.locator('html[data-hydrated=true]')).toHaveCount(1);
     await expect(guest.getByText('Pick your food')).toBeVisible();
     await guest.goto(`${path}?tab=lists`);
     await expect(guest.locator('html[data-hydrated=true]')).toHaveCount(1);
-    await expect(guest.locator('.status')).toContainText('Pick your food');
-    await expect(tile(guest, 'Pancakes')).not.toContainText('×');
-    await tile(guest, 'Pancakes').click();
+    await expect(
+      meal(guest, '2026-11-21', 'breakfast').getByRole('button', { name: 'Pancakes, 1' })
+    ).toBeVisible();
+    await meal(guest, '2026-11-21', 'breakfast')
+      .getByRole('button', { name: 'Pancakes, 1' })
+      .click();
     await Promise.all([
-      saved(guest, 'foodPick'),
-      guest.getByRole('button', { name: 'You: one more' }).click()
+      saved(guest, 'setMealPortions'),
+      guest
+        .getByRole('dialog', { name: 'Pancakes' })
+        .getByRole('button', { name: 'More portions' })
+        .click()
     ]);
-    await done(guest);
-    await expect(guest.getByText('You picked 1 meal portion')).toBeVisible();
+    await expect(
+      meal(guest, '2026-11-21', 'breakfast').getByRole('button', { name: 'Pancakes, 2' })
+    ).toBeVisible();
+    await expect(guest.getByText('4 meal portions picked')).toBeVisible();
+    await guest.keyboard.press('Escape');
 
     // 4 portions of 250 g and one bought by itself.
     await guest.getByRole('button', { name: /^Shopping list/ }).click();
@@ -191,7 +222,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await page.reload();
     await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
     await expect(
-      meal(page, '2026-11-21', 'breakfast').getByRole('button', { name: 'Pancakes, 1' })
+      meal(page, '2026-11-21', 'breakfast').getByRole('button', { name: 'Pancakes, 2' })
     ).toBeVisible();
     await page.getByRole('button', { name: /^Shopping list/ }).click();
     await expect(page.locator('.line.bought', { hasText: 'Milk' })).toBeVisible();
@@ -206,7 +237,9 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
   }
 });
 
-test('food can be moved by touch and by tapping, and lists can change', async ({ browser }) => {
+test('shared board portions, Anytime, Food to buy, and dish pictures work on mobile', async ({
+  browser
+}) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -220,46 +253,52 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     await addList(page, 'Hot food');
     await addList(page, 'Sweets');
     const soup = await addFood(page, 'Hot food', 'Soup');
-    await soup.getByRole('button', { name: 'You: one more' }).click();
     await done(page);
-    // Nothing gets into the table by itself.
-    await expect(page.locator('.cell .chip')).toHaveCount(0);
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
 
-    // Tap the emoji, then the meal.
-    await page.locator('.tray .chip').click();
-    await expect(page.locator('.bar')).toContainText('Soup');
-    await Promise.all([saved(page, 'placeFood'), meal(page, '2026-11-20', 'lunch').click()]);
+    // Add to a meal, bump to 2, then remove back to 0 without changing Anytime.
+    await meal(page, '2026-11-20', 'lunch').click();
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      page.locator('dialog[open]').getByRole('button', { name: /Soup/ }).click()
+    ]);
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(1);
-    await expect(page.locator('.tray .chip')).toHaveCount(1);
-    await page.locator('.bar').getByRole('button', { name: 'Close' }).click();
+    await expect(tile(page, 'Soup')).toContainText('×2');
 
-    // Hold it to drag it. A quick swipe scrolls the page instead.
-    const chip = meal(page, '2026-11-20', 'lunch').locator('.chip');
-    await chip.scrollIntoViewIfNeeded();
-    const a = (await chip.boundingBox())!;
-    const b = (await meal(page, '2026-11-21', 'dinner').boundingBox())!;
-    const touch = await context.newCDPSession(page);
-    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
-      touch.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: type === 'touchEnd' ? [] : [{ x, y }]
-      });
-    const start = [a.x + a.width / 2, a.y + a.height / 2];
-    const end = [b.x + b.width / 2, b.y + b.height / 2];
-    await send('touchStart', start[0], start[1]);
-    await page.waitForTimeout(400);
-    for (let step = 1; step <= 10; step++)
-      await send(
-        'touchMove',
-        start[0] + ((end[0] - start[0]) * step) / 10,
-        start[1] + ((end[1] - start[1]) * step) / 10
-      );
-    await Promise.all([saved(page, 'placeFood'), send('touchEnd')]);
-    await expect(meal(page, '2026-11-21', 'dinner').locator('.chip')).toHaveCount(1);
+    await meal(page, '2026-11-20', 'lunch').locator('.chip').click();
+    const pop = page.getByRole('dialog', { name: 'Soup' });
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      pop.getByRole('button', { name: 'More portions' }).click()
+    ]);
+    await expect(tile(page, 'Soup')).toContainText('×3');
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      pop.getByRole('button', { name: 'Fewer portions' }).click()
+    ]);
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      pop.getByRole('button', { name: 'Fewer portions' }).click()
+    ]);
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(0);
+    await expect(page.locator('[data-at="anytime"] .chip i')).toHaveText('1');
 
-    // Snacks don't count as meals, and what is just bought leaves the table.
-    await expect(page.getByText('You picked 2 meal portions')).toBeVisible();
+    // Add Chips as Food to buy and place in Snacks: synced with thumbs-up below.
+    const chips = await addFood(page, 'Sweets', 'Chips', 'Food to buy');
+    await done(page);
+    await meal(page, '2026-11-21', 'snacks').click();
+    await Promise.all([
+      saved(page, 'setMealPortions'),
+      page.locator('dialog[open]').getByRole('button', { name: /Chips/ }).click()
+    ]);
+    await expect(meal(page, '2026-11-21', 'snacks').locator('.chip')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'You: want Chips' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    // Snacks don't count as meals, and Just buy leaves the table.
+    await expect(page.getByText('1 meal portion picked')).toBeVisible();
     await tile(page, 'Soup').click();
     const sheet = page.locator('dialog[open]');
     await Promise.all([
@@ -268,11 +307,12 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     ]);
     await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Snack')]);
     await done(page);
-    await expect(page.getByText('You picked 0 meal portions')).toBeVisible();
-    await expect(meal(page, '2026-11-21', 'dinner').locator('.chip')).toHaveCount(1);
+    await expect(page.getByText('0 meal portions picked')).toBeVisible();
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
+
     await tile(page, 'Soup').click();
     await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Just buy')]);
-    await expect(page.locator('.chip')).toHaveCount(0);
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(0);
 
     // Its amount is for everyone, with the unit right next to it.
     const amount = sheet.getByRole('textbox', { name: 'How much to buy: how many' });
@@ -357,7 +397,11 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Something new', exact: true }).click();
   await expect(type).toHaveAccessibleName('Type: Snack');
   await type.press('ArrowDown');
-  await expect(dialog.getByRole('option')).toHaveText([/Meal/, /Snack.*not counted/]);
+  await expect(dialog.getByRole('option')).toHaveText([
+    /Meal/,
+    /Snack.*picked in portions/,
+    /Food to buy/
+  ]);
   // Escape closes only the menu, and the keys work too.
   await page.keyboard.press('Escape');
   await expect(dialog.getByRole('option')).toHaveCount(0);
@@ -604,7 +648,7 @@ test('people choose the emoji of food, any emoji they like', async ({ page, cont
   await expect(tile(page, 'Конфеты').locator('.picture')).toContainText('👩🏽‍🍳');
 
   // A new one replaces it, and stays after a reload.
-  const change = dialog.getByRole('button', { name: 'Change the emoji of Конфеты' });
+  const change = dialog.getByRole('button', { name: 'Change the picture or emoji of Конфеты' });
   await change.click();
   await Promise.all([saved(page, 'shoppingItem'), own.fill('🇫🇮')]);
   await expect(change).toContainText('🇫🇮');
@@ -712,91 +756,49 @@ test('a dish says how big its portion is', async ({ browser }) => {
   }
 });
 
-test('dragging food scrolls the page only at the edge of the window', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 1200, height: 480 } });
-  const page = await context.newPage();
-  const scrolled = () => page.evaluate(() => scrollY);
-  const middle = async (selector: string) => {
-    const box = (await page.locator(selector).first().boundingBox())!;
-    return [box.x + box.width / 2, box.y + box.height / 2] as const;
-  };
-  try {
-    await loginWithTelegram(page, 'Mika', { telegramId: '710000023' });
-    await createFixtureTrip(page, { people: true });
-    await selectTripTab(page, 'Lists');
-    await addList(page, 'Hot food');
-    for (const title of ['Soup', 'Pasta', 'Pizza']) {
-      const dialog = await addFood(page, 'Hot food', title);
-      await dialog.getByRole('button', { name: 'You: one more' }).click();
-      await done(page);
-    }
-    const chip = '.tray [data-name="Soup"]';
-    const lastRow = '.table .row:nth-last-of-type(2) .cell.dinner';
+test('a dish picture can be uploaded, shown in the table, and removed back to emoji', async ({
+  page
+}) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000023' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+  await addList(page, 'Salads');
+  const dish = await addFood(page, 'Salads', 'Crab salad');
+  await dish.getByRole('button', { name: 'Change the picture or emoji of Crab salad' }).click();
+  const png = await sharp({
+    create: { width: 16, height: 16, channels: 4, background: { r: 220, g: 80, b: 40, alpha: 1 } }
+  })
+    .png()
+    .toBuffer();
+  const [uploadRes] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.url().includes('/food-item/') && res.request().method() === 'POST'
+    ),
+    dish
+      .locator('input[type="file"]')
+      .setInputFiles({ name: 'crab.png', mimeType: 'image/png', buffer: png })
+  ]);
+  expect(uploadRes.status()).toBe(201);
+  await done(page);
 
-    // The place it waits in is near the bottom of the window, and so is the row above it.
-    await page.locator('.tray').evaluate((tray) => {
-      scrollBy(0, tray.getBoundingClientRect().bottom - innerHeight + 10);
-    });
-    const before = await scrolled();
-    const [x, y] = await middle(chip);
-    const [cellX, cellY] = await middle(lastRow);
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x + 8, y - 4);
-    await page.waitForTimeout(300);
-    expect(await scrolled()).toBe(before);
-    for (let step = 1; step <= 20; step++) {
-      await page.mouse.move(x + ((cellX - x) * step) / 20, y + ((cellY - y) * step) / 20);
-      await page.waitForTimeout(20);
-    }
-    await page.waitForTimeout(300);
-    expect(await scrolled()).toBe(before);
-    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
-    await expect(page.locator(lastRow).locator('.chip')).toHaveCount(1);
+  await expect(tile(page, 'Crab salad').locator('img.pic')).toBeVisible();
+  await expect(page.locator('[data-at="anytime"] .chip img.pic')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(tile(page, 'Crab salad').locator('img.pic')).toBeVisible();
 
-    // Held at the edge, the page moves slowly, stops with the pointer, and ends with the table.
-    await page.setViewportSize({ width: 1200, height: 340 });
-    await page.locator('.tray').evaluate((tray) => {
-      scrollBy(0, tray.getBoundingClientRect().bottom - innerHeight + 10);
-    });
-    const low = await scrolled();
-    const placed = `${lastRow} [data-name="Soup"]`;
-    const [soupX, soupY] = await middle(placed);
-    await page.mouse.move(soupX, soupY);
-    await page.mouse.down();
-    await page.mouse.move(soupX, 200, { steps: 5 });
-    await page.mouse.move(soupX, 20, { steps: 5 });
-    await page.waitForTimeout(700);
-    const up = await scrolled();
-    expect(up).toBeLessThan(low);
-    expect(low - up).toBeLessThan(260);
-    await page.mouse.move(soupX, 40, { steps: 4 });
-    const turned = await scrolled();
-    await page.waitForTimeout(300);
-    expect(await scrolled()).toBe(turned);
-    await page.mouse.move(soupX, 5, { steps: 4 });
-    await expect
-      .poll(async () => (await page.locator('.table .row').first().boundingBox())!.y)
-      .toBeGreaterThan(80);
-    const top = await scrolled();
-    expect(top).toBeGreaterThan(0);
-
-    await page.mouse.move(soupX, 200, { steps: 5 });
-    await page.mouse.move(soupX, 338, { steps: 5 });
-    await page.waitForTimeout(500);
-    expect(await scrolled()).toBeGreaterThan(top);
-    await page.waitForTimeout(1500);
-    const bottom = await scrolled();
-    await page.waitForTimeout(300);
-    expect(await scrolled()).toBe(bottom);
-    const [trayX, trayY] = await middle('.tray');
-    await page.mouse.move(trayX, trayY, { steps: 5 });
-    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
-    await expect(page.locator(chip)).toHaveCount(1);
-    expect(await scrolled()).toBe(bottom);
-  } finally {
-    await context.close();
-  }
+  await tile(page, 'Crab salad').click();
+  const reopened = page.locator('dialog[open]');
+  await reopened.getByRole('button', { name: 'Change the picture or emoji of Crab salad' }).click();
+  await Promise.all([
+    page.waitForResponse(
+      (res) => res.url().includes('/food-item/') && res.request().method() === 'DELETE'
+    ),
+    reopened.getByRole('button', { name: 'Use emoji' }).click()
+  ]);
+  await done(page);
+  await expect(tile(page, 'Crab salad').locator('img.pic')).toHaveCount(0);
+  await expect(tile(page, 'Crab salad').locator('.picture')).toContainText('🍲');
 });
 
 test('lists can be moved with the mouse, by touch and with arrow keys', async ({ browser }) => {

@@ -483,3 +483,62 @@ export function placeFood(
     trimPlaced(db, itemId, memberId);
   })();
 }
+
+/**
+ * Sets one person's portions of a food in one meal, keeping their total pick in sync so removing
+ * from a meal removes it completely instead of moving it to Anytime.
+ */
+export function setMealPortions(
+  db: Database.Database,
+  tripId: string,
+  input: MealRef & { item_id: string; member_id: string; portions: number }
+) {
+  const { item_id: itemId, member_id: memberId } = input;
+  assertMember(db, tripId, memberId);
+  assertShoppingItem(db, tripId, itemId);
+  const next = parsePortionCount(input.portions);
+  db.transaction(() => {
+    const meal = findMeal(db, tripId, input);
+    const activeSlots = meal.slots.filter((slot) => !slot.off);
+    if (next > 0 && !activeSlots.length) throw new Error('This meal was turned off.');
+    const slotIds = meal.slots.map((slot) => slot.id);
+    const placed = placedPortions(db, itemId, memberId);
+    const rows = placed.filter((entry) => entry.counts && slotIds.includes(entry.slot_id));
+    const current = roundPortions(rows.reduce((sum, row) => sum + row.portions, 0));
+    const delta = roundPortions(next - current);
+    if (delta === 0) return;
+    if (delta > 0) {
+      changeEntryPortions(db, entryIn(db, tripId, activeSlots[0].id, itemId), memberId, delta);
+    } else {
+      let left = -delta;
+      for (const row of rows) {
+        const take = Math.min(left, row.portions);
+        if (take > 0) changeEntryPortions(db, row.entry_id, memberId, -take);
+        left = roundPortions(left - take);
+      }
+    }
+    const picked = pickedPortions(db, itemId, memberId);
+    writePick(db, itemId, memberId, Math.max(0, roundPortions(picked + delta)));
+    trimPlaced(db, itemId, memberId);
+  })();
+}
+
+/** Sets one person's portions in Anytime without changing any specific meal cells. */
+export function setAnytimePortions(
+  db: Database.Database,
+  tripId: string,
+  input: { item_id: string; member_id: string; portions: number }
+) {
+  const { item_id: itemId, member_id: memberId } = input;
+  assertMember(db, tripId, memberId);
+  assertShoppingItem(db, tripId, itemId);
+  const next = parsePortionCount(input.portions);
+  db.transaction(() => {
+    const placed = placedPortions(db, itemId, memberId);
+    const placedTotal = roundPortions(
+      placed.reduce((sum, row) => sum + (row.counts ? row.portions : 0), 0)
+    );
+    writePick(db, itemId, memberId, roundPortions(placedTotal + next));
+    trimPlaced(db, itemId, memberId);
+  })();
+}

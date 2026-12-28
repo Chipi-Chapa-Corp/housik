@@ -1,6 +1,7 @@
 import * as env from '$app/env/private';
 import { db } from './db';
 import { amountInput, convertInput } from './exchange-rates';
+import { clearFoodImage, removeFoodImageFiles, saveFoodImage } from './food-images';
 import { startHousikMcpHttpServer } from './mcp-core';
 import { deleteReceipt, receiptFile } from './receipts';
 import { resolveMapLocationUrl } from './trip-location';
@@ -26,6 +27,9 @@ export function startMcpServer() {
       convertInput,
       readReceiptFile: receiptFile,
       deleteReceipt,
+      saveFoodImage,
+      clearFoodImage,
+      removeFoodImages: removeFoodImageFiles,
       resolveMapLocationUrl,
       getWeather
     },

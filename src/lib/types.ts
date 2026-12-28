@@ -67,7 +67,7 @@ export type ViewerItem = {
   width?: number;
   height?: number;
 };
-export type FoodKind = 'meal' | 'snack' | 'drink' | 'other';
+export type FoodKind = 'meal' | 'snack' | 'food' | 'drink' | 'other';
 /** How many portions of a food someone wants on the trip, whether or not it has a meal yet. */
 export type FoodPick = {
   item_id: string;
@@ -100,6 +100,7 @@ export type ShoppingItem = {
   owner_id: string | null;
   kind: FoodKind;
   emoji: string;
+  image?: string;
   /** How big one portion is. */
   plate: SavedPlate;
   /** Ingredients are for this many portions. */

@@ -1,12 +1,27 @@
 <script lang="ts">
   import { foodLetters } from '#lib/food.ts';
 
-  let { emoji, title }: { emoji: string; title: string } = $props();
+  let { emoji, title, image = '' }: { emoji: string; title: string; image?: string } = $props();
 </script>
 
-{#if emoji}{emoji}{:else}<span class="letters"><small>{foodLetters(title)}</small></span>{/if}
+{#if image}
+  <img class="pic" src={image} alt="" decoding="async" />
+{:else if emoji}
+  {emoji}
+{:else}
+  <span class="letters"><small>{foodLetters(title)}</small></span>
+{/if}
 
 <style>
+  .pic {
+    display: inline-block;
+    width: 1.24em;
+    height: 1.24em;
+    object-fit: contain;
+    vertical-align: -0.2em;
+    filter: drop-shadow(0 1px 1.5px rgba(16, 18, 22, 0.2));
+  }
+
   /* As big as an emoji of the same font size. */
   .letters {
     display: inline-grid;

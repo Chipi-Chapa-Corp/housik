@@ -109,6 +109,13 @@ export type HousikMcpDeps = {
   convertInput: ConvertInputFn;
   readReceiptFile: (tripId: string, receiptId: string) => Promise<Buffer>;
   deleteReceipt: (tripId: string, receiptId: string) => Promise<void>;
+  saveFoodImage?: (
+    tripId: string,
+    itemId: string,
+    input: Buffer
+  ) => Promise<{ image: string; url: string }>;
+  clearFoodImage?: (tripId: string, itemId: string) => Promise<void>;
+  removeFoodImages?: (ids: string[]) => Promise<void>;
   resolveMapLocationUrl: (raw: string) => Promise<string>;
   getWeather?: (trip: WeatherTrip, now?: number) => Promise<WeatherReport>;
   now?: () => Date;
@@ -239,7 +246,7 @@ const ITEM_PROPERTIES = {
     type: 'string',
     enum: [...FOOD_KINDS],
     description:
-      'What the item is. meal, snack and drink are eaten: people pick portions with set_food_portions, and only meals count as meal portions. other is just bought, such as napkins or cherry tomatoes for everyone, and has one amount.'
+      'What the item is. meal, snack and drink are eaten in portions (set_food_portions); only meals count as meal portions. food is buyable food without a dish (like chips or mandarins): bought in one amount, liked with set_item_wanted, and can be placed in the meal table. other is non-food just bought (like toilet paper), only on the shopping list.'
   },
   portions: {
     type: 'number',
@@ -642,6 +649,25 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         state: { type: 'string', enum: Object.keys(SHOPPING_STATES) }
       },
       ['names', 'state']
+    )
+  },
+  {
+    name: 'set_shopping_item_image',
+    description:
+      'Upload or clear a custom picture (PNG, WebP, JPEG, or GIF) for a shopping/food item. When set, the picture is shown instead of the emoji in the food table and lists.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Shopping item ID.' },
+        imageBase64: {
+          type: 'string',
+          description: 'Base64-encoded image bytes (PNG, WebP, JPEG, or GIF, up to 5 MB).'
+        },
+        clear: {
+          type: 'boolean',
+          description: 'Pass true to remove the custom picture and fall back to the emoji.'
+        }
+      },
+      ['itemId']
     )
   },
   {
@@ -1466,17 +1492,22 @@ function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSna
   );
   const slots = tripConsumption(db, trip.id);
   const table = mealTable(tripDays(trip.start, trip.nights), slots);
+  const picks = tripPicks(db, trip.id);
   const food = everyonesFood(
     members.map((member) => member.id),
-    tripPicks(db, trip.id),
+    picks,
     kinds
   );
   const totals = portionTotals(food);
+  const placeableByMember = new Map(
+    members.map((member) => [member.id, new Map<string, number>()])
+  );
+  for (const pick of picks)
+    if (pick.portions > 0 && isPlaceable(kinds.get(pick.item_id) ?? 'other'))
+      placeableByMember.get(pick.member_id)?.set(pick.item_id, pick.portions);
   const people = new Map(
     food.map((person) => {
-      const portions = new Map(
-        [...person.portions].filter(([id]) => isPlaceable(kinds.get(id) ?? 'other'))
-      );
+      const portions = placeableByMember.get(person.memberId) ?? new Map<string, number>();
       return [person.memberId, { ...person, ...placedFood({ ...person, portions }, table) }];
     })
   );
@@ -1555,6 +1586,7 @@ function formatShoppingItem(
       ? { wanted_by: wantedBy.map((pick) => memberNames.get(pick.member_id) ?? pick.member_id) }
       : {}),
     bought: item.bought,
+    ...(item.image ? { image_url: item.image } : {}),
     ...(item.skipped ? { not_needed: true } : {}),
     ...(plateOf(item) ? { plate: plateOf(item) } : {}),
     ...(item.sub_items.length > 0 ? { serves: item.serves } : {}),
@@ -2190,7 +2222,8 @@ async function executeTripTool(
       const listId = requireString(rawArgs.listId, 'listId', 100);
       if (!db.prepare('SELECT 1 FROM shopping_lists WHERE id=? AND trip_id=?').get(listId, tripId))
         throw new Error('List not found.');
-      deleteShoppingList(db, tripId, listId);
+      const removed = deleteShoppingList(db, tripId, listId);
+      if (removed.length && deps.removeFoodImages) await deps.removeFoodImages(removed);
       return jsonResult({ deleted: true, id: listId });
     }
 
@@ -2563,11 +2596,30 @@ async function executeTripTool(
       return jsonResult({ rows: read().map(({ row }) => formatShoppingRow(row!, memberNames)) });
     }
 
+    case 'set_shopping_item_image': {
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
+        throw new Error('Item not found.');
+      if (rawArgs.clear === true) {
+        if (!deps.clearFoodImage) throw new Error('Food image storage is not configured.');
+        await deps.clearFoodImage(tripId, itemId);
+        return jsonResult({ id: itemId, image_url: '' });
+      }
+      if (!deps.saveFoodImage) throw new Error('Food image storage is not configured.');
+      const b64 = requireString(rawArgs.imageBase64, 'imageBase64', 8_000_000);
+      const cleaned = b64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
+      const bytes = Buffer.from(cleaned, 'base64');
+      if (!bytes.length) throw new Error('Invalid base64 image.');
+      const saved = await deps.saveFoodImage(tripId, itemId, bytes);
+      return jsonResult({ id: itemId, image_url: saved.url });
+    }
+
     case 'delete_shopping_item': {
       const itemId = requireString(rawArgs.itemId, 'itemId', 100);
       if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
         throw new Error('Item not found.');
-      deleteShoppingItem(db, tripId, itemId);
+      const removed = deleteShoppingItem(db, tripId, itemId);
+      if (removed && deps.removeFoodImages) await deps.removeFoodImages([removed]);
       return jsonResult({ deleted: true, id: itemId });
     }
 

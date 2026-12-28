@@ -11,6 +11,7 @@ import {
   placedFood,
   portionTotals,
   roundPortions,
+  setCellPortion as applyCellPortion,
   shoppingRows,
   trimPlaced,
   waitsForPick,
@@ -96,16 +97,18 @@ export class FoodPlan {
       this.kinds
     )
   );
-  placed = $derived(
-    new Map(
-      this.food.map((person) => {
-        const portions = new Map(
-          [...person.portions].filter(([id]) => isPlaceable(this.kinds.get(id) ?? 'other'))
-        );
-        return [person.memberId, placedFood({ ...person, portions }, this.table)];
-      })
-    )
-  );
+  placed = $derived.by(() => {
+    const byMember = new Map(this.members.map((member) => [member.id, new Map<string, number>()]));
+    for (const pick of this.picks)
+      if (pick.portions > 0 && isPlaceable(this.kinds.get(pick.item_id) ?? 'other'))
+        byMember.get(pick.member_id)?.set(pick.item_id, pick.portions);
+    return new Map(
+      [...byMember].map(([memberId, portions]) => [
+        memberId,
+        placedFood({ memberId, portions }, this.table)
+      ])
+    );
+  });
   totals = $derived(portionTotals(this.food));
   rows = $derived<ShoppingRow[]>(shoppingRows(this.lists, this.totals));
   openRows = $derived(this.rows.filter((row) => row.state === 'open').length);
@@ -154,9 +157,20 @@ export class FoodPlan {
     return waitsForPick(memberId, this.lists, this.picks);
   }
 
-  /** Portions without a meal. */
+  /** Portions in Anytime (not tied to a specific meal). */
   freeOf(memberId: string, itemId: string): number {
     return this.placed.get(memberId)?.unplaced.get(itemId) ?? 0;
+  }
+
+  /** One person's portions in a specific meal cell, or in Anytime when `spot` is null. */
+  cellPortions(memberId: string, itemId: string, spot: MealSpot | null): number {
+    if (!spot) return this.freeOf(memberId, itemId);
+    const placed = this.placed.get(memberId)?.placed ?? [];
+    return (
+      placed.find(
+        (entry) => entry.day === spot.day && entry.meal === spot.meal && entry.itemId === itemId
+      )?.portions ?? 0
+    );
   }
 
   #save(action: string, fields: Record<string, string>): Promise<ActionOutcome> {
@@ -199,6 +213,47 @@ export class FoodPlan {
       ...this.picks.filter((pick) => pick.member_id !== memberId || pick.item_id !== itemId),
       ...(portions > 0 ? [{ item_id: itemId, member_id: memberId, portions }] : [])
     ];
+  }
+
+  /**
+   * Sets one person's portions in a specific meal (or Anytime when `spot` is null), keeping their
+   * total pick synced with the list below so removing from a cell removes it completely.
+   */
+  setCellPortion(memberId: string, itemId: string, spot: MealSpot | null, portions: number) {
+    const next = Math.max(0, Math.min(MAX_PORTIONS, roundPortions(portions)));
+    if (!spot) {
+      const placedTotal = roundPortions(
+        (this.placed.get(memberId)?.placed ?? [])
+          .filter((entry) => entry.itemId === itemId)
+          .reduce((sum, entry) => sum + entry.portions, 0)
+      );
+      this.#writePick(memberId, itemId, roundPortions(placedTotal + next));
+      void this.#save('setAnytimePortions', {
+        item_id: itemId,
+        member_id: memberId,
+        portions: String(next)
+      });
+      return;
+    }
+    const { slots, delta } = applyCellPortion(this.days, this.slots, {
+      itemId,
+      memberId,
+      spot,
+      portions: next
+    });
+    if (delta === 0) return;
+    this.slots = slots;
+    const before =
+      this.picks.find((pick) => pick.member_id === memberId && pick.item_id === itemId)?.portions ??
+      0;
+    this.#writePick(memberId, itemId, Math.max(0, roundPortions(before + delta)));
+    void this.#save('setMealPortions', {
+      item_id: itemId,
+      member_id: memberId,
+      day: spot.day,
+      meal: spot.meal,
+      portions: String(next)
+    });
   }
 
   /**
@@ -258,7 +313,7 @@ export class FoodPlan {
   async addItem(
     input: { title: string; list_id: string; kind: FoodKind; emoji: string },
     forMember: string | null,
-    to?: MealSpot
+    to?: MealSpot | 'anytime'
   ): Promise<string | null> {
     const list = this.lists.find((entry) => entry.id === input.list_id);
     if (!list) return null;
@@ -277,6 +332,7 @@ export class FoodPlan {
       owner_id: null,
       kind: input.kind,
       emoji: input.emoji,
+      image: '',
       plate: '',
       serves: 1,
       batch: false,
@@ -288,11 +344,17 @@ export class FoodPlan {
     this.lists = this.lists.map((entry) =>
       entry.id === list.id ? { ...entry, items: [...entry.items, item] } : entry
     );
-    if (eaten && forMember) {
-      if (to) this.move(forMember, id, { to, pick: true });
-      else this.setPick(forMember, id, 1);
+    if (forMember) {
+      if (to === 'anytime' && isPlaceable(input.kind)) this.setCellPortion(forMember, id, null, 1);
+      else if (to && to !== 'anytime' && isPlaceable(input.kind))
+        this.setCellPortion(forMember, id, to, 1);
+      else if (eaten) this.setPick(forMember, id, 1);
     }
     return id;
+  }
+
+  setItemImage(itemId: string, image: string) {
+    this.#setItem(itemId, (item) => ({ ...item, image }));
   }
 
   saveItem(itemId: string, patch: ItemPatch) {

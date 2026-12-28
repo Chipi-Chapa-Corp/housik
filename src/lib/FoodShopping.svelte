@@ -140,7 +140,13 @@
               {#each row.uses as use (`${use.itemId} ${use.subId}`)}
                 {@const item = plan.items.get(use.itemId)}
                 <div>
-                  <i><FoodPicture emoji={item?.emoji ?? ''} title={item?.title ?? use.title} /></i>
+                  <i
+                    ><FoodPicture
+                      emoji={item?.emoji ?? ''}
+                      image={item?.image ?? ''}
+                      title={item?.title ?? use.title}
+                    /></i
+                  >
                   <span class="what"
                     ><span lang={lang(use.title)}>{use.title}</span>
                     <small

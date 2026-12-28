@@ -10,6 +10,8 @@ import {
   EMOJI_CHOICES,
   emojisIn,
   foodLetters,
+  isEaten,
+  isPlaceable,
   mealFor,
   mealGrams,
   mealPortions,
@@ -28,22 +30,29 @@ import {
 } from '../src/lib/food.ts';
 import {
   crossOff,
+  deleteShoppingItem,
+  deleteShoppingList,
   migrateLists,
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
+  setShoppingItemImage,
   tripLists,
   updateShoppingItemSpec
 } from '../src/lib/server/lists.ts';
 import {
   forgetConsumptionMember,
   placeFood,
+  setAnytimePortions,
   setFoodPick,
   setMeal,
+  setMealPortions,
   tripConsumption,
   tripPicks,
   type MealRef
 } from '../src/lib/server/consumption.ts';
+import { prepareFoodImage } from '../src/lib/server/food-image-files.ts';
+import sharp from 'sharp';
 import type { FoodKind, PlateSize } from '../src/lib/types.ts';
 import { oldEntry, oldMeal } from './old-meals.ts';
 
@@ -965,4 +974,119 @@ test('picked food waits to be placed, and fewer portions take the unplaced and l
     placedFood(person, mealTable(DAYS, shown)).placed.map(({ day, meal }) => `${day} ${meal}`),
     all.slice(0, 2).map((spot) => spot.split(' ').slice(0, 2).join(' '))
   );
+});
+
+test('setMealPortions removes completely instead of leaving items in Anytime, and setAnytimePortions stays independent', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Snacks' });
+  const mushrooms = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'snack',
+    title: 'Mushrooms',
+    unit: ''
+  });
+  const mine = { item_id: mushrooms, member_id: 'm1' };
+
+  setMealPortions(db, 't1', { ...mine, ...at(TUE, 'snacks'), portions: 2 });
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${TUE} snacks ${mushrooms} 2`],
+    unplaced: {}
+  });
+  assert.equal(tripPicks(db, 't1')[0].portions, 2);
+
+  setMealPortions(db, 't1', { ...mine, ...at(TUE, 'snacks'), portions: 0 });
+  assert.deepEqual(trip(db).where('m1'), { placed: [], unplaced: {} });
+  assert.deepEqual(tripPicks(db, 't1'), []);
+
+  setAnytimePortions(db, 't1', { ...mine, portions: 1 });
+  setMealPortions(db, 't1', { ...mine, ...at(THU, 'dinner'), portions: 2 });
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${THU} dinner ${mushrooms} 2`],
+    unplaced: { [mushrooms]: 1 }
+  });
+
+  setMealPortions(db, 't1', { ...mine, ...at(THU, 'dinner'), portions: 1 });
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${THU} dinner ${mushrooms} 1`],
+    unplaced: { [mushrooms]: 1 }
+  });
+
+  setAnytimePortions(db, 't1', { ...mine, portions: 0 });
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${THU} dinner ${mushrooms} 1`],
+    unplaced: {}
+  });
+});
+
+test('Food to buy can be placed in meals while keeping a fixed shopping amount, unlike Just buy', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Snacks' });
+  const chips = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'food',
+    title: 'Chips',
+    portions: 2,
+    unit: 'pack'
+  });
+  const paper = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'other',
+    title: 'Toilet paper',
+    portions: 4,
+    unit: 'roll'
+  });
+  assert.equal(isPlaceable('food'), true);
+  assert.equal(isEaten('food'), false);
+  assert.equal(isPlaceable('other'), false);
+
+  setMealPortions(db, 't1', { item_id: chips, member_id: 'm1', ...at(THU, 'snacks'), portions: 1 });
+  setMealPortions(db, 't1', { item_id: chips, member_id: 'm2', ...at(THU, 'snacks'), portions: 1 });
+  assert.equal(tripPicks(db, 't1').filter((p) => p.item_id === chips).length, 2);
+
+  const lists = tripLists(db, 't1').shoppingLists;
+  const rows = shoppingRows(lists, portionTotals(trip(db).food));
+  assert.equal(rows.find((row) => row.name === 'Chips')?.amount, '2 pack');
+  assert.equal(rows.find((row) => row.name === 'Toilet paper')?.amount, '4 roll');
+  assert.ok(paper);
+});
+
+test('food images normalize to transparent WebP, persist on items, and report cleanup IDs on delete', async () => {
+  const png = await sharp({
+    create: {
+      width: 320,
+      height: 320,
+      channels: 4,
+      background: { r: 220, g: 80, b: 40, alpha: 0.5 }
+    }
+  })
+    .png()
+    .toBuffer();
+  const webp = await prepareFoodImage(png);
+  const meta = await sharp(webp).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.width, 256);
+  assert.equal(meta.hasAlpha, true);
+  await assert.rejects(() => prepareFoodImage(Buffer.from('not an image')), /valid/);
+
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Salads' });
+  const salad = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'meal',
+    title: 'Crab salad',
+    unit: ''
+  });
+  assert.equal(setShoppingItemImage(db, 't1', salad, 'img-1'), '');
+  assert.equal(tripLists(db, 't1').shoppingLists[0].items[0].image, '/trip/t1/food-image/img-1');
+  assert.equal(setShoppingItemImage(db, 't1', salad, 'img-2'), 'img-1');
+  assert.equal(deleteShoppingItem(db, 't1', salad), 'img-2');
+
+  const second = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'meal',
+    title: 'Shuba',
+    unit: ''
+  });
+  setShoppingItemImage(db, 't1', second, 'img-3');
+  assert.deepEqual(deleteShoppingList(db, 't1', list), ['img-3']);
 });

@@ -1,27 +1,30 @@
 <script lang="ts">
-  import { Plus } from '@lucide/svelte';
+  import { Check, Plus } from '@lucide/svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
+  import { formatCount, isEaten, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
 
   let {
     plan,
     spot,
-    look,
+    actor,
     onNew,
     onClose
   }: {
     plan: FoodPlan;
-    /** The meal to add food to. */
-    spot: MealSpot | null;
-    look: string | null;
-    onNew: (spot: MealSpot) => void;
+    /** The meal to add food to, 'anytime', or null when closed. */
+    spot: MealSpot | 'anytime' | null;
+    actor: string | null;
+    onNew: (spot: MealSpot | 'anytime') => void;
     onClose: () => void;
   } = $props();
 
+  const place = $derived(spot && spot !== 'anytime' ? spot : null);
+
   const title = $derived.by(() => {
     if (!spot) return '';
+    if (spot === 'anytime') return 'Anytime';
     const day = new Date(`${spot.day}T12:00:00`).toLocaleDateString('en-GB', {
       weekday: 'short',
       day: 'numeric',
@@ -29,82 +32,84 @@
     });
     return `${day}, ${MEALS.find((meal) => meal.key === spot.meal)!.title.toLowerCase()}`;
   });
+
   const foods = $derived.by(() => {
-    if (!look) return [];
-    const drinks = spot?.meal === 'drinks';
+    if (!actor || !spot) return [];
+    const snacksFirst = spot === 'anytime' || place?.meal === 'snacks';
+    const drinksFirst = place?.meal === 'drinks';
+    const rank = (kind: string) => {
+      if (drinksFirst) return kind === 'drink' ? 0 : 1;
+      if (snacksFirst) return kind === 'snack' || kind === 'food' ? 0 : 1;
+      return kind === 'meal' ? 0 : 1;
+    };
     return [...plan.items.values()]
       .filter((item) => isPlaceable(item.kind))
       .map((item) => ({
         id: item.id,
         title: item.title,
         emoji: item.emoji,
-        fits: (item.kind === 'drink') === drinks,
-        picked: plan.portionsOf(look, item.id),
-        free: plan.freeOf(look, item.id)
+        image: item.image ?? '',
+        kind: item.kind,
+        here: plan.cellPortions(actor, item.id, place),
+        rank: rank(item.kind)
       }))
-      .sort((a, b) => Number(b.fits) - Number(a.fits));
+      .sort((a, b) => a.rank - b.rank);
   });
-  const free = $derived(foods.filter((food) => food.free > 0));
-  const fresh = $derived(foods.filter((food) => food.picked <= 0));
-  const placed = $derived(foods.filter((food) => food.picked > 0 && food.free <= 0));
 
-  function add(itemId: string) {
-    if (!spot || !look) return;
-    plan.move(look, itemId, { to: spot, pick: true });
+  const inHere = $derived(foods.filter((food) => food.here > 0));
+  const choices = $derived(foods.filter((food) => food.here <= 0));
+
+  function add(itemId: string, kind: (typeof foods)[number]['kind'], current: number) {
+    if (!spot || !actor) return;
+    const next = isEaten(kind) ? current + 1 : 1;
+    plan.setCellPortion(actor, itemId, place, next);
     onClose();
   }
 </script>
 
 {#snippet choice(food: (typeof foods)[number])}
-  <button type="button" class="food" onclick={() => add(food.id)}>
-    <span><FoodPicture emoji={food.emoji} title={food.title} /></span><b>{food.title}</b>
-    <em>{food.free > 1 ? formatCount(food.free) : ''}</em><Plus size={17} />
+  <button type="button" class="food" onclick={() => add(food.id, food.kind, food.here)}>
+    <span><FoodPicture emoji={food.emoji} image={food.image} title={food.title} /></span><b
+      >{food.title}</b
+    >
+    <em>{food.here > 0 && isEaten(food.kind) ? `×${formatCount(food.here)}` : ''}</em>
+    {#if food.here > 0 && !isEaten(food.kind)}<Check size={17} />{:else}<Plus size={17} />{/if}
   </button>
 {/snippet}
 
 <Modal open={Boolean(spot)} {title} {onClose} width="min(calc(100vw - 24px), 640px)">
   {#snippet headerExtra()}
-    {#if look && look !== plan.me}<span class="who">{plan.nameOf(look)}</span>{/if}
+    {#if actor && actor !== plan.me}<span class="who">{plan.nameOf(actor)}</span>{/if}
   {/snippet}
   <button type="button" class="btn soft" onclick={() => spot && onNew(spot)}
     ><Plus size={16} />Something new</button
   >
-  {#if free.length}
-    <section class="free" aria-label="Still to place">
-      <h3>Still to place</h3>
+  {#if inHere.length}
+    <section class="here" aria-label="Already here">
+      <h3>Already here</h3>
       <div>
-        {#each free as food (food.id)}{@render choice(food)}{/each}
+        {#each inHere as food (food.id)}{@render choice(food)}{/each}
       </div>
     </section>
   {/if}
-  {#if fresh.length}
-    <section aria-label="Not picked yet">
-      <h3>Not picked yet</h3>
+  {#if choices.length}
+    <section aria-label="Add food">
+      <h3>{inHere.length ? 'Other food' : 'Food'}</h3>
       <div>
-        {#each fresh as food (food.id)}{@render choice(food)}{/each}
+        {#each choices as food (food.id)}{@render choice(food)}{/each}
       </div>
     </section>
   {/if}
-  {#if placed.length}
-    <section class="placed" aria-label="All placed">
-      <h3>All placed</h3>
-      <div>
-        {#each placed as food (food.id)}
-          <p class="food">
-            <span><FoodPicture emoji={food.emoji} title={food.title} /></span><b>{food.title}</b>
-          </p>
-        {/each}
-      </div>
-    </section>
+  {#if place}
+    <button
+      type="button"
+      class="text-btn danger off"
+      onclick={() => {
+        plan.setMeal(place, false);
+        onClose();
+      }}>Remove this meal for everyone</button
+    >
   {/if}
-  <button
-    type="button"
-    class="text-btn danger off"
-    onclick={() => {
-      if (spot) plan.setMeal(spot, false);
-      onClose();
-    }}>Remove this meal for everyone</button
-  >
 </Modal>
 
 <style>
@@ -153,6 +158,7 @@
   .food em {
     font-style: normal;
     font-weight: 700;
+    color: var(--ink-2);
   }
 
   .food :global(svg) {
@@ -163,34 +169,8 @@
     text-decoration: underline;
   }
 
-  .free h3 {
+  .here h3 {
     color: var(--link);
-  }
-
-  .free > div {
-    gap: 6px 12px;
-  }
-
-  .free .food {
-    padding: 0 12px;
-    border: 1.5px dashed var(--link);
-    border-radius: 14px;
-    background: var(--pill-0-bg);
-  }
-
-  .free .food :global(svg) {
-    color: var(--link);
-  }
-
-  .placed .food > span {
-    filter: grayscale(1);
-    opacity: 0.5;
-  }
-
-  .placed .food b {
-    font-weight: 500;
-    color: var(--ink-3);
-    text-decoration: line-through;
   }
 
   .off {

@@ -27,6 +27,7 @@ import {
   removeReceiptFiles
 } from '#lib/server/receipts.ts';
 import { removePlacePhotoFiles } from '#lib/server/place-photos.ts';
+import { removeFoodImageFiles } from '#lib/server/food-images.ts';
 import { googlePhotos } from '#lib/server/google-photos.ts';
 import { amountInput, convertInput, exchangeRates } from '#lib/server/exchange-rates.ts';
 import {
@@ -54,8 +55,10 @@ import {
   parsePortionCount,
   parseSlotDay,
   placeFood,
+  setAnytimePortions,
   setFoodPick,
   setMeal,
+  setMealPortions,
   updateConsumptionEntryNote
 } from '#lib/server/consumption.ts';
 import {
@@ -161,12 +164,17 @@ export const actions: Actions = {
             id: string;
           }[]
         ).map((p) => p.id);
+        const foodImageIds = (
+          db
+            .prepare("SELECT image FROM shopping_items WHERE trip_id=? AND image!=''")
+            .all(s.trip_id) as { image: string }[]
+        ).map((row) => row.image);
         db.prepare('DELETE FROM payments WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM expenses WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM receipt_drafts WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM receipts WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM trips WHERE id=?').run(s.trip_id);
-        return { receiptIds, photoIds };
+        return { receiptIds, photoIds, foodImageIds };
       }
       if (trip.owner_id === s.user.id)
         db.prepare('UPDATE trips SET owner_id=? WHERE id=?').run(nextOwner.user_id, s.trip_id);
@@ -209,10 +217,11 @@ export const actions: Actions = {
           }
         }
       }
-      return { receiptIds: [] as string[], photoIds: [] as string[] };
+      return { receiptIds: [] as string[], photoIds: [] as string[], foodImageIds: [] as string[] };
     })();
     if (cleanup.receiptIds.length) await removeReceiptFiles(cleanup.receiptIds);
     if (cleanup.photoIds.length) await removePlacePhotoFiles(cleanup.photoIds);
+    if (cleanup.foodImageIds.length) await removeFoodImageFiles(cleanup.foodImageIds);
     redirect(303, '/');
   }),
   logout: (event) => {
@@ -511,9 +520,10 @@ export const actions: Actions = {
     });
     return { success: true, id: listId };
   }),
-  deleteShoppingList: wrap((event, f) => {
+  deleteShoppingList: wrap(async (event, f) => {
     const s = requireSession(event);
-    deleteShoppingList(db, s.trip_id, text(f, 'id'));
+    const removed = deleteShoppingList(db, s.trip_id, text(f, 'id'));
+    if (removed.length) await removeFoodImageFiles(removed);
   }),
   reorderShoppingLists: wrap((event, f) => {
     const s = requireSession(event);
@@ -600,6 +610,28 @@ export const actions: Actions = {
       pick: f.get('pick') === 'true'
     });
   }),
+  setMealPortions: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
+    if (!memberId) error(403, 'Join this trip first.');
+    setMealPortions(db, s.trip_id, {
+      item_id: text(f, 'item_id'),
+      member_id: memberId,
+      day: parseSlotDay(f.get('day')),
+      meal: parseMeal(f.get('meal')),
+      portions: parsePortionCount(f.get('portions'))
+    });
+  }),
+  setAnytimePortions: wrap((event, f) => {
+    const s = requireSession(event);
+    const memberId = String(f.get('member_id') || '').trim() || s.member_id;
+    if (!memberId) error(403, 'Join this trip first.');
+    setAnytimePortions(db, s.trip_id, {
+      item_id: text(f, 'item_id'),
+      member_id: memberId,
+      portions: parsePortionCount(f.get('portions'))
+    });
+  }),
   setMeal: wrap((event, f) => {
     const s = requireSession(event);
     setMeal(db, s.trip_id, {
@@ -617,9 +649,10 @@ export const actions: Actions = {
       member_id: s.member_id
     });
   }),
-  deleteShoppingItem: wrap((event, f) => {
+  deleteShoppingItem: wrap(async (event, f) => {
     const s = requireSession(event);
-    deleteShoppingItem(db, s.trip_id, text(f, 'id'));
+    const removed = deleteShoppingItem(db, s.trip_id, text(f, 'id'));
+    if (removed) await removeFoodImageFiles([removed]);
   }),
   bringItem: wrap((event, f) => {
     const s = requireSession(event);

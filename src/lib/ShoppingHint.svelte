@@ -20,13 +20,20 @@
     {@const more = uses.length - SHOWN}
     <div class="dishes" class:one={uses.length === 1}>
       {#each uses.slice(0, SHOWN) as use (`${use.itemId} ${use.subId}`)}
+        {@const item = plan.items.get(use.itemId)}
         <div class="dish">
           <i aria-hidden="true"
-            ><FoodPicture emoji={plan.items.get(use.itemId)?.emoji ?? ''} title={use.title} /></i
+            ><FoodPicture
+              emoji={item?.emoji ?? ''}
+              image={item?.image ?? ''}
+              title={use.title}
+            /></i
           >
           <b lang={lang(use.title)}>{use.title}</b>
           <span
-            >{#if isPicked(use.itemId)}<PortionsOf {use} />{:else}{KIND_TITLES.other}{/if}</span
+            >{#if isPicked(use.itemId)}<PortionsOf {use} />{:else}{KIND_TITLES[
+                item?.kind ?? 'other'
+              ]}{/if}</span
           >
           <strong>{use.amount}</strong>
         </div>

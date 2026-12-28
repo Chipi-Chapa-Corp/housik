@@ -25,12 +25,14 @@
   import type { ShoppingItem } from '#lib/types.ts';
 
   let {
+    tripId,
     plan,
     item,
     url,
     onCopyUrl,
     onClose
   }: {
+    tripId: string;
     plan: FoodPlan;
     item: ShoppingItem;
     url: string;
@@ -50,7 +52,51 @@
   );
   let batchPortions = $state(4);
   let confirming = $state(false);
+  let uploadingImage = $state(false);
+  let imageError = $state('');
   let list = $state<HTMLElement | null>(null);
+
+  async function uploadImage(file: File) {
+    uploadingImage = true;
+    imageError = '';
+    try {
+      const body = new FormData();
+      body.set('file', file);
+      const response = await fetch(`/trip/${tripId}/food-item/${itemId}/image`, {
+        method: 'POST',
+        body
+      });
+      const payload = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!response.ok || !payload.url) {
+        imageError = payload.error || 'Could not save the image.';
+        return;
+      }
+      plan.setItemImage(itemId, payload.url);
+    } catch {
+      imageError = 'Could not save the image.';
+    } finally {
+      uploadingImage = false;
+    }
+  }
+
+  async function removeImage() {
+    uploadingImage = true;
+    imageError = '';
+    try {
+      const response = await fetch(`/trip/${tripId}/food-item/${itemId}/image`, {
+        method: 'DELETE'
+      });
+      if (!response.ok) {
+        imageError = 'Could not remove the image.';
+        return;
+      }
+      plan.setItemImage(itemId, '');
+    } catch {
+      imageError = 'Could not remove the image.';
+    } finally {
+      uploadingImage = false;
+    }
+  }
 
   const total = $derived(
     roundPortions(
@@ -129,8 +175,12 @@
   <div class="top">
     <EmojiButton
       emoji={item.emoji}
+      image={item.image}
       name={item.title}
+      uploading={uploadingImage}
       onChange={(emoji) => plan.saveItem(itemId, { emoji })}
+      onUploadImage={uploadImage}
+      onRemoveImage={removeImage}
     />
     <label class="name"
       >Name<input
@@ -164,6 +214,7 @@
     >
   </div>
 
+  {#if imageError}<p class="form-error" role="alert">{imageError}</p>{/if}
   <div class="select-label kind">
     <span aria-hidden="true">Type</span>
     <KindSelect kind={item.kind} onChange={(kind) => plan.saveItem(itemId, { kind })} />
