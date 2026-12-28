@@ -548,6 +548,19 @@ export function reorderTripRows(
   })();
 }
 
+export function reorderShoppingLists(db: Database.Database, tripId: string, listIds: string[]) {
+  const current = db
+    .prepare('SELECT id FROM shopping_lists WHERE trip_id=? ORDER BY position ASC, rowid ASC')
+    .all(tripId) as { id: string }[];
+  reorderTripRows(
+    db,
+    'shopping_lists',
+    tripId,
+    current.map((list) => list.id),
+    listIds
+  );
+}
+
 export function deleteShoppingList(db: Database.Database, tripId: string, listId: string) {
   db.prepare('DELETE FROM shopping_lists WHERE id=? AND trip_id=?').run(listId, tripId);
 }

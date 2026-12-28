@@ -42,6 +42,7 @@ import {
   parseReorderIds,
   parseShoppingSubItems,
   reorderBringItems,
+  reorderShoppingLists,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
@@ -514,6 +515,10 @@ export const actions: Actions = {
   deleteShoppingList: wrap((event, f) => {
     const s = requireSession(event);
     deleteShoppingList(db, s.trip_id, text(f, 'id'));
+  }),
+  reorderShoppingLists: wrap((event, f) => {
+    const s = requireSession(event);
+    reorderShoppingLists(db, s.trip_id, parseReorderIds(f.get('ids')));
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);

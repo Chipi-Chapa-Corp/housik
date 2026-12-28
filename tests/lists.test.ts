@@ -13,6 +13,7 @@ import {
   parseReorderIds,
   parseShoppingSubItems,
   reorderBringItems,
+  reorderShoppingLists,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
@@ -516,6 +517,21 @@ test('reordering bring items persists order', () => {
   );
   assert.deepEqual(parseReorderIds(JSON.stringify([b1, b1, b2])), [b1, b2]);
   assert.throws(() => parseReorderIds('not-json'), /Invalid order/);
+});
+
+test('lists can be put in another order', () => {
+  const db = createDb();
+  const salads = saveShoppingList(db, 't1', { name: 'Salads' });
+  const hot = saveShoppingList(db, 't1', { name: 'Hot food' });
+  const other = saveShoppingList(db, 't2', { name: 'Groceries' });
+  const order = () => tripLists(db, 't1').shoppingLists.map((list) => list.id);
+
+  reorderShoppingLists(db, 't1', [hot, other, salads]);
+  assert.deepEqual(order(), [hot, salads]);
+  // A list someone added meanwhile stays, after the others.
+  const sweets = saveShoppingList(db, 't1', { name: 'Sweets' });
+  reorderShoppingLists(db, 't1', [salads, hot]);
+  assert.deepEqual(order(), [salads, hot, sweets]);
 });
 
 test('lists from before they had an order keep the one they were made in', () => {

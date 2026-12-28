@@ -374,6 +374,16 @@ export class FoodPlan {
     void this.#save('deleteShoppingList', { id: listId });
   }
 
+  /** Puts a list at another place among the lists. */
+  moveList(listId: string, to: number) {
+    const from = this.lists.findIndex((list) => list.id === listId);
+    if (from < 0 || to < 0 || to >= this.lists.length || to === from) return;
+    const lists = [...this.lists];
+    lists.splice(to, 0, ...lists.splice(from, 1));
+    this.lists = lists;
+    void this.#save('reorderShoppingLists', { ids: JSON.stringify(lists.map((list) => list.id)) });
+  }
+
   crossOff(row: ShoppingRow, state: ShoppingRow['state']) {
     const whole = new Set(row.uses.filter((use) => !use.subId).map((use) => use.itemId));
     const parts = new Set(row.uses.flatMap((use) => (use.subId ? [use.subId] : [])));

@@ -588,6 +588,90 @@ test('dragging food scrolls the page only at the edge of the window', async ({ b
   }
 });
 
+test('lists can be moved with the mouse, by touch and with arrow keys', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true
+  });
+  const page = await context.newPage();
+  const order = () =>
+    page
+      .locator('[data-food-list]')
+      .evaluateAll((lists) => lists.map((list) => list.getAttribute('aria-label')));
+  const handle = (name: string) => page.getByRole('button', { name: `Move ${name}`, exact: true });
+  /** Away from the bars at the top and bottom of the window. */
+  const center = (name: string) =>
+    handle(name).evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const middle = async (name: string) => {
+    const box = (await handle(name).boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  try {
+    await loginWithTelegram(page, 'Mika', { telegramId: '710000024' });
+    await createFixtureTrip(page, { people: true });
+    await selectTripTab(page, 'Lists');
+    await addList(page, 'Salads', 'Meals');
+    await expect(handle('Salads')).toHaveCount(0);
+    await addList(page, 'Hot food', 'Meals');
+    await addList(page, 'Sweets', 'Snacks');
+    for (const title of ['Greek', 'Caesar', 'Olivier']) {
+      await addFood(page, 'Salads', title);
+      await done(page);
+    }
+    expect(await order()).toEqual(['Salads', 'Hot food', 'Sweets']);
+
+    // While one is held, the lists close to their names and it stays under the pointer.
+    await center('Hot food');
+    const [x, y] = await middle('Hot food');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 8);
+    await expect(tile(page, 'Greek')).toBeHidden();
+    expect(Math.abs((await middle('Hot food'))[1] - (y - 8))).toBeLessThan(2);
+    await page.mouse.move(x, (await middle('Salads'))[1] - 4, { steps: 6 });
+    await Promise.all([saved(page, 'reorderShoppingLists'), page.mouse.up()]);
+    await expect(tile(page, 'Greek')).toBeVisible();
+    expect(await order()).toEqual(['Hot food', 'Salads', 'Sweets']);
+    await expect(handle('Hot food')).toBeInViewport();
+
+    // Escape leaves them as they were.
+    await center('Sweets');
+    const [sweetsX, sweetsY] = await middle('Sweets');
+    await page.mouse.move(sweetsX, sweetsY);
+    await page.mouse.down();
+    await page.mouse.move(sweetsX, sweetsY - 110, { steps: 6 });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(tile(page, 'Greek')).toBeVisible();
+    expect(await order()).toEqual(['Hot food', 'Salads', 'Sweets']);
+
+    const touch = await context.newCDPSession(page);
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', atY = 0) =>
+      touch.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y: atY }]
+      });
+    const [, from] = await middle('Hot food');
+    await send('touchStart', from);
+    for (let step = 1; step <= 12; step++) await send('touchMove', from + step * 12);
+    await Promise.all([saved(page, 'reorderShoppingLists'), send('touchEnd')]);
+    expect(await order()).toEqual(['Salads', 'Sweets', 'Hot food']);
+
+    await handle('Hot food').focus();
+    await Promise.all([saved(page, 'reorderShoppingLists'), page.keyboard.press('ArrowUp')]);
+    await expect(handle('Hot food')).toBeFocused();
+    expect(await order()).toEqual(['Salads', 'Hot food', 'Sweets']);
+    expect(await fits(page)).toBe(true);
+
+    await page.reload();
+    await selectTripTab(page, 'Lists');
+    await expect(handle('Sweets')).toBeVisible();
+    expect(await order()).toEqual(['Salads', 'Hot food', 'Sweets']);
+  } finally {
+    await context.close();
+  }
+});
+
 test('things to bring can be added, claimed, assigned and packed', async ({ page, browser }) => {
   await loginWithTelegram(page, 'Mika', { telegramId: '710000003' });
   const { path } = await createFixtureTrip(page, { people: false });
