@@ -1,54 +1,33 @@
 <script lang="ts">
-  import { CircleQuestionMark } from '@lucide/svelte';
   import FoodPlate from '#lib/FoodPlate.svelte';
-  import Modal from '#lib/Modal.svelte';
+  import HintButton from '#lib/HintButton.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import { gramUnit, portionSizes } from '#lib/food.ts';
 
   let { plan }: { plan: FoodPlan } = $props();
 
   const SHOWN = 4;
-  let open = $state(false);
   const sizes = $derived(portionSizes(plan.lists, plan.totals));
   const grams = $derived(gramUnit(plan.names));
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
 </script>
 
-<button
-  type="button"
-  class="icon-btn"
-  aria-label="What is a portion?"
-  aria-haspopup="dialog"
-  onclick={() => (open = true)}><CircleQuestionMark size={20} /></button
->
-<!-- Escape closes only this, not the window it opened from. -->
-<span
-  role="presentation"
-  onkeydown={(event) => {
-    if (event.key === 'Escape') event.stopPropagation();
-  }}
->
-  <Modal bind:open title="One portion" width="min(calc(100vw - 24px), 440px)">
-    <ul>
-      {#each sizes as { size, title, weight, dishes } (size)}
-        {@const names = dishes.slice(0, SHOWN).map((item) => item.title)}
-        <li>
-          <FoodPlate {size} />
-          <div><b>{title}</b><span>{weight} {grams}</span></div>
-          <p lang={lang(names.join())}>
-            {names.join(', ')}{#if dishes.length > SHOWN}&nbsp;+{dishes.length - SHOWN}{/if}
-          </p>
-        </li>
-      {/each}
-    </ul>
-  </Modal>
-</span>
+<HintButton label="What is a portion?" title="One portion">
+  <ul>
+    {#each sizes as { size, title, weight, dishes } (size)}
+      {@const names = dishes.slice(0, SHOWN).map((item) => item.title)}
+      <li>
+        <FoodPlate {size} />
+        <div><b>{title}</b><span>{weight} {grams}</span></div>
+        <p lang={lang(names.join())}>
+          {names.join(', ')}{#if dishes.length > SHOWN}&nbsp;+{dishes.length - SHOWN}{/if}
+        </p>
+      </li>
+    {/each}
+  </ul>
+</HintButton>
 
 <style>
-  span[role='presentation'] {
-    display: contents;
-  }
-
   ul {
     margin: 0;
     padding: 0;

@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { tripDays } from '../src/lib/dates.ts';
 import {
   everyonesFood,
+  exampleRow,
   EMOJI_CHOICES,
   emojisIn,
   foodLetters,
@@ -408,6 +409,63 @@ test('the shopping list has one row per ingredient', () => {
   assert.deepEqual([row('молоко').state, row('молоко').by], ['open', []]);
   crossOff(db, 't1', { item_ids: [bread], sub_ids: [], state: 'bought', member_id: 'm1' });
   assert.equal(row('хлеб').state, 'bought');
+});
+
+test('a row shows the exact sum it is rounded up from', () => {
+  const db = createDb();
+  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const dish = (
+    title: string,
+    serves: number,
+    portions: number,
+    subs: [string, number, string][]
+  ) => {
+    const id = saveShoppingItem(db, 't1', { list_id: main, title, unit: '', serves });
+    const rows = subs.map(([title, amount, unit]) => ({ title, amount, unit }));
+    saveShoppingSubItems(db, 't1', id, rows);
+    setFoodPick(db, 't1', { item_id: id, member_id: 'm1', portions });
+  };
+  dish('Salad', 1, 8, [
+    ['Potatoes', 60, 'g'],
+    ['Eggs', 0.125, 'pcs'],
+    ['Dill', 1, 'to taste']
+  ]);
+  dish('Pancakes', 3, 10, [
+    ['potatoes', 0.6, 'kg'],
+    ['Eggs', 1, 'pcs'],
+    ['dill', 1, 'to taste']
+  ]);
+  const { lists, food } = trip(db);
+  const rows = shoppingRows(lists, portionTotals(food));
+  const potatoes = rows.find((row) => row.name === 'Potatoes')!;
+  assert.deepEqual([potatoes.sum, potatoes.amount], ['2.48 kg', '2.5 kg']);
+  assert.deepEqual(
+    potatoes.uses.map(({ portions, each, amount }) => [portions, each, amount]),
+    [
+      [8, '60 g', '480 g'],
+      [10, '200 g', '2 kg']
+    ]
+  );
+  const eggs = rows.find((row) => row.name === 'Eggs')!;
+  assert.deepEqual([eggs.sum, eggs.amount], ['4.33 pcs', '4.4 pcs']);
+  assert.deepEqual(
+    eggs.uses.map(({ each, amount }) => [each, amount]),
+    [
+      ['0.125 pcs', '1 pcs'],
+      ['0.333 pcs', '3.33 pcs']
+    ]
+  );
+
+  // The example needs dishes that people picked, and amounts.
+  assert.equal(exampleRow(rows, () => true)?.uses.length, 2);
+  assert.equal(
+    exampleRow([rows.find((row) => row.name === 'Dill')!], () => true),
+    null
+  );
+  assert.equal(
+    exampleRow(rows, () => false),
+    null
+  );
 });
 
 test('spellings of one unit add up and the text people wrote stays', () => {

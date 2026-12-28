@@ -520,14 +520,25 @@ function withoutDust(amount: number): number {
   return Math.abs(amount - round) <= round * 0.002 ? round : amount;
 }
 
-/** Amounts per unit as one text, with grams and litres rounded to something you can buy. */
-export function formatAmounts(amounts: Amounts): string {
+/** An amount to check a sum with, where a third of an egg must not look like a whole one. */
+const formatExact = (amount: number) =>
+  amount < 1 ? String(roundPortions(amount)) : formatCount(amount);
+
+/**
+ * Amounts per unit as one text, with grams and litres rounded up to something you can buy unless
+ * they have to be exact.
+ */
+export function formatAmounts(amounts: Amounts, exactly = false): string {
   return [...amounts]
     .filter(([, { amount }]) => amount > 0)
     .map(([key, { unit, amount: exact }]) => {
       const amount = withoutDust(exact);
       if (isVagueUnit(unit)) return unit;
       const big = BIG_UNITS[key];
+      if (exactly) {
+        if (big && amount >= 1000) return `${formatExact(amount / 1000)} ${big}`;
+        return [formatExact(amount), big ? key : unit].join(' ').trim();
+      }
       if (big && amount >= 1000) return `${formatCount(Math.ceil(amount / 50 - 1e-9) / 20)} ${big}`;
       if (big) return `${formatCount(Math.ceil(amount - 1e-9))} ${key}`;
       return `${formatCount(Math.ceil(amount * 10 - 1e-9) / 10)}${unit ? ` ${unit}` : ''}`;
@@ -535,10 +546,10 @@ export function formatAmounts(amounts: Amounts): string {
     .join(' + ');
 }
 
-export function formatAmount(amount: number, unit: string): string {
+export function formatAmount(amount: number, unit: string, exactly = false): string {
   const amounts: Amounts = new Map();
   addAmount(amounts, amount, unit);
-  return formatAmounts(amounts);
+  return formatAmounts(amounts, exactly);
 }
 
 /** The first spelling someone used is the one that shows. */
@@ -557,14 +568,17 @@ export type ShoppingUse = {
   subId: string | null;
   title: string;
   portions: number;
-  /** How much one portion takes. */
+  /** How much one portion takes. Like the amount, it isn't rounded up. */
   each: string;
   amount: string;
 };
 export type ShoppingRow = {
   key: string;
   name: string;
+  /** Rounded up to something you can buy. */
   amount: string;
+  /** What the uses add up to before that. */
+  sum: string;
   state: 'open' | 'bought' | 'skipped';
   /** Who crossed it off. */
   by: string[];
@@ -689,8 +703,8 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
           title: item.title,
           portions,
           raw: one * portions,
-          each: formatAmount(one, part.unit),
-          amount: formatAmount(one * portions, part.unit)
+          each: formatAmount(one, part.unit, true),
+          amount: formatAmount(one * portions, part.unit, true)
         });
     }
   }
@@ -702,6 +716,7 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
       key,
       name: parts[0].name,
       amount: formatAmounts(amounts),
+      sum: formatAmounts(amounts, true),
       state: !crossed ? 'open' : parts.some((part) => part.bought) ? 'bought' : 'skipped',
       by: crossed ? [...new Set(parts.flatMap((part) => (part.by ? [part.by] : [])))] : [],
       uses: parts.map(({ itemId, subId, title, portions, each, amount }) => ({
@@ -715,4 +730,23 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
     } satisfies ShoppingRow;
   });
   return rows.sort((a, b) => byName.compare(a.key, b.key));
+}
+
+/** The row that shows best how the list is made: something that several dishes need. */
+export function exampleRow(
+  rows: ShoppingRow[],
+  isPicked: (itemId: string) => boolean
+): ShoppingRow | null {
+  const score = ({ uses, amount }: ShoppingRow) =>
+    (uses.length > 1 ? 4 : 0) + (amount.includes(' + ') ? 0 : 2) + (uses.length === 2 ? 1 : 0);
+  return (
+    rows
+      .filter(
+        ({ uses }) =>
+          uses.some(({ itemId }) => isPicked(itemId)) &&
+          // "To taste" adds up to nothing.
+          uses.every(({ amount }) => /^\d/.test(amount))
+      )
+      .sort((a, b) => score(b) - score(a))[0] ?? null
+  );
 }

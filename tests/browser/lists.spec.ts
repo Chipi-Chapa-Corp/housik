@@ -157,9 +157,18 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     const row = guest.locator('.line', { hasText: 'Milk' });
     await expect(row).toHaveCount(1);
     await expect(row.locator('.amount')).toHaveText('1 kg + 1');
+    await guest.getByRole('button', { name: 'How is this list made?' }).click();
+    await expect(guest.locator('dialog[open]')).toContainText(
+      /Pancakes.*4\s+portions × 250 g.*1 kg.*Just buy.*Milk.*1 kg \+ 1/s
+    );
+    await guest.keyboard.press('Escape');
+    await expect(guest.locator('dialog[open]')).toHaveCount(0);
+    await expect(row).toContainText('Pancakes, Just buy');
     // Anywhere but the circle shows what it is for.
     await row.getByText('Milk', { exact: true }).first().click();
-    await expect(row.locator('.uses > div')).toHaveCount(2);
+    await expect(row.locator('.uses > div')).toHaveCount(3);
+    await expect(row.locator('.uses > div').first()).toContainText(/4\s+portions × 250 g/);
+    await expect(row.locator('.sum')).toContainText('Together');
     await expect(guest.locator('.line.bought')).toHaveCount(0);
     // It only comes from the lists.
     await expect(guest.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
@@ -168,7 +177,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await row.locator('.amount').click();
     await expect(row.locator('.uses')).toHaveCount(0);
     await row.getByText('Milk', { exact: true }).click();
-    await expect(row.locator('.uses > div')).toHaveCount(2);
+    await expect(row.locator('.uses > div')).toHaveCount(3);
     await expect(guest.locator('.line.bought', { hasText: 'Milk' })).toBeVisible();
 
     await page.reload();
