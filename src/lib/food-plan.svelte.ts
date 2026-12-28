@@ -8,12 +8,14 @@ import {
   MAX_PORTIONS,
   mealTable,
   moveOne,
+  ownNeeds,
   placedFood,
   portionTotals,
   roundPortions,
   shoppingRows,
   tripNeeds,
   trimPlaced,
+  USUAL_A_DAY,
   waitsForPick,
   type MealSpot,
   type PersonFood,
@@ -61,6 +63,8 @@ export class FoodPlan {
   lists = $state.raw<ShoppingList[]>([]);
   slots = $state.raw<ConsumptionSlot[]>([]);
   picks = $state.raw<FoodPick[]>([]);
+  /** Portions a day of the people who have their own number. */
+  #aDay = $state.raw(new Map<string, number>());
   error = $state('');
 
   #source: () => FoodSource;
@@ -90,7 +94,7 @@ export class FoodPlan {
   );
   kinds = $derived(new Map<string, FoodKind>([...this.items].map(([id, item]) => [id, item.kind])));
   table = $derived(mealTable(this.days, this.slots));
-  /** Portions one person needs for the whole trip. */
+  /** Portions one person needs for the whole trip, when they eat the usual number a day. */
   need = $derived(tripNeeds(this.table));
   food = $derived(
     everyonesFood(
@@ -119,11 +123,12 @@ export class FoodPlan {
 
   /** Shows what the server has, unless something here is still being saved. */
   sync() {
-    const { shoppingLists, consumptionSlots, foodPicks } = this.#source();
+    const { members, shoppingLists, consumptionSlots, foodPicks } = this.#source();
     if (this.#unsaved > 0 || this.#refresh !== undefined) return;
     this.lists = shoppingLists;
     this.slots = consumptionSlots;
     this.picks = foodPicks;
+    this.#aDay = new Map(members.flatMap(({ id, a_day }) => (a_day ? [[id, a_day] as const] : [])));
   }
 
   nameOf(memberId: string): string {
@@ -146,6 +151,16 @@ export class FoodPlan {
   /** Someone who still has to pick. Nothing is bought for them until then. */
   waits(memberId: string): boolean {
     return waitsForPick(memberId, this.lists, this.picks);
+  }
+
+  /** Meal portions someone eats on a day with all meals. */
+  aDayOf(memberId: string): number {
+    return this.#aDay.get(memberId) ?? USUAL_A_DAY;
+  }
+
+  /** Portions someone needs for the whole trip. */
+  needOf(memberId: string): number {
+    return ownNeeds(this.need, this.aDayOf(memberId));
   }
 
   /** Portions without a meal. */
@@ -186,6 +201,11 @@ export class FoodPlan {
       member_id: memberId,
       portions: String(picked)
     });
+  }
+
+  setADay(memberId: string, portions: number) {
+    this.#aDay = new Map(this.#aDay).set(memberId, portions);
+    void this.#save('portionsADay', { member_id: memberId, portions: String(portions) });
   }
 
   #writePick(memberId: string, itemId: string, portions: number) {

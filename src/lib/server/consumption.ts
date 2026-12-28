@@ -9,6 +9,7 @@ import {
   parseMeal,
   roundPortions,
   type Meal,
+  USUAL_A_DAY,
   type MealKey
 } from '#lib/food.ts';
 import type {
@@ -71,6 +72,10 @@ CREATE TABLE IF NOT EXISTS food_picks (
  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
  portions REAL NOT NULL CHECK(portions > 0),
  PRIMARY KEY(item_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS food_a_day (
+ member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+ portions REAL NOT NULL CHECK(portions > 0)
 );
 `);
   // Portions used to exist only inside a meal, so what someone put into meals is what they picked.
@@ -354,6 +359,24 @@ export function setFoodPick(
     trimPlaced(db, input.item_id, input.member_id);
   })();
   return { item_id: input.item_id, member_id: input.member_id, portions };
+}
+
+/** Meal portions someone eats on a day with all meals. The usual number isn't stored. */
+export function setPortionsADay(
+  db: Database.Database,
+  tripId: string,
+  input: { member_id: string; portions: number }
+) {
+  assertMember(db, tripId, input.member_id);
+  const portions = parsePortionCount(input.portions);
+  if (portions <= 0) throw new Error('Enter more than zero portions a day.');
+  if (portions === USUAL_A_DAY)
+    db.prepare('DELETE FROM food_a_day WHERE member_id=?').run(input.member_id);
+  else
+    db.prepare(
+      `INSERT INTO food_a_day(member_id,portions) VALUES(?,?)
+       ON CONFLICT(member_id) DO UPDATE SET portions=excluded.portions`
+    ).run(input.member_id, portions);
 }
 
 export type MealRef = { day: string; meal: MealKey };

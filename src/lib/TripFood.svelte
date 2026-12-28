@@ -6,6 +6,7 @@
   import FoodDish from '#lib/FoodDish.svelte';
   import FoodListPanel from '#lib/FoodListPanel.svelte';
   import FoodMeal from '#lib/FoodMeal.svelte';
+  import FoodPerson from '#lib/FoodPerson.svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import FoodShopping from '#lib/FoodShopping.svelte';
   import FoodTable from '#lib/FoodTable.svelte';
@@ -17,8 +18,8 @@
     formatCount,
     isEaten,
     judge,
+    judgeGroup,
     mealPortions,
-    TOO_MUCH,
     type MealSpot,
     type Verdict
   } from '#lib/food.ts';
@@ -43,6 +44,7 @@
 
   type Panel =
     | { kind: 'day'; day: string }
+    | { kind: 'person'; memberId: string }
     | { kind: 'meal'; spot: MealSpot }
     | { kind: 'list'; listId: string }
     | { kind: 'add'; listId: string; spot: MealSpot | null };
@@ -82,17 +84,18 @@
   });
   const verdicts = $derived(
     new Map(
-      plan.food.map((food) => [food.memberId, judge(mealPortions(food, plan.kinds), plan.need)])
+      plan.food.map((food) => [
+        food.memberId,
+        judge(mealPortions(food, plan.kinds), plan.needOf(food.memberId))
+      ])
     )
   );
-  const group = $derived.by(() => {
-    const need = plan.need * plan.members.length;
-    return judge(
+  const group = $derived(
+    judgeGroup(
       plan.food.reduce((sum, food) => sum + mealPortions(food, plan.kinds), 0),
-      need,
-      Math.floor(plan.need * TOO_MUCH) * plan.members.length
-    );
-  });
+      plan.members.map((member) => plan.needOf(member.id))
+    )
+  );
   const picking = $derived(
     new Set(plan.picks.filter((pick) => pick.portions > 0).map((pick) => pick.member_id))
   );
@@ -295,7 +298,17 @@
           </div>
           <div class="scale">
             <span style:left="25%">Too little</span>
-            <b style:left="50%">{formatCount(status.need)}</b>
+            {#if looked}
+              <button
+                type="button"
+                style:left="50%"
+                aria-label={`${formatCount(status.need)}, change how much ${looked.id === plan.me ? 'you eat' : `${plan.nameOf(looked.id)} eats`}`}
+                onclick={() => (panel = { kind: 'person', memberId: looked.id })}
+                ><Pencil size={13} />{formatCount(status.need)}</button
+              >
+            {:else}
+              <b style:left="50%">{formatCount(status.need)}</b>
+            {/if}
             <span style:left={`${(50 + status.maxAt) / 2}%`}>Enough</span>
             <b style:left={`${status.maxAt}%`}>{formatCount(status.max)}</b>
             <span style:left={`${(100 + status.maxAt) / 2}%`}>Too much</span>
@@ -419,6 +432,11 @@
 {/if}
 
 <FoodDay {plan} day={panel?.kind === 'day' ? panel.day : null} onClose={() => (panel = null)} />
+<FoodPerson
+  {plan}
+  memberId={panel?.kind === 'person' ? panel.memberId : null}
+  onClose={() => (panel = null)}
+/>
 <FoodMeal
   {plan}
   {look}
@@ -677,7 +695,28 @@
     transform: translateX(-50%);
   }
 
-  .scale b,
+  /* The number is in the middle of the mark, and easy to hit. */
+  .scale button {
+    top: -12px;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 12px;
+    line-height: 20px;
+  }
+
+  .scale button > :global(svg) {
+    position: absolute;
+    left: 1px;
+    top: 50%;
+    translate: 0 -50%;
+    color: var(--ink-3);
+  }
+
+  .scale button:hover > :global(svg) {
+    color: var(--ink);
+  }
+
+  .scale :is(b, button),
   .low .scale span:first-child,
   .ok .scale span:nth-of-type(2),
   .high .scale span:last-child {

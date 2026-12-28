@@ -209,12 +209,33 @@ export function tripNeeds(table: { on: boolean; needs: number }[][]): number {
   return roundPortions(table.flat().reduce((sum, meal) => sum + (meal.on ? meal.needs : 0), 0));
 }
 
+/** Meal portions a person eats on a day with all meals, unless they set their own number. */
+export const USUAL_A_DAY = ALL_MEALS.reduce((sum, meal) => sum + meal.needs, 0);
+
+/** Someone who eats half as much a day as is usual needs half of every meal. */
+export function shareOf(aDay: number | null | undefined): number {
+  return aDay ? aDay / USUAL_A_DAY : 1;
+}
+
+/** What one person needs of `need` portions, in whole portions when the number is their own. */
+export function ownNeeds(need: number, aDay: number | null | undefined): number {
+  const share = shareOf(aDay);
+  return share === 1 || need <= 0 ? need : Math.max(1, Math.round(need * share));
+}
+
 export type Verdict = {
   state: 'none' | 'low' | 'ok' | 'high';
   picked: number;
   need: number;
   max: number;
 };
+
+/** Whether a whole group has enough, when everyone in it needs a number of their own. */
+export function judgeGroup(picked: number, needs: number[]): Verdict {
+  const sum = (numbers: number[]) =>
+    roundPortions(numbers.reduce((total, number) => total + number, 0));
+  return judge(picked, sum(needs), sum(needs.map((need) => Math.floor(need * TOO_MUCH))));
+}
 
 export function judge(picked: number, need: number, max = Math.floor(need * TOO_MUCH)): Verdict {
   const state = picked <= 0 ? 'none' : picked < need ? 'low' : picked > max ? 'high' : 'ok';

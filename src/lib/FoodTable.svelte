@@ -8,6 +8,8 @@
     formatCount,
     judge,
     MEALS,
+    roundPortions,
+    shareOf,
     TOO_MUCH,
     type Meal,
     type MealKey,
@@ -85,7 +87,9 @@
         0
       );
       const each = meals.reduce((sum, meal) => sum + (meal.on ? meal.needs : 0), 0);
-      const need = each * people.length;
+      const need = roundPortions(
+        each * people.reduce((sum, { memberId }) => sum + shareOf(plan.aDayOf(memberId)), 0)
+      );
       // One portion here or there is nothing to worry about when it's for the whole group.
       const least = look ? 1 : people.length + 1;
       const short = Math.floor(need - picked + 0.01);

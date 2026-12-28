@@ -28,6 +28,7 @@ import {
   parseFoodKind,
   parseMeal,
   placedFood,
+  ownNeeds,
   plateOf,
   portionTotals,
   roundPortions,
@@ -1074,7 +1075,7 @@ function loadTripSnapshot(db: Database.Database, tripId: string) {
   if (!trip) throw new Error('Trip not found.');
   const members = db
     .prepare(
-      'SELECT id,trip_id,name,username,color,user_id FROM members WHERE trip_id=? ORDER BY rowid'
+      'SELECT m.id,m.trip_id,m.name,m.username,m.color,m.user_id,d.portions AS a_day FROM members m LEFT JOIN food_a_day d ON d.member_id=m.id WHERE m.trip_id=? ORDER BY m.rowid'
     )
     .all(tripId) as (Member & { user_id: string | null })[];
   const tags = (
@@ -1492,13 +1493,15 @@ const ENOUGH_FOOD = {
 
 function formatPersonFood(plan: FoodPlan, member: Member, currentMemberId: string | null) {
   const person = plan.people.get(member.id)!;
-  const { state, picked } = judge(mealPortions(person, plan.kinds), plan.need);
+  const need = ownNeeds(plan.need, member.a_day);
+  const { state, picked } = judge(mealPortions(person, plan.kinds), need);
   return {
     member_id: member.id,
     name: member.name,
     is_current_user: member.id === currentMemberId,
     meal_portions: picked,
     state: ENOUGH_FOOD[state],
+    ...(member.a_day ? { portions_a_day: member.a_day, meal_portions_needed: need } : {}),
     ...(person.portions.size ? {} : { has_picked: false })
   };
 }

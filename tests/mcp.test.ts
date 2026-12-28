@@ -839,6 +839,16 @@ test('food tools follow the rules of the Food page', async () => {
     assert.equal((await call('get_food_plan', { summaryOnly: true })).people[0].food, undefined);
     assert.match((await call('get_food_plan', { day: '2026-01-01' })).error, /day of the trip/);
 
+    // Someone who eats less has enough with less.
+    db.prepare(
+      "INSERT INTO food_a_day(member_id,portions) SELECT id,0.5 FROM members WHERE name='Zhenya'"
+    ).run();
+    const [light] = (await call('get_food_plan', { memberId: 'm2' })).people;
+    assert.deepEqual(
+      [light.portions_a_day, light.meal_portions_needed, light.meal_portions, light.state],
+      [0.5, 2, 2, 'enough']
+    );
+
     // A meal nobody has makes the trip need less, and its food waits for another meal.
     const off = await call('set_meal', { day: '2026-12-10', meal: 'dinner', on: false });
     assert.deepEqual([off.on, off.meal_portions_needed_each], [false, 14]);

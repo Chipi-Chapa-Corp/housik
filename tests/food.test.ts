@@ -9,6 +9,7 @@ import {
   emojisIn,
   foodLetters,
   judge,
+  judgeGroup,
   mealFor,
   mealPortions,
   mealTable,
@@ -16,11 +17,13 @@ import {
   plateOf,
   placedFood,
   portionSizes,
+  ownNeeds,
   portionTotals,
   searchRows,
   shoppingRows,
   trimPlaced,
   tripNeeds,
+  USUAL_A_DAY,
   waitsForPick
 } from '../src/lib/food.ts';
 import {
@@ -36,6 +39,7 @@ import {
   forgetConsumptionMember,
   placeFood,
   setFoodPick,
+  setPortionsADay,
   setMeal,
   tripConsumption,
   tripPicks,
@@ -101,6 +105,39 @@ test('a trip needs the meals that are in its table', () => {
     [0, 16, 17, 25, 26].map((picked) => judge(picked, 17).state),
     ['none', 'low', 'ok', 'ok', 'high']
   );
+});
+
+test('people who eat less or more need another number of portions', () => {
+  const db = createDb();
+  const saved = () =>
+    db.prepare('SELECT member_id,portions FROM food_a_day ORDER BY member_id').raw().all();
+  setPortionsADay(db, 't1', { member_id: 'm1', portions: 2 });
+  setPortionsADay(db, 't1', { member_id: 'm2', portions: 2.5 });
+  setPortionsADay(db, 't1', { member_id: 'm1', portions: 3 });
+  assert.deepEqual(saved(), [
+    ['m1', 3],
+    ['m2', 2.5]
+  ]);
+  // The usual number is nobody's own.
+  setPortionsADay(db, 't1', { member_id: 'm1', portions: USUAL_A_DAY });
+  assert.deepEqual(saved(), [['m2', 2.5]]);
+  assert.throws(() => setPortionsADay(db, 't1', { member_id: 'm1', portions: 0 }), /more than/);
+  assert.throws(() => setPortionsADay(db, 't1', { member_id: 'no', portions: 2 }), /on this trip/);
+  db.prepare('DELETE FROM members WHERE id=?').run('m2');
+  assert.deepEqual(saved(), []);
+
+  assert.equal(USUAL_A_DAY, 4);
+  // Four full days, and breakfast on the last one.
+  assert.deepEqual(
+    [undefined, null, 4, 3, 2, 1, 0.1, 6].map((aDay) => ownNeeds(17, aDay)),
+    [17, 17, 17, 13, 9, 4, 1, 26]
+  );
+  // The usual number changes nothing, not even parts of a portion.
+  assert.deepEqual([ownNeeds(16.5, 4), ownNeeds(0, 2)], [16.5, 0]);
+  const same = judgeGroup(60, [17, 17, 17]);
+  assert.deepEqual([same.state, same.need, same.max], ['ok', 51, 75]);
+  const lighter = judgeGroup(42, [17, 17, 9]);
+  assert.deepEqual([lighter.state, lighter.need, lighter.max], ['low', 43, 63]);
 });
 
 test('meals removed before this version stay removed, and snacks come with the rest', () => {
