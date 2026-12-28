@@ -119,7 +119,7 @@ Share the trip link or invite a person's name from People. Signed-in visitors wh
 
 Housik supports installation as a PWA with a home-screen icon and a standalone window. Serve it over HTTPS (localhost also works for development). On Android, use the browser menu's Install app or Add to Home screen action. On iPhone, use Safari's Share → Add to Home Screen and enable Open as Web App when offered.
 
-The service worker caches only public app assets and an offline screen. Trip data, receipts, sign-in and payments require a connection; private pages are never cached and changes are not queued offline. Reconnecting and selecting Try again returns to the requested page. Updates activate after existing app windows close.
+The service worker caches only public app assets and an offline screen. Trip data, receipts, sign-in and payments require a connection; private pages are never cached and changes are not queued offline. Reconnecting and selecting Try again returns to the requested page. An open page loads itself again after a deploy, once someone returns to it or saves something and nothing is being typed, saved or open in a window.
 
 Icons are PNG exports of `static/favicon.svg`, with an opaque square background; the maskable variant adds padding around the house.
 
