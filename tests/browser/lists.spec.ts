@@ -432,7 +432,7 @@ test('what is just bought can be hidden, and the shopping list is searched', asy
     await done(page);
   }
   // There is nothing to hide yet.
-  await expect(filter).toHaveCount(0);
+  await expect(filter.getByRole('button')).toHaveText(['Liked', 'Not liked']);
   await addFood(page, 'Party', 'Napkins', 'Just buy');
   await done(page);
   await addList(page, 'Home');
@@ -488,6 +488,31 @@ test('what is just bought can be hidden, and the shopping list is searched', asy
   await expect(tiles).toHaveCount(6);
   await expect(names).toHaveText(['Party', 'Home', 'Sweets']);
   await expect(page.getByRole('button', { name: 'Move Party', exact: true })).toBeVisible();
+
+  // Liked is what the chosen person wants, picked or with a thumb.
+  await show('Liked');
+  await expect(tiles).toHaveText(['Olivier', 'Crisps']);
+  await show('Not liked');
+  await expect(tiles).toHaveText(['Cola', 'Napkins', 'Bin bags', 'Candles']);
+  // A thumb doesn't take the item away under the finger, only the next choice does.
+  await Promise.all([
+    saved(page, 'foodPick'),
+    page.getByRole('button', { name: 'You: want Napkins' }).click()
+  ]);
+  await expect(tiles).toHaveText(['Cola', 'Napkins', 'Bin bags', 'Candles']);
+  await show('Food to pick');
+  await expect(tiles).toHaveText(['Cola']);
+  await show('Liked');
+  await expect(tiles).toHaveText(['Olivier', 'Crisps']);
+  await show('Food to pick');
+  await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Napkins']);
+  const whose = page.getByRole('group', { name: 'Whose food' });
+  await whose.getByRole('button', { name: 'Jamie' }).click();
+  await expect(page.getByText('Nothing here')).toBeVisible();
+  await whose.getByRole('button', { name: 'Everyone' }).click();
+  await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Napkins']);
+  await show('Liked');
+  await expect(tiles).toHaveCount(6);
 });
 
 test('picking for one person changes nobody else', async ({ page }) => {

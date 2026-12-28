@@ -22,7 +22,6 @@
     type MealSpot
   } from '#lib/food.ts';
   import { ListDrag } from '#lib/list-drag.svelte.ts';
-  import { slidePill } from '#lib/slide-pill.ts';
   import { buildTripUrl, type TripRouteState } from '#lib/trip-url.ts';
   import type { FoodKind, ShoppingItem } from '#lib/types.ts';
 
@@ -115,13 +114,39 @@
   const canFilter = $derived(
     hasFood && [...plan.items.values()].some((item) => !isEaten(item.kind))
   );
+  /** What the chosen person wants, or anyone when the page is about everyone. */
+  function isLiked(itemId: string): boolean {
+    const wantedBy = plan.wantedBy(itemId);
+    return look ? wantedBy.has(look) : wantedBy.size > 0;
+  }
+  let likes = $state<'all' | 'liked' | 'not-liked'>('all');
+  /** Shown since the filter was chosen. A tap on a thumb doesn't take it away under the finger. */
+  let kept = $state.raw(new Set<string>());
+  const likesMatch = (itemId: string) => likes === 'all' || isLiked(itemId) === (likes === 'liked');
+
+  function keepMatches() {
+    kept = new Set([...plan.items.keys()].filter(likesMatch));
+  }
+  function filterLikes(next: 'liked' | 'not-liked') {
+    likes = likes === next ? 'all' : next;
+    keepMatches();
+  }
+  function lookAt(memberId: string | null) {
+    look = memberId;
+    keepMatches();
+  }
+  function showAll() {
+    foodOnly = false;
+    likes = 'all';
+  }
+
+  const shows = (item: ShoppingItem) =>
+    (!foodOnly || !canFilter || isEaten(item.kind)) && (kept.has(item.id) || likesMatch(item.id));
   /** A list with nothing in it stays, so that food can be added to it. */
   const lists = $derived(
-    foodOnly && canFilter
-      ? plan.lists
-          .map((list) => ({ ...list, items: list.items.filter((item) => isEaten(item.kind)) }))
-          .filter((list, index) => list.items.length || !plan.lists[index].items.length)
-      : plan.lists
+    plan.lists
+      .map((list) => ({ ...list, items: list.items.filter(shows) }))
+      .filter((list, index) => list.items.length || !plan.lists[index].items.length)
   );
 
   /** Who the thumbs on the page are for. */
@@ -166,6 +191,7 @@
     const id = await plan.addItem(input, look, spot ?? undefined);
     if (!id) return false;
     if (!isEaten(input.kind)) foodOnly = false;
+    kept = new Set([...kept, id]);
     showItem(id);
     return true;
   }
@@ -180,7 +206,7 @@
     if (listId === handledList) return;
     handledList = listId;
     if (!listId || route.item) return;
-    if (untrack(() => !lists.some((list) => list.id === listId))) foodOnly = false;
+    if (untrack(() => !lists.some((list) => list.id === listId))) showAll();
     highlighted = listId;
     setTimeout(() => (highlighted = ''), 2400);
     void tick().then(() =>
@@ -208,7 +234,7 @@
     class:on={look === memberId}
     aria-pressed={look === memberId}
     title={member?.name}
-    onclick={() => (look = memberId)}
+    onclick={() => lookAt(memberId)}
   >
     <span class="face">
       {#if member}<MemberAvatar {member} />{:else}<span class="all"><Users size={20} /></span>{/if}
@@ -265,17 +291,23 @@
     </section>
   {/if}
 
-  {#if canFilter}
-    <div class="filters" role="group" aria-label="Show" use:slidePill={foodOnly}>
-      {#each [[false, 'All'], [true, 'Food to pick']] as const as [only, label] (label)}
-        <button
-          type="button"
-          class:active={foodOnly === only}
-          aria-pressed={foodOnly === only}
-          onclick={() => (foodOnly = only)}>{label}</button
+  {#if plan.items.size}
+    <div class="show" role="group" aria-label="Show">
+      {#if canFilter}
+        <button type="button" aria-pressed={foodOnly} onclick={() => (foodOnly = !foodOnly)}
+          >Food to pick</button
         >
-      {/each}
+      {/if}
+      <button type="button" aria-pressed={likes === 'liked'} onclick={() => filterLikes('liked')}
+        >Liked</button
+      >
+      <button
+        type="button"
+        aria-pressed={likes === 'not-liked'}
+        onclick={() => filterLikes('not-liked')}>Not liked</button
+      >
     </div>
+    {#if !lists.some((list) => list.items.length)}<p>Nothing here</p>{/if}
   {/if}
 
   {#if lists.length}
@@ -577,8 +609,30 @@
     color: var(--ink-3);
   }
 
-  .filters {
-    align-self: flex-start;
+  .show {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .show button {
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 99px;
+    background: var(--surface-sub);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .show button:hover {
+    color: var(--ink);
+  }
+
+  .show button[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--link) 12%, var(--surface));
+    box-shadow: inset 0 0 0 2px var(--link);
+    color: var(--ink);
   }
 
   .lists {
