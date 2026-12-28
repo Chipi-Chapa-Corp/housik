@@ -648,13 +648,21 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await tile(page, 'Stew').click();
     await expect(plate('Big')).toHaveAttribute('aria-pressed', 'true');
 
-    // Tapping it again goes back to the recipe.
+    // Tapping any size again leaves nothing chosen, whatever the recipe says.
+    const chosen = dish.locator('.plates [aria-pressed="true"]');
     await Promise.all([saved(page, 'shoppingItem'), plate('Big').click()]);
-    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'true');
-    // Whatever the recipe says, a dish can have no size.
-    await Promise.all([saved(page, 'shoppingItem'), plate('No size').click()]);
-    await expect(plate('No size')).toHaveAttribute('aria-pressed', 'true');
-    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'false');
+    await expect(chosen).toHaveCount(0);
+    for (const size of ['Normal', 'No size']) {
+      await Promise.all([saved(page, 'shoppingItem'), plate(size).click()]);
+      await expect(chosen).toHaveCount(1);
+      await expect(plate(size)).toHaveAttribute('aria-pressed', 'true');
+      await Promise.all([saved(page, 'shoppingItem'), plate(size).click()]);
+      await expect(chosen).toHaveCount(0);
+    }
+    await page.reload();
+    await page.locator('html[data-hydrated=true]').waitFor();
+    await expect(dish.getByText('One portion is')).toBeVisible();
+    await expect(chosen).toHaveCount(0);
     await done(page);
 
     await addFood(page, 'Drinks', 'Juice', 'Drink');
@@ -676,7 +684,20 @@ test('a dish says how big its portion is', async ({ browser }) => {
       page.locator('dialog[open]').getByRole('listitem').filter({ hasText: name });
     await expect(size('Normal')).toContainText('Stew');
     await expect(size('Big')).toContainText('Pie');
+    await expect(size('No size yet')).toHaveCount(0);
     await expect(page.locator('dialog[open]')).not.toContainText('Juice');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    // What people picked weighs as much as its sizes say, until one of them is missing.
+    const weight = page.locator('.weight');
+    await expect(weight).toHaveText(/^≈ [\d.]+ k?g · [\d,]+–[\d,]+ kcal$/);
+    await addFood(page, 'Hot food', 'Risotto');
+    await done(page);
+    await expect(weight).toHaveText(/^≈ [\d.]+ k?g\+ · [\d,]+–[\d,]+\+ kcal$/);
+    await page.getByRole('button', { name: 'What is a portion?' }).click();
+    await expect(size('No size yet')).toContainText('Risotto');
+    await expect(page.locator('dialog[open]')).toContainText('only a rough guide');
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
 

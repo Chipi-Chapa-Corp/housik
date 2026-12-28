@@ -87,6 +87,8 @@ export type ShoppingSubItem = {
 };
 /** `none` is for food whose portion is hard to describe. */
 export type PlateSize = 'none' | 'bite' | 'small' | 'normal' | 'big';
+/** What is saved: empty goes by the recipe, and `unset` has no size whatever the recipe says. */
+export type SavedPlate = PlateSize | 'unset' | '';
 export type ShoppingItem = {
   id: string;
   list_id: string;
@@ -98,8 +100,8 @@ export type ShoppingItem = {
   owner_id: string | null;
   kind: FoodKind;
   emoji: string;
-  /** How big one portion is, or empty when nobody has said. */
-  plate: PlateSize | '';
+  /** How big one portion is. */
+  plate: SavedPlate;
   /** Ingredients are for this many portions. */
   serves: number;
   /** Measured in something that may feed several people, and nobody has said how many. */

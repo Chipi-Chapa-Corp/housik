@@ -19,6 +19,7 @@
     MAX_PORTIONS,
     PLATES,
     plateOf,
+    tapPlate,
     roundPortions
   } from '#lib/food.ts';
   import type { ShoppingItem } from '#lib/types.ts';
@@ -176,7 +177,7 @@
           <button
             type="button"
             aria-pressed={plate === size}
-            onclick={() => plan.saveItem(itemId, { plate: item.plate === size ? '' : size })}
+            onclick={() => plan.saveItem(itemId, { plate: tapPlate(item, size) })}
             ><FoodPlate {size} /><b>{title}</b><span
               >{weight ? `${weight} ${grams}` : 'hard to say'}</span
             ></button

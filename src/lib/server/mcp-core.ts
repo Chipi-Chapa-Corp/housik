@@ -263,9 +263,9 @@ const ITEM_PROPERTIES = {
   },
   plate: {
     type: 'string',
-    enum: ['', 'bite', 'small', 'normal', 'big', 'none'],
+    enum: ['', 'bite', 'small', 'normal', 'big', 'none', 'unset'],
     description:
-      'How big one portion of a meal or a snack is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to clear it.'
+      'How big one portion of a meal or a snack is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to go by the recipe again, or unset to leave it without a size whatever the recipe says.'
   },
   serves: {
     type: 'number',

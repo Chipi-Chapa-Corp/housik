@@ -3,6 +3,7 @@ import type {
   FoodKind,
   FoodPick,
   PlateSize,
+  SavedPlate,
   ShoppingItem,
   ShoppingList
 } from './types.ts';
@@ -596,18 +597,27 @@ export function perPortion(item: ShoppingItem, amount: number): number {
 
 // ---- How big a portion is ----------------------------------------------------------------------
 
-/** `upTo` is the most grams one portion of this size has. A recipe never gets `none`. */
-export const PLATES: { size: PlateSize; title: string; weight: string; upTo: number }[] = [
-  { size: 'bite', title: 'Bite', weight: 'up to 75', upTo: 75 },
-  { size: 'small', title: 'Small', weight: '≈ 100', upTo: 150 },
-  { size: 'normal', title: 'Normal', weight: '≈ 200', upTo: 299 },
-  { size: 'big', title: 'Big', weight: '300+', upTo: Infinity },
-  { size: 'none', title: 'No size', weight: '', upTo: Infinity }
+/**
+ * `upTo` is the most grams one portion of this size has, and `about` what it usually has. A recipe
+ * never gets `none`.
+ */
+export const PLATES: {
+  size: PlateSize;
+  title: string;
+  weight: string;
+  upTo: number;
+  about: number;
+}[] = [
+  { size: 'bite', title: 'Bite', weight: 'up to 75', upTo: 75, about: 50 },
+  { size: 'small', title: 'Small', weight: '≈ 100', upTo: 150, about: 100 },
+  { size: 'normal', title: 'Normal', weight: '≈ 200', upTo: 299, about: 200 },
+  { size: 'big', title: 'Big', weight: '300+', upTo: Infinity, about: 300 },
+  { size: 'none', title: 'No size', weight: '', upTo: Infinity, about: 0 }
 ];
 
-export function parsePlate(value: unknown): PlateSize | '' {
+export function parsePlate(value: unknown): SavedPlate {
   const text = String(value ?? '').trim();
-  if (!text) return '';
+  if (text === '' || text === 'unset') return text;
   const plate = PLATES.find(({ size }) => size === text);
   if (!plate) throw new Error('Choose how big a portion is.');
   return plate.size;
@@ -617,12 +627,10 @@ export function parsePlate(value: unknown): PlateSize | '' {
 export const hasPlate = (kind: FoodKind) => isEaten(kind) && kind !== 'drink';
 
 /**
- * The size someone chose, or the one the recipe adds up to. A piece or a pack can weigh anything,
- * so with one of those only a recipe that is already big without it has a size of its own.
+ * What the recipe of one portion weighs. A piece or a pack can weigh anything, so with one of
+ * those it is only the least it can be, and not `sure`.
  */
-export function plateOf(item: ShoppingItem): PlateSize | '' {
-  if (!hasPlate(item.kind)) return '';
-  if (item.plate || item.batch) return item.plate;
+function weigh(item: ShoppingItem): { grams: number; sure: boolean } {
   const parts = item.sub_items.length
     ? item.sub_items.map(({ amount, unit }) => ({ amount: perPortion(item, amount), unit }))
     : [{ amount: item.portion_size, unit: item.unit }];
@@ -634,9 +642,79 @@ export function plateOf(item: ShoppingItem): PlateSize | '' {
     if (known && known.unit in BIG_UNITS) grams += amount * known.factor;
     else sure = false;
   }
-  if (grams <= 0) return '';
+  return { grams, sure };
+}
+
+/** The size of a recipe. One that isn't sure only has a size when it is already big. */
+function recipePlate(item: ShoppingItem): PlateSize | '' {
+  const { grams, sure } = weigh(item);
+  if (item.batch || grams <= 0) return '';
   const { size } = PLATES.find(({ upTo }) => Math.round(grams) <= upTo)!;
   return sure || size === 'big' ? size : '';
+}
+
+/** The size someone chose, or the one the recipe adds up to unless someone took it away. */
+export function plateOf(item: ShoppingItem): PlateSize | '' {
+  if (!hasPlate(item.kind) || item.plate === 'unset') return '';
+  return item.plate || recipePlate(item);
+}
+
+/** What to save after a tap on a size. A tap on the chosen one takes it away. */
+export function tapPlate(item: ShoppingItem, size: PlateSize): SavedPlate {
+  const recipe = recipePlate(item);
+  if (plateOf(item) === size) return recipe ? 'unset' : '';
+  return size === recipe ? '' : size;
+}
+
+/**
+ * About how many grams one portion has, or null when nobody has said how big it is. The recipe
+ * knows better than the size, unless someone chose another size for it.
+ */
+export function portionGrams(item: ShoppingItem): number | null {
+  const plate = plateOf(item);
+  if (!plate) return null;
+  if (plate === recipePlate(item)) return weigh(item).grams;
+  return PLATES.find(({ size }) => size === plate)!.about;
+}
+
+/** Grams of the meals someone picked. `more` when some of them have no size to count. */
+export function mealGrams(
+  portions: Map<string, number>,
+  items: Map<string, ShoppingItem>
+): { grams: number; more: boolean } {
+  let grams = 0;
+  let more = false;
+  for (const [itemId, count] of portions) {
+    const item = items.get(itemId);
+    if (item?.kind !== 'meal' || count <= 0) continue;
+    const each = portionGrams(item);
+    if (each === null) more = true;
+    else grams += each * count;
+  }
+  return { grams, more };
+}
+
+/**
+ * Calories of 100 g. Soup has fewer and pelmeni have more, but several meals together are nearly
+ * always in between.
+ */
+export const MEAL_KCAL = { low: 100, high: 250 };
+
+/** Two digits are enough for something this rough. */
+const roughly = (value: number) => {
+  const step = 10 ** Math.max(1, Math.floor(Math.log10(value)) - 1);
+  return (Math.round(value / step) * step).toLocaleString('en');
+};
+
+/** Such as "≈ 2.4 kg · 2,400–6,000 kcal", or nothing when no meal has a size. */
+export function describeMeals({ grams, more }: { grams: number; more: boolean }): string {
+  if (grams <= 0) return '';
+  const tens = Math.max(10, Math.round(grams / 10) * 10);
+  const plus = more ? '+' : '';
+  const weight = tens < 1000 ? `${tens} g` : `${Math.round(grams / 100) / 10} kg`;
+  const low = roughly((grams / 100) * MEAL_KCAL.low);
+  const high = roughly((grams / 100) * MEAL_KCAL.high);
+  return `≈ ${weight}${plus} · ${low}–${high}${plus} kcal`;
 }
 
 /** The sizes with the meals that have them, those people want most first. */
@@ -649,6 +727,16 @@ export function portionSizes(lists: ShoppingList[], totals: Map<string, number>)
     ...plate,
     dishes: meals.filter((item) => plateOf(item) === plate.size)
   }));
+}
+
+/** Meals people picked while nobody has said how big a portion is. */
+export function mealsWithoutSize(
+  lists: ShoppingList[],
+  totals: Map<string, number>
+): ShoppingItem[] {
+  return lists
+    .flatMap((list) => list.items)
+    .filter((item) => item.kind === 'meal' && !plateOf(item) && (totals.get(item.id) ?? 0) > 0);
 }
 
 // ---- Rows of the shopping list -----------------------------------------------------------------

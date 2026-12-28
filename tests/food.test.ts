@@ -4,16 +4,20 @@ import Database from 'better-sqlite3';
 import { tripDays } from '../src/lib/dates.ts';
 import {
   barScale,
+  describeMeals,
   everyonesFood,
   exampleRow,
   EMOJI_CHOICES,
   emojisIn,
   foodLetters,
   mealFor,
+  mealGrams,
   mealPortions,
+  mealsWithoutSize,
   mealTable,
   parseEmoji,
   plateOf,
+  tapPlate,
   placedFood,
   portionSizes,
   portionTotals,
@@ -40,7 +44,7 @@ import {
   tripPicks,
   type MealRef
 } from '../src/lib/server/consumption.ts';
-import type { FoodKind } from '../src/lib/types.ts';
+import type { FoodKind, PlateSize } from '../src/lib/types.ts';
 import { oldEntry, oldMeal } from './old-meals.ts';
 
 const DAYS = tripDays('2026-12-29', 5);
@@ -716,11 +720,85 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
   assert.equal(size(), '');
   save({ kind: 'meal', plate: '' });
   assert.equal(size(), 'big');
+  // A tap on the chosen size takes it away, also when only the recipe chose it.
+  const tap = (plate: PlateSize) => {
+    const dish = trip(db)
+      .lists.flatMap((list) => list.items)
+      .find((entry) => entry.id === item)!;
+    save({ plate: tapPlate(dish, plate) });
+    return size();
+  };
+  assert.equal(tap('big'), '');
+  assert.equal(recipe([700, 'г']), '');
+  assert.equal(tap('none'), 'none');
+  assert.equal(tap('none'), '');
+  assert.equal(tap('small'), 'small');
+  // Choosing what the recipe says follows the recipe again.
+  assert.equal(tap('big'), 'big');
+  assert.equal(recipe([300, 'г']), 'small');
+  assert.equal(recipe([600, 'г']), 'big');
   // The unit of the dish itself only counts when it has no ingredients.
   save({ unit: 'замес' });
   assert.equal(size(), 'big');
   recipe();
   assert.equal(size(), '');
+});
+
+test('picked meals have a weight and a rough range of calories', () => {
+  const db = createDb();
+  const list_id = saveShoppingList(db, 't1', { name: 'Main' });
+  const dish = (
+    title: string,
+    portions: number,
+    more: object = {},
+    recipe?: [number, string][]
+  ) => {
+    const item = saveShoppingItem(db, 't1', { list_id, title, unit: '', kind: 'meal', ...more });
+    const rows = (recipe ?? []).map(([amount, unit], i) => ({ title: `Part ${i}`, amount, unit }));
+    if (recipe) saveShoppingSubItems(db, 't1', item, rows);
+    setFoodPick(db, 't1', { item_id: item, member_id: 'm1', portions });
+    return item;
+  };
+  const weight = () => {
+    const { lists, food } = trip(db);
+    const items = lists.flatMap((list) => list.items).map((item) => [item.id, item] as const);
+    return mealGrams(portionTotals(food), new Map(items));
+  };
+  assert.deepEqual(weight(), { grams: 0, more: false });
+
+  // The recipe is for two people, and salt weighs nothing.
+  dish('Soup', 2, { serves: 2 }, [
+    [0.5, 'кг'],
+    [60, 'мл'],
+    [1, 'по вкусу']
+  ]);
+  assert.deepEqual(weight(), { grams: 560, more: false });
+  // A size stands for its usual weight, also when it isn't the one of the recipe.
+  dish('Salad', 1.5, { plate: 'small' });
+  dish('Stew', 1, { plate: 'normal' }, [[600, 'г']]);
+  assert.deepEqual(weight(), { grams: 910, more: false });
+  // Only meals count, like in the number of portions, and some have no size on purpose.
+  dish('Nuts', 3, { kind: 'snack', plate: 'bite' });
+  dish('Tea', 3, { kind: 'drink' });
+  dish('Bread', 2, { plate: 'none' });
+  assert.deepEqual(weight(), { grams: 910, more: false });
+  assert.deepEqual(mealsWithoutSize(trip(db).lists, portionTotals(trip(db).food)), []);
+  // Nobody knows what an egg weighs.
+  dish('Omelette', 1, {}, [
+    [3, 'шт'],
+    [50, 'мл']
+  ]);
+  assert.deepEqual(weight(), { grams: 910, more: true });
+  const { lists, food } = trip(db);
+  assert.deepEqual(
+    mealsWithoutSize(lists, portionTotals(food)).map(({ title }) => title),
+    ['Omelette']
+  );
+
+  assert.equal(describeMeals({ grams: 0, more: true }), '');
+  assert.equal(describeMeals({ grams: 912, more: false }), '≈ 910 g · 910–2,300 kcal');
+  assert.equal(describeMeals({ grams: 2380, more: false }), '≈ 2.4 kg · 2,400–6,000 kcal');
+  assert.equal(describeMeals({ grams: 18_000, more: true }), '≈ 18 kg+ · 18,000–45,000+ kcal');
 });
 
 test('an emoji in the name of an item becomes its picture', () => {
