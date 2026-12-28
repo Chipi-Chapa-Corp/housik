@@ -23,10 +23,7 @@
 </script>
 
 <Modal open={Boolean(day)} {title} {onClose} width="min(calc(100vw - 24px), 440px)">
-  <div class="heading">
-    <p>Meals for everyone</p>
-    {#if meals.some(counted)}<b>Portions<br />per person</b>{/if}
-  </div>
+  {#if meals.some(counted)}<p>Portions<br />per person</p>{/if}
   {#each meals as meal (meal.key)}
     {@const name = usual(meal.key).title}
     <div class="meal">
@@ -54,19 +51,11 @@
 </Modal>
 
 <style>
-  .heading {
-    display: flex;
-    align-items: end;
-    justify-content: space-between;
-    min-height: 40px;
-    margin: -14px 0 4px;
-    font-size: 0.9375rem;
-    color: var(--ink-3);
-  }
-
   /* As wide as the buttons and the number below it. */
-  .heading b {
+  p:not(.form-error) {
     width: 124px;
+    margin: -14px 0 4px auto;
+    font-size: 0.9375rem;
     font-weight: 650;
     line-height: 1.25;
     text-align: center;
@@ -77,11 +66,10 @@
     display: flex;
     align-items: center;
     min-height: 56px;
-    border-top: 1px solid var(--line);
   }
 
-  .heading + .meal {
-    border-top: 0;
+  .meal + .meal {
+    border-top: 1px solid var(--line);
   }
 
   [role='switch'] {
@@ -130,7 +118,7 @@
   }
 
   @media (min-width: 821px) {
-    .heading b {
+    p:not(.form-error) {
       width: 112px;
     }
   }
