@@ -23,6 +23,7 @@
     type Verdict
   } from '#lib/food.ts';
   import { ListDrag } from '#lib/list-drag.svelte.ts';
+  import { slidePill } from '#lib/slide-pill.ts';
   import { buildTripUrl, type TripRouteState } from '#lib/trip-url.ts';
   import type { FoodKind, ShoppingItem } from '#lib/types.ts';
 
@@ -134,6 +135,20 @@
 
   const hasFood = $derived([...plan.items.values()].some((item) => isEaten(item.kind)));
 
+  /** Only what people pick is on the page, without what is just bought. */
+  let foodOnly = $state(false);
+  const canFilter = $derived(
+    hasFood && [...plan.items.values()].some((item) => !isEaten(item.kind))
+  );
+  /** A list with nothing in it stays, so that food can be added to it. */
+  const lists = $derived(
+    foodOnly && canFilter
+      ? plan.lists
+          .map((list) => ({ ...list, items: list.items.filter((item) => isEaten(item.kind)) }))
+          .filter((list, index) => list.items.length || !plan.lists[index].items.length)
+      : plan.lists
+  );
+
   function tile(item: ShoppingItem) {
     const eaten = isEaten(item.kind);
     const count = !eaten
@@ -173,6 +188,7 @@
     const spot = panel?.kind === 'add' ? panel.spot : null;
     const id = await plan.addItem(input, look, spot ?? undefined);
     if (!id) return false;
+    if (!isEaten(input.kind)) foodOnly = false;
     showItem(id);
     return true;
   }
@@ -187,6 +203,7 @@
     if (listId === handledList) return;
     handledList = listId;
     if (!listId || route.item) return;
+    if (untrack(() => !lists.some((list) => list.id === listId))) foodOnly = false;
     highlighted = listId;
     setTimeout(() => (highlighted = ''), 2400);
     void tick().then(() =>
@@ -296,9 +313,22 @@
     </section>
   {/if}
 
-  {#if plan.lists.length}
+  {#if canFilter}
+    <div class="filters" role="group" aria-label="Show" use:slidePill={foodOnly}>
+      {#each [[false, 'All'], [true, 'Food to pick']] as const as [only, label] (label)}
+        <button
+          type="button"
+          class:active={foodOnly === only}
+          aria-pressed={foodOnly === only}
+          onclick={() => (foodOnly = only)}>{label}</button
+        >
+      {/each}
+    </div>
+  {/if}
+
+  {#if lists.length}
     <div class="lists" class:closed={drag.closed} style={drag.boxStyle} bind:this={drag.box}>
-      {#each plan.lists as list, index (list.id)}
+      {#each lists as list, index (list.id)}
         <section
           class="list"
           class:link-target={highlighted === list.id}
@@ -308,7 +338,7 @@
           aria-label={list.name}
         >
           <div class="list-name">
-            {#if plan.lists.length > 1}
+            {#if lists.length > 1 && lists.length === plan.lists.length}
               <button
                 type="button"
                 class="icon-btn grip"
@@ -653,6 +683,10 @@
   .high .scale span:last-child {
     font-weight: 700;
     color: var(--ink);
+  }
+
+  .filters {
+    align-self: flex-start;
   }
 
   .lists {

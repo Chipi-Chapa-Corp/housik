@@ -17,6 +17,7 @@ import {
   placedFood,
   portionSizes,
   portionTotals,
+  searchRows,
   shoppingRows,
   trimPlaced,
   tripNeeds,
@@ -406,6 +407,31 @@ test('something to buy with ingredients is bought as they are written', () => {
   assert.equal(item().sub_items[0].amount, 18);
 });
 
+test('the shopping list is searched by name, and by dish when nothing is called that', () => {
+  const db = createDb();
+  const list_id = saveShoppingList(db, 't1', { name: 'Party' });
+  const add = (title: string, ingredients: string[] = []) => {
+    const id = saveShoppingItem(db, 't1', { list_id, title, unit: '', kind: 'other', portions: 1 });
+    const parts = ingredients.map((name) => ({ title: name, amount: 1, unit: '' }));
+    if (parts.length) saveShoppingSubItems(db, 't1', id, parts);
+  };
+  add('Тёмный хлеб');
+  add('Хлебцы');
+  add('Чипсы', ['С паприкой', 'С солью']);
+  add('Солёная рыба', ['Рыба']);
+  const { lists, food } = trip(db);
+  const rows = shoppingRows(lists, portionTotals(food));
+  const found = (text: string) => searchRows(rows, text).map((row) => row.name);
+
+  assert.equal(found('  ').length, rows.length);
+  assert.deepEqual(found('ХЛЕБ'), ['Тёмный хлеб', 'Хлебцы']);
+  assert.deepEqual(found(' хлеб темн '), ['Тёмный хлеб']);
+  assert.deepEqual(found('чипсы'), ['С паприкой', 'С солью']);
+  assert.deepEqual(found('рыба'), ['Рыба']);
+  assert.deepEqual(found('соленая'), ['Рыба']);
+  assert.deepEqual(found('кофе'), []);
+});
+
 test('items get the kind their list had', () => {
   const db = createDb();
   const kinds: [name: string, isFood: number, kind: string, expected: string][] = [
@@ -773,7 +799,7 @@ test('food shows the emoji someone chose, or letters of its name', () => {
   assert.equal(shown(), '🍭');
 });
 
-test('the shopping list goes from A to Z, whatever was crossed off', () => {
+test('the shopping list goes from A to Z, with what was crossed off below', () => {
   const db = createDb();
   const list = saveShoppingList(db, 't1', { name: 'To buy' });
   const ids = ['хлеб', 'Milk', 'Ёлка', 'Арбуз', 'eggs', 'жир'].map((title) =>
@@ -783,7 +809,13 @@ test('the shopping list goes from A to Z, whatever was crossed off', () => {
     shoppingRows(tripLists(db, 't1').shoppingLists, new Map()).map((row) => row.name);
   const sorted = ['Арбуз', 'Ёлка', 'жир', 'хлеб', 'eggs', 'Milk'];
   assert.deepEqual(names(), sorted);
-  crossOff(db, 't1', { item_ids: [ids[3]], sub_ids: [], state: 'bought', member_id: 'm1' });
+  const cross = (index: number, state: 'open' | 'bought' | 'skipped') =>
+    crossOff(db, 't1', { item_ids: [ids[index]], sub_ids: [], state, member_id: 'm1' });
+  cross(0, 'skipped');
+  cross(3, 'bought');
+  assert.deepEqual(names(), ['Ёлка', 'жир', 'eggs', 'Milk', 'Арбуз', 'хлеб']);
+  cross(0, 'open');
+  cross(3, 'open');
   assert.deepEqual(names(), sorted);
 });
 

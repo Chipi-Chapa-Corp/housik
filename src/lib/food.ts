@@ -600,6 +600,20 @@ export type ShoppingRow = {
 /** Names are the same thing to buy when only their capitals differ. */
 const ingredientKey = (name: string) => name.trim().toLowerCase();
 
+const searchWords = (text: string) =>
+  text.toLowerCase().replaceAll('ё', 'е').split(/\s+/).filter(Boolean);
+
+/** Rows with all the words in their name. When there are none, what is bought for such food. */
+export function searchRows(rows: ShoppingRow[], text: string): ShoppingRow[] {
+  const words = searchWords(text);
+  const fits = (name: string) => {
+    const inName = searchWords(name).join(' ');
+    return words.every((word) => inName.includes(word));
+  };
+  const named = rows.filter((row) => fits(row.name));
+  return named.length ? named : rows.filter((row) => row.uses.some((use) => fits(use.title)));
+}
+
 export function perPortion(item: ShoppingItem, amount: number): number {
   return amount / (item.serves > 0 ? item.serves : 1);
 }
@@ -741,7 +755,11 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
       }))
     } satisfies ShoppingRow;
   });
-  return rows.sort((a, b) => byName.compare(a.key, b.key));
+  // What is crossed off goes below what is still to buy.
+  return rows.sort(
+    (a, b) =>
+      Number(a.state !== 'open') - Number(b.state !== 'open') || byName.compare(a.key, b.key)
+  );
 }
 
 /** The row that shows best how the list is made: something that several dishes need. */

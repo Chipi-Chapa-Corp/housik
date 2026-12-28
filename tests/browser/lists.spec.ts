@@ -371,6 +371,83 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   await expect(type).toHaveAccessibleName('Type: Meal');
 });
 
+test('what is just bought can be hidden, and the shopping list is searched', async ({ page }) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000031' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+  const filter = page.getByRole('group', { name: 'Show', exact: true });
+  const show = (name: string) => filter.getByRole('button', { name, exact: true }).click();
+  const names = page.locator('.list h3');
+  const tiles = page.locator('[data-food-id] .title');
+
+  await addList(page, 'Party');
+  for (const [title, kind] of [
+    ['Olivier', 'Meal'],
+    ['Crisps', 'Snack'],
+    ['Cola', 'Drink']
+  ]) {
+    await addFood(page, 'Party', title, kind);
+    await done(page);
+  }
+  // There is nothing to hide yet.
+  await expect(filter).toHaveCount(0);
+  await addFood(page, 'Party', 'Napkins', 'Just buy');
+  await done(page);
+  await addList(page, 'Home');
+  await addFood(page, 'Home', 'Bin bags', 'Just buy');
+  await done(page);
+  await addList(page, 'Sweets');
+  await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Cola', 'Napkins', 'Bin bags']);
+
+  // Food stays when nobody picked it, and an empty list stays to add food to it.
+  await tile(page, 'Cola').click();
+  await Promise.all([
+    saved(page, 'foodPick'),
+    page.getByRole('button', { name: 'You: one less' }).click()
+  ]);
+  await done(page);
+  await show('Food to pick');
+  await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Cola']);
+  await expect(names).toHaveText(['Party', 'Sweets']);
+  // Lists only move when all of them are there.
+  await expect(page.getByRole('button', { name: 'Move Party', exact: true })).toHaveCount(0);
+  expect(await fits(page)).toBe(true);
+
+  // The shopping list still has everything, and coming back keeps the choice.
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  // Something is found by its name, and is crossed off right there.
+  const line = page.locator('.line .name b');
+  const search = page.getByRole('textbox', { name: 'Search the shopping list' });
+  await expect(line).toHaveText(['Bin bags', 'Crisps', 'Napkins', 'Olivier']);
+  await search.fill('nap');
+  await expect(line).toHaveText(['Napkins']);
+  await Promise.all([
+    saved(page, 'crossOff'),
+    page.getByRole('button', { name: 'Napkins: bought' }).click()
+  ]);
+  await expect(page.getByText('3 left')).toBeVisible();
+  await search.fill('coffee');
+  await expect(page.getByText('Nothing found')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear the search' }).click();
+  await expect(search).toBeFocused();
+  // What is bought is at the bottom, until it's not.
+  await expect(line).toHaveText(['Bin bags', 'Crisps', 'Olivier', 'Napkins']);
+  await page.getByRole('button', { name: 'Bin bags: not needed' }).click();
+  await expect(line).toHaveText(['Crisps', 'Olivier', 'Bin bags', 'Napkins']);
+  await page.getByRole('button', { name: 'Napkins: bought' }).click();
+  await expect(line).toHaveText(['Crisps', 'Napkins', 'Olivier', 'Bin bags']);
+  expect(await fits(page)).toBe(true);
+  await page.getByRole('button', { name: 'Back to Lists' }).click();
+  await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Cola']);
+
+  // Something new is never hidden right away.
+  await addFood(page, 'Sweets', 'Candles', 'Just buy');
+  await done(page);
+  await expect(tiles).toHaveCount(6);
+  await expect(names).toHaveText(['Party', 'Home', 'Sweets']);
+  await expect(page.getByRole('button', { name: 'Move Party', exact: true })).toBeVisible();
+});
+
 test('picking for one person changes nobody else', async ({ page }) => {
   await loginWithTelegram(page, 'Mika', { telegramId: '710000026' });
   await createFixtureTrip(page, { people: true });

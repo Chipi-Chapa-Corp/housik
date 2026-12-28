@@ -601,7 +601,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_shopping_list',
     description:
-      'Get what to buy: one row per thing in alphabetical order, with the amounts of every dish that uses it added up for the portions people picked. Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
+      'Get what to buy: one row per thing in alphabetical order, what is still to buy first, with the amounts of every dish that uses it added up for the portions people picked. Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
     inputSchema: schema({
       state: {
         type: 'string',
