@@ -12,7 +12,6 @@ import {
   portionTotals,
   roundPortions,
   shoppingRows,
-  tripNeeds,
   trimPlaced,
   waitsForPick,
   type MealSpot,
@@ -90,8 +89,6 @@ export class FoodPlan {
   );
   kinds = $derived(new Map<string, FoodKind>([...this.items].map(([id, item]) => [id, item.kind])));
   table = $derived(mealTable(this.days, this.slots));
-  /** Portions one person needs for the whole trip. */
-  need = $derived(tripNeeds(this.table));
   food = $derived(
     everyonesFood(
       this.members.map((member) => member.id),
@@ -225,13 +222,9 @@ export class FoodPlan {
     });
   }
 
-  setMeal(spot: MealSpot, change: { on?: boolean; needs?: number }) {
-    this.slots = changeMeal(this.days, this.slots, { ...spot, ...change });
-    void this.#save('setMeal', {
-      ...spot,
-      ...(change.on !== undefined ? { on: String(change.on) } : {}),
-      ...(change.needs !== undefined ? { needs: String(change.needs) } : {})
-    });
+  setMeal(spot: MealSpot, on: boolean) {
+    this.slots = changeMeal(this.days, this.slots, { ...spot, on });
+    void this.#save('setMeal', { ...spot, on: String(on) });
   }
 
   saveNote(entryId: string, note: string) {

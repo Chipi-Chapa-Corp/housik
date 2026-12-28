@@ -101,7 +101,7 @@
     type="button"
     class="text-btn danger off"
     onclick={() => {
-      if (spot) plan.setMeal(spot, { on: false });
+      if (spot) plan.setMeal(spot, false);
       onClose();
     }}>Remove this meal for everyone</button
   >

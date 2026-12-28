@@ -605,8 +605,7 @@ export const actions: Actions = {
     setMeal(db, s.trip_id, {
       day: parseSlotDay(f.get('day')),
       meal: parseMeal(f.get('meal')),
-      ...(f.has('on') ? { on: f.get('on') === 'true' } : {}),
-      ...(f.has('needs') ? { needs: parsePortionCount(f.get('needs')) } : {})
+      on: f.get('on') === 'true'
     });
   }),
   crossOff: wrap((event, f) => {

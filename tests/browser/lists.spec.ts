@@ -130,15 +130,15 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(page.locator('.tray .chip i')).toHaveText('2');
     await expect(page.locator('.cell .chip')).toHaveCount(1);
 
-    // Turning a meal off for everyone changes what people need.
-    await expect(page.locator('.scale')).toContainText('16');
+    // A meal can be turned off for everyone. Nobody is told how much to pick.
     await page.getByRole('button', { name: /^Mon 23 Nov: change/ }).click();
     await Promise.all([
       saved(page, 'setMeal'),
       page.locator('dialog[open]').getByRole('switch', { name: 'Dinner' }).click()
     ]);
     await done(page);
-    await expect(page.locator('.scale')).toContainText('14');
+    await expect(meal(page, '2026-11-23', 'dinner')).toHaveCount(0);
+    await expect(page.getByText(/too (little|few|much|many)|enough|short/i)).toHaveCount(0);
 
     // Someone else sees that it is their turn, and nobody's food counts as theirs.
     await guest.goto('/');
@@ -230,9 +230,7 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     await expect(page.locator('.bar')).toContainText('Soup');
     await Promise.all([saved(page, 'placeFood'), meal(page, '2026-11-20', 'lunch').click()]);
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(1);
-    // The day isn't short of food while the rest waits to be placed.
     await expect(page.locator('.tray .chip')).toHaveCount(1);
-    await expect(page.locator('.day em')).toHaveCount(0);
     await page.locator('.bar').getByRole('button', { name: 'Close' }).click();
 
     // Hold it to drag it. A quick swipe scrolls the page instead.
@@ -489,7 +487,7 @@ test('picking for one person changes nobody else', async ({ page }) => {
   // The tile, the table and the shopping list count the same, and you see who still has to pick.
   await expect(face('You')).toHaveText('You');
   await expect(face('Sam')).toContainText('No picks');
-  await expect(face('Robin')).toContainText('Too little');
+  await expect(face('Robin')).toHaveText('Robin');
   await face('Everyone').click();
   await expect(tile(page, 'Olivier')).toContainText('×3');
   await face('Sam').click();

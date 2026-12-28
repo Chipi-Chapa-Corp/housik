@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { tripDays } from '../src/lib/dates.ts';
 import {
+  barScale,
   everyonesFood,
   exampleRow,
   EMOJI_CHOICES,
   emojisIn,
   foodLetters,
-  judge,
   mealFor,
   mealPortions,
   mealTable,
@@ -20,7 +20,6 @@ import {
   searchRows,
   shoppingRows,
   trimPlaced,
-  tripNeeds,
   waitsForPick
 } from '../src/lib/food.ts';
 import {
@@ -80,27 +79,36 @@ function trip(db: Database.Database) {
 
 const at = (day: string, meal: MealRef['meal']): MealRef => ({ day, meal });
 
-test('a trip needs the meals that are in its table', () => {
+test('a meal can be turned off for everyone, and on again', () => {
   const db = createDb();
-  assert.equal(tripNeeds(trip(db).table), 24);
+  const on = (day: number) => trip(db).table[day].map((meal) => meal.on);
+  assert.deepEqual(on(0), [true, true, true, true]);
   for (const meal of ['breakfast', 'lunch', 'dinner', 'snacks'] as const)
     setMeal(db, 't1', { ...at(TUE, meal), on: false });
-  setMeal(db, 't1', { ...at(SUN, 'lunch'), on: false });
   setMeal(db, 't1', { ...at(SUN, 'dinner'), on: false });
-  assert.equal(tripNeeds(trip(db).table), 17);
   assert.deepEqual(
-    trip(db).table[0].map((meal) => meal.on),
-    [false, false, false, false]
+    [on(0), on(5)],
+    [
+      [false, false, false, false],
+      [true, true, false, true]
+    ]
   );
   setMeal(db, 't1', { ...at(TUE, 'dinner'), on: true });
-  assert.equal(tripNeeds(trip(db).table), 19);
-  setMeal(db, 't1', { ...at(TUE, 'dinner'), needs: 1 });
-  assert.equal(tripNeeds(trip(db).table), 18);
-  assert.throws(() => setMeal(db, 't1', at('2027-02-01', 'dinner')), /day of the trip/);
-  assert.deepEqual(
-    [0, 16, 17, 25, 26].map((picked) => judge(picked, 17).state),
-    ['none', 'low', 'ok', 'ok', 'high']
+  assert.deepEqual(on(0), [false, false, true, false]);
+  assert.throws(
+    () => setMeal(db, 't1', { ...at('2027-02-01', 'dinner'), on: true }),
+    /day of the trip/
   );
+});
+
+test('the bar of chosen portions has round numbers below it', () => {
+  assert.deepEqual(barScale(20), [0, 5, 10, 15, 20]);
+  assert.deepEqual(barScale(23), [0, 5, 10, 15, 20, 25]);
+  assert.deepEqual(barScale(80), [0, 20, 40, 60, 80]);
+  for (const most of [1, 4.5, 26, 137, 1250, 100_000]) {
+    const scale = barScale(most);
+    assert.ok(scale.length <= 6 && scale.at(-1)! >= most, String(most));
+  }
 });
 
 test('meals removed before this version stay removed, and snacks come with the rest', () => {
@@ -193,13 +201,11 @@ test('meals with their own names show in the closest meal without being changed'
   for (const meal of [party, road])
     oldEntry(db, 't1', { meal, itemId: soup, note: 'Hot', portions: { m1: 1 } });
   db.prepare('INSERT INTO food_picks VALUES(?,?,?)').run(soup, 'm1', 2);
-  const { where, table } = trip(db);
+  const { where } = trip(db);
   assert.deepEqual(where('m1'), {
     placed: [`${THU} dinner ${soup} 1`],
     unplaced: { [soup]: 1 }
   });
-  // A second dinner that evening doesn't mean eating twice.
-  assert.equal(tripNeeds(table), 24);
   assert.equal(
     tripConsumption(db, 't1').filter((slot) => slot.entries.some((entry) => entry.note === 'Hot'))
       .length,
@@ -827,8 +833,6 @@ test('nobody is stopped from picking many portions', () => {
   assert.equal(setFoodPick(db, 't1', { ...mine, portions: 1250 }).portions, 1250);
   placeFood(db, 't1', { ...mine, to: at(THU, 'dinner'), pick: true });
   assert.deepEqual(trip(db).where('m1').unplaced, { [soup]: 1249 });
-  setMeal(db, 't1', { ...at(THU, 'dinner'), needs: 120 });
-  assert.equal(tripNeeds(trip(db).table), 142);
   assert.throws(() => setFoodPick(db, 't1', { ...mine, portions: 1_000_000 }), /portions/);
   assert.equal(trip(db).lists[0].items[0].portions, 1250);
 });

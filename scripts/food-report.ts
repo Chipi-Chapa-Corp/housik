@@ -13,7 +13,6 @@ import {
   portionTotals,
   roundPortions,
   shoppingRows,
-  tripNeeds,
   waitsForPick
 } from '#lib/food.ts';
 import { tripConsumption, tripPicks } from '#lib/server/consumption.ts';
@@ -259,7 +258,6 @@ function tripReport(
   });
   lines.push(
     `Portions still to place: ${formatCount(unplaced.reduce((total, portions) => total + portions, 0))}.`,
-    `Meal portions each person needs: ${formatCount(tripNeeds(table))}.`,
     `People who still have to pick: ${waiting}.`
   );
 

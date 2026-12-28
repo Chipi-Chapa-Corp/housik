@@ -15,8 +15,6 @@ export const KIND_TITLES: Record<FoodKind, string> = {
   other: 'Just buy'
 };
 
-/** Picking more than this many times what someone needs is too much. */
-export const TOO_MUCH = 1.5;
 /** Only stops typing mistakes: nobody should ever meet it. */
 export const MAX_PORTIONS = 100_000;
 
@@ -134,12 +132,12 @@ export const KIND_NOTES: Record<FoodKind, string> = {
 };
 
 export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snacks' | 'drinks';
-const ALL_MEALS: { key: MealKey; title: string; needs: number }[] = [
-  { key: 'breakfast', title: 'Breakfast', needs: 1 },
-  { key: 'lunch', title: 'Lunch', needs: 1 },
-  { key: 'dinner', title: 'Dinner', needs: 2 },
-  { key: 'snacks', title: 'Snacks', needs: 0 },
-  { key: 'drinks', title: 'Drinks', needs: 0 }
+const ALL_MEALS: { key: MealKey; title: string }[] = [
+  { key: 'breakfast', title: 'Breakfast' },
+  { key: 'lunch', title: 'Lunch' },
+  { key: 'dinner', title: 'Dinner' },
+  { key: 'snacks', title: 'Snacks' },
+  { key: 'drinks', title: 'Drinks' }
 ];
 export const MEALS = ALL_MEALS.filter(({ key }) => DRINKS_IN_TABLE || key !== 'drinks');
 const EXTRAS: readonly MealKey[] = ['snacks', 'drinks'];
@@ -167,14 +165,12 @@ export function mealFor(title: string): MealKey | null {
   return MEALS.some((meal) => meal.key === key) ? key! : null;
 }
 
-type SlotLike = { day: string; title: string; needs: number | null; off: boolean };
+type SlotLike = { day: string; title: string; off: boolean };
 export type Meal<Slot extends SlotLike = ConsumptionSlot> = {
   day: string;
   key: MealKey;
   /** Turned off for everyone. */
   on: boolean;
-  /** Portions each person eats in this meal. */
-  needs: number;
   slots: Slot[];
 };
 
@@ -185,7 +181,7 @@ export type Meal<Slot extends SlotLike = ConsumptionSlot> = {
 export function mealTable<Slot extends SlotLike>(days: string[], slots: Slot[]): Meal<Slot>[][] {
   return days.map((day) => {
     const onDay = slots.filter((slot) => slot.day === day);
-    const row = MEALS.map(({ key, title, needs }) => {
+    const row = MEALS.map(({ key, title }) => {
       const own = onDay
         .filter((slot) => mealFor(slot.title) === key)
         .sort((a, b) => Number(b.title === title) - Number(a.title === title));
@@ -193,7 +189,6 @@ export function mealTable<Slot extends SlotLike>(days: string[], slots: Slot[]):
         day,
         key,
         on: slots.length === 0 || own.some((slot) => !slot.off),
-        needs: own[0]?.needs ?? needs,
         slots: own
       };
     });
@@ -204,21 +199,11 @@ export function mealTable<Slot extends SlotLike>(days: string[], slots: Slot[]):
   });
 }
 
-/** Portions one person needs for the whole trip: the sum of the meals that are in the table. */
-export function tripNeeds(table: { on: boolean; needs: number }[][]): number {
-  return roundPortions(table.flat().reduce((sum, meal) => sum + (meal.on ? meal.needs : 0), 0));
-}
-
-export type Verdict = {
-  state: 'none' | 'low' | 'ok' | 'high';
-  picked: number;
-  need: number;
-  max: number;
-};
-
-export function judge(picked: number, need: number, max = Math.floor(need * TOO_MUCH)): Verdict {
-  const state = picked <= 0 ? 'none' : picked < need ? 'low' : picked > max ? 'high' : 'ok';
-  return { state, picked: roundPortions(picked), need, max };
+/** The numbers below a bar that has room for `most` portions: five steps or less. */
+export function barScale(most: number): number[] {
+  let step = 1;
+  for (let next = 0; most / step > 5; next += 1) step *= next % 3 === 1 ? 2.5 : 2;
+  return Array.from({ length: Math.ceil(most / step) + 1 }, (_, index) => index * step);
 }
 
 // ---- Who eats what -----------------------------------------------------------------------------
@@ -318,7 +303,6 @@ function filledSlots(days: string[], slots: ConsumptionSlot[]): ConsumptionSlot[
       day,
       title: MEALS.find((meal) => meal.key === key)!.title,
       time: '',
-      needs: null,
       off: false,
       entries: []
     }))
@@ -409,11 +393,11 @@ export function trimPlaced(
   return slots;
 }
 
-/** The table after a meal was turned on or off, or needs another number of portions. */
+/** The table after a meal was turned on or off. */
 export function changeMeal(
   days: string[],
   before: ConsumptionSlot[],
-  { day, meal, on, needs }: MealSpot & { on?: boolean; needs?: number }
+  { day, meal, on }: MealSpot & { on: boolean }
 ): ConsumptionSlot[] {
   const slots = filledSlots(days, before);
   if (on && !slots.some((slot) => slot.day === day && mealFor(slot.title) === meal))
@@ -423,19 +407,11 @@ export function changeMeal(
       day,
       title: MEALS.find(({ key }) => key === meal)!.title,
       time: '',
-      needs: null,
       off: false,
       entries: []
     });
-  const first = mealTable([day], slots)[0].find(({ key }) => key === meal)?.slots[0]?.id;
   return slots.map((slot) =>
-    slot.day !== day || mealFor(slot.title) !== meal
-      ? slot
-      : {
-          ...slot,
-          off: on === undefined ? slot.off : !on,
-          needs: needs !== undefined && slot.id === first ? needs : slot.needs
-        }
+    slot.day !== day || mealFor(slot.title) !== meal ? slot : { ...slot, off: !on }
   );
 }
 
