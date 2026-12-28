@@ -164,16 +164,23 @@ sync_git_revision() {
   git reset -q --keep "$revision"
 }
 
-prune_dangling_images() {
-  podman image prune -f >/dev/null 2>&1 || true
+remove_old_rollback() {
+  local old_id="$1"
+  [[ -n "$old_id" ]] || return 0
+  local current_id rollback_id
+  current_id=$(podman image inspect -f '{{.Id}}' "$LOCAL_IMAGE" 2>/dev/null || true)
+  rollback_id=$(podman image inspect -f '{{.Id}}' "$ROLLBACK_IMAGE" 2>/dev/null || true)
+  [[ "$old_id" != "$current_id" && "$old_id" != "$rollback_id" ]] || return 0
+  podman rmi "$old_id" >/dev/null 2>&1 || true
 }
 
 deploy_release() {
   local target_sha="$1"
   local archive="$2"
-  local previous_head had_rollback=0
+  local previous_head old_rollback_id had_rollback=0
 
   previous_head=$(git rev-parse HEAD)
+  old_rollback_id=$(podman image inspect -f '{{.Id}}' "$ROLLBACK_IMAGE" 2>/dev/null || true)
   if podman image exists "$LOCAL_IMAGE"; then
     podman tag "$LOCAL_IMAGE" "$ROLLBACK_IMAGE"
     had_rollback=1
@@ -187,7 +194,7 @@ deploy_release() {
   if restart_container && wait_stable; then
     write_file .deploy-sha "$target_sha"
     rm -f .deploy-failed
-    prune_dangling_images
+    remove_old_rollback "$old_rollback_id"
     log "deployed $target_sha"
     return 0
   fi

@@ -157,10 +157,31 @@ case "$cmd" in
           exit 1
         fi
         ;;
-      prune)
-        echo "prune" >>"$STATE/events.log"
+      inspect)
+        fmt=""
+        while (($# > 1)); do
+          if [[ "$1" == "-f" || "$1" == "--format" ]]; then
+            fmt="$2"
+            shift 2
+          else
+            shift
+          fi
+        done
+        ref="$1"
+        if [[ "$fmt" == "{{.Id}}" ]]; then
+          if [[ "$ref" == "localhost/housik:production" && -f "$STATE/tag_production" ]]; then
+            cat "$STATE/tag_production"
+          elif [[ "$ref" == "localhost/housik:rollback" && -f "$STATE/tag_rollback" ]]; then
+            cat "$STATE/tag_rollback"
+          else
+            exit 1
+          fi
+        fi
         ;;
     esac
+    ;;
+  rmi)
+    echo "rmi:$1" >>"$STATE/events.log"
     ;;
   tag)
     src="$1"
@@ -231,13 +252,19 @@ assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_2" "writes deployed sha"
 assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_2" "syncs git checkout"
 assert_file_contains "$STATE/events.log" "load:image:$COMMIT_2" "loads image archive"
 assert_file_contains "$STATE/events.log" "compose:-f compose.production.yml up -d --no-build --force-recreate:image:$COMMIT_2" "recreates container"
-assert_file_contains "$STATE/events.log" "prune" "prunes dangling images"
 assert_file_not_contains "$STATE/events.log" "FD9_LEAKED" "does not leak lock FD 9"
 
 : >"$STATE/events.log"
 run_once
 assert_eq "$(cat "$STATE/events.log")" "" "no-op when sha matches deployed sha"
-pass "happy path, no-op, pruning, and FD 9 isolation"
+
+sum3=$(make_release_asset "$COMMIT_3")
+publish_manifest "$COMMIT_3" "$sum3"
+run_once
+assert_file_contains "$STATE/events.log" "rmi:image:$COMMIT_1" "removes superseded rollback image"
+assert_file_not_contains "$STATE/events.log" "rmi:image:$COMMIT_2" "keeps current rollback image"
+assert_file_not_contains "$STATE/events.log" "rmi:image:$COMMIT_3" "keeps active production image"
+pass "happy path, no-op, targeted cleanup, and FD 9 isolation"
 
 setup_fixture supersede_mid_download
 sum2=$(make_release_asset "$COMMIT_2")
