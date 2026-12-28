@@ -103,6 +103,19 @@ export function parseEmoji(value: unknown): string {
   return emoji;
 }
 
+/** A name and the one emoji that someone wrote before or after it, or null when there is none. */
+export function splitEmoji(title: string): { emoji: string; title: string } | null {
+  const text = title.trim();
+  const [emoji, ...others] = emojisIn(text);
+  if (!emoji || others.length) return null;
+  const name = text.startsWith(emoji)
+    ? text.slice(emoji.length)
+    : text.endsWith(emoji)
+      ? text.slice(0, -emoji.length)
+      : '';
+  return name.trim() ? { emoji, title: name.trim() } : null;
+}
+
 /** Stands for food without an emoji: the first letters of two words, or two of the only one. */
 export function foodLetters(title: string): string {
   const words = title.match(/[\p{L}\p{N}]+/gu) ?? [];

@@ -731,6 +731,8 @@ test('food tools follow the rules of the Food page', async () => {
     for (const args of [{}, { emoji: '' }, { emoji: null }])
       assert.match((await add(args)).error, /emoji is required/);
     assert.match((await add({ emoji: 'soup' })).error, /one emoji/);
+    for (const title of ['🍲 Суп', 'Суп 🍲'])
+      assert.match((await add({ title, emoji: '🍲' })).error, /leave the emoji out/);
     const items = (await call('get_lists', { listId: mains.id })).shopping_lists[0].items;
     assert.deepEqual(
       items.map((item: { title: string }) => item.title),
@@ -739,6 +741,8 @@ test('food tools follow the rules of the Food page', async () => {
     db.prepare("UPDATE shopping_items SET emoji=''").run();
     const edited = await call('save_shopping_item', { itemId: pancakes.id, title: 'Блины' });
     assert.equal(edited.error, undefined);
+    const renamed = await call('save_shopping_item', { itemId: pancakes.id, title: '🥞 Блины' });
+    assert.match(renamed.error, /leave the emoji out/);
     const milk = await call('add_shopping_item', {
       listId: drinks.id,
       title: 'молоко',

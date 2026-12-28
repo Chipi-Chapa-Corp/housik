@@ -16,6 +16,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { departureDate, tripDays, tripNights, validDate } from '#lib/dates.ts';
 import {
+  emojisIn,
   everyonesFood,
   FOOD_KINDS,
   guessNewListKind,
@@ -447,11 +448,14 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
     inputSchema: schema(
       {
         listId: { type: 'string', description: 'Shopping list ID.' },
-        title: { type: 'string', description: 'Item name (1-100 chars).' },
+        title: {
+          type: 'string',
+          description: 'Item name (1-100 chars), without an emoji: that goes in emoji.'
+        },
         emoji: {
           type: 'string',
           description:
-            'One emoji shown for the item. Pass the one the person chose, and ask them when they have not said.'
+            'One emoji, shown as the picture of the item next to its name. Pass the one the person chose, and ask them when they have not said.'
         },
         ...ITEM_PROPERTIES
       },
@@ -466,11 +470,14 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       {
         itemId: { type: 'string', description: 'Shopping item ID.' },
         listId: { type: 'string', description: 'Shopping list ID to move the item to.' },
-        title: { type: 'string', description: 'New item name (1-100 chars).' },
+        title: {
+          type: 'string',
+          description: 'New item name (1-100 chars), without an emoji: that goes in emoji.'
+        },
         emoji: {
           type: 'string',
           description:
-            'New emoji for the item. Pass only one that the person chose, or "" to clear it.'
+            'New emoji, shown as the picture of the item next to its name. Pass only one that the person chose, or "" to clear it.'
         },
         ...ITEM_PROPERTIES
       },
@@ -2224,6 +2231,10 @@ async function executeTripTool(
       const title =
         rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
       if (!title) throw new Error('title is required.');
+      if (title !== existing?.title && emojisIn(title).length)
+        throw new Error(
+          'title must be only the name: leave the emoji out of it and pass it as emoji.'
+        );
       if (!existing && !String(rawArgs.emoji ?? '').trim())
         throw new Error(
           'emoji is required for a new item: ask the person which emoji to show for it, then pass it as emoji.'

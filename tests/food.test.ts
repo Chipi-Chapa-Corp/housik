@@ -571,6 +571,30 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
   assert.equal(size(), '');
 });
 
+test('an emoji in the name of an item becomes its picture', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Home', kind: 'other' });
+  const add = (title: string, emoji = '') =>
+    saveShoppingItem(db, 't1', { list_id: list, title, unit: '', emoji });
+  for (const title of ['🍬 Конфеты S-Märke', 'Coffee ☕️', 'Tea', '🍕', '🍎 or 🍐', 'Big 🧀 wheel'])
+    add(title);
+  add('🍞 Bread', '🥖');
+  migrateLists(db);
+  migrateLists(db);
+  assert.deepEqual(
+    trip(db).lists[0].items.map(({ emoji, title }) => [emoji, title]),
+    [
+      ['🍬', 'Конфеты S-Märke'],
+      ['☕️', 'Coffee'],
+      ['', 'Tea'],
+      ['', '🍕'],
+      ['', '🍎 or 🍐'],
+      ['', 'Big 🧀 wheel'],
+      ['🥖', '🍞 Bread']
+    ]
+  );
+});
+
 test('a portion is explained with the meals of the trip', () => {
   const db = createDb();
   const mains = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });

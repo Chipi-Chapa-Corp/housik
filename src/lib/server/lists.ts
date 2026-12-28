@@ -6,7 +6,8 @@ import {
   listKind,
   parseEmoji,
   parseFoodKind,
-  parsePlate
+  parsePlate,
+  splitEmoji
 } from '#lib/food.ts';
 import type {
   BringItem,
@@ -300,6 +301,20 @@ function migrateFood(db: Database.Database) {
     for (const [name, definition] of Object.entries(columns))
       if (!existing.some((column) => column.name === name))
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  }
+  // Through MCP the emoji of an item could end up in its name.
+  const plain = db.prepare("SELECT id,title FROM shopping_items WHERE emoji=''").all() as {
+    id: string;
+    title: string;
+  }[];
+  for (const { id, title } of plain) {
+    const split = splitEmoji(title);
+    if (split)
+      db.prepare('UPDATE shopping_items SET emoji=?,title=? WHERE id=?').run(
+        split.emoji,
+        split.title,
+        id
+      );
   }
 }
 
