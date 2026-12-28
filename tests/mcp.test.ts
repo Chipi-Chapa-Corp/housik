@@ -384,11 +384,12 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
     });
     assert.equal(renamedList.data?.name, 'Supermarket');
 
-    const createdItem = await callJson(client, 'save_shopping_item', {
+    const createdItem = await callJson(client, 'add_shopping_item', {
       telegramUserId: 200,
       allowedTripIds: ['trip-alp'],
       listId,
       title: 'Pasta dinner',
+      emoji: '🍝',
       amount: 2,
       unit: 'batches',
       subItems: [
@@ -697,7 +698,12 @@ test('food tools follow the rules of the Food page', async () => {
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
     );
-    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    const { tools } = await client.listTools();
+    const names = tools.map((tool) => tool.name);
+    const required = (name: string) =>
+      tools.find((tool) => tool.name === name)?.inputSchema.required ?? [];
+    assert.ok(required('add_shopping_item').includes('emoji'));
+    assert.ok(!required('save_shopping_item').includes('emoji'));
     assert.equal(new Set(names).size, names.length);
     assert.deepEqual(
       names.filter((name) => /poll|consumption|toggle_shopping/.test(name)),
@@ -708,9 +714,10 @@ test('food tools follow the rules of the Food page', async () => {
     const drinks = await call('save_shopping_list', { name: 'Напитки' });
     const home = await call('save_shopping_list', { name: 'Для дома' });
     assert.deepEqual([mains.kind, drinks.kind, home.kind], ['meal', 'drink', 'other']);
-    const pancakes = await call('save_shopping_item', {
+    const pancakes = await call('add_shopping_item', {
       listId: mains.id,
       title: 'Блины',
+      emoji: '🥞',
       serves: 4,
       subItems: [
         { title: 'Молоко', amount: 500, unit: 'мл' },
@@ -718,15 +725,31 @@ test('food tools follow the rules of the Food page', async () => {
       ]
     });
     assert.deepEqual([pancakes.portions, pancakes.serves], [0, 4]);
-    const milk = await call('save_shopping_item', {
+    // New food needs an emoji. What is already there can change without one.
+    const add = (args: object) =>
+      call('add_shopping_item', { listId: mains.id, title: 'Суп', ...args });
+    for (const args of [{}, { emoji: '' }, { emoji: null }])
+      assert.match((await add(args)).error, /emoji is required/);
+    assert.match((await add({ emoji: 'soup' })).error, /one emoji/);
+    const items = (await call('get_lists', { listId: mains.id })).shopping_lists[0].items;
+    assert.deepEqual(
+      items.map((item: { title: string }) => item.title),
+      ['Блины']
+    );
+    db.prepare("UPDATE shopping_items SET emoji=''").run();
+    const edited = await call('save_shopping_item', { itemId: pancakes.id, title: 'Блины' });
+    assert.equal(edited.error, undefined);
+    const milk = await call('add_shopping_item', {
       listId: drinks.id,
       title: 'молоко',
+      emoji: '🥛',
       portionSize: 0.2,
       unit: 'л'
     });
-    const napkins = await call('save_shopping_item', {
+    const napkins = await call('add_shopping_item', {
       listId: home.id,
       title: 'Салфетки',
+      emoji: '🧻',
       amount: 2,
       unit: 'пачка'
     });
@@ -911,10 +934,11 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     const homeId = String(homeList.data?.id);
     const hygieneId = String(hygieneList.data?.id);
 
-    const olivier = await callJson(client, 'save_shopping_item', {
+    const olivier = await callJson(client, 'add_shopping_item', {
       ...chat,
       listId: saladsId,
       title: 'Оливье',
+      emoji: '🥗',
       portionSize: 0.5,
       unit: 'кг',
       ownerId: 'm1',
@@ -924,16 +948,18 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
       ]
     });
     assert.equal(olivier.isError, false);
-    const napkins = await callJson(client, 'save_shopping_item', {
+    const napkins = await callJson(client, 'add_shopping_item', {
       ...chat,
       listId: homeId,
       title: 'Салфетки бумажные',
+      emoji: '🧻',
       amount: 2
     });
-    await callJson(client, 'save_shopping_item', {
+    await callJson(client, 'add_shopping_item', {
       ...chat,
       listId: hygieneId,
       title: 'Жидкое мыло',
+      emoji: '🧼',
       amount: 1
     });
     const crossed = await callJson(client, 'cross_off_shopping', {
@@ -944,10 +970,11 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.deepEqual(crossed.data?.rows, [
       { name: 'Жидкое мыло', amount: '1', state: 'bought', by: ['Artem'] }
     ]);
-    await callJson(client, 'save_shopping_item', {
+    await callJson(client, 'add_shopping_item', {
       ...chat,
       listId: hygieneId,
       title: 'Зубная паста',
+      emoji: '🪥',
       amount: 1
     });
     await callJson(client, 'save_bring_item', {
@@ -1070,10 +1097,11 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
     assert.equal(unknownList.isError, true);
 
     for (let i = 0; i < 12; i++) {
-      await callJson(client, 'save_shopping_item', {
+      await callJson(client, 'add_shopping_item', {
         ...chat,
         listId: homeId,
-        title: `Длинная позиция для проверки пагинации #${i}`
+        title: `Длинная позиция для проверки пагинации #${i}`,
+        emoji: '📦'
       });
     }
     const collectedTitles: string[] = [];

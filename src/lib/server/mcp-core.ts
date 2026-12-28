@@ -234,6 +234,54 @@ function schema(
   };
 }
 
+/** What can be said about an item when adding it and later. */
+const ITEM_PROPERTIES = {
+  portions: {
+    type: 'number',
+    description: 'How much to buy, only for lists of kind other (ignored on the rest).'
+  },
+  portionSize: {
+    type: 'number',
+    description:
+      'How much one portion is, for an item without ingredients (default 1; total = portions * portionSize).'
+  },
+  amount: {
+    type: 'number',
+    description: 'Shortcut for the total to buy, only for lists of kind other.'
+  },
+  unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
+  ownerId: {
+    type: ['string', 'null'],
+    description:
+      'Trip member ID responsible for this dish/item. Pass null or empty string to clear.'
+  },
+  plate: {
+    type: 'string',
+    enum: ['', 'bite', 'small', 'normal', 'big', 'none'],
+    description:
+      'How big one portion of a meal or a snack is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to clear it.'
+  },
+  serves: {
+    type: 'number',
+    description: 'How many portions the amounts in subItems are for (default 1).'
+  },
+  subItems: {
+    type: 'array',
+    description:
+      'Optional full list of ingredients, with amounts for the number of portions in serves. Replaces the existing ones, so pass the id of those that stay. Pass [] to clear.',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        amount: { type: 'number' },
+        unit: { type: 'string' }
+      },
+      required: ['title', 'amount']
+    }
+  }
+};
+
 export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'list_trips',
@@ -393,67 +441,41 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
     )
   },
   {
+    name: 'add_shopping_item',
+    description:
+      'Add an item to a list. In lists of kind meal, snack or drink the portions come from what people picked (set_food_portions), and new food has none. In lists of kind other, portions/amount say how much to buy.',
+    inputSchema: schema(
+      {
+        listId: { type: 'string', description: 'Shopping list ID.' },
+        title: { type: 'string', description: 'Item name (1-100 chars).' },
+        emoji: {
+          type: 'string',
+          description:
+            'One emoji shown for the item. Pass the one the person chose, and ask them when they have not said.'
+        },
+        ...ITEM_PROPERTIES
+      },
+      ['listId', 'title', 'emoji']
+    )
+  },
+  {
     name: 'save_shopping_item',
     description:
-      'Add an item to a list or update an existing item. In lists of kind meal, snack or drink the portions come from what people picked (set_food_portions), and new food has none. In lists of kind other, portions/amount say how much to buy.',
-    inputSchema: schema({
-      itemId: { type: 'string', description: 'Existing item ID to edit; omit to add a new item.' },
-      listId: {
-        type: 'string',
-        description:
-          'Target shopping list ID (required when creating; optional when moving/editing).'
+      'Change an existing item or move it to another list. New items are added with add_shopping_item.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'Shopping item ID.' },
+        listId: { type: 'string', description: 'Shopping list ID to move the item to.' },
+        title: { type: 'string', description: 'New item name (1-100 chars).' },
+        emoji: {
+          type: 'string',
+          description:
+            'New emoji for the item. Pass only one that the person chose, or "" to clear it.'
+        },
+        ...ITEM_PROPERTIES
       },
-      title: { type: 'string', description: 'Item name (1-100 chars; required when creating).' },
-      portions: {
-        type: 'number',
-        description: 'How much to buy, only for lists of kind other (ignored on the rest).'
-      },
-      portionSize: {
-        type: 'number',
-        description:
-          'How much one portion is, for an item without ingredients (default 1; total = portions * portionSize).'
-      },
-      amount: {
-        type: 'number',
-        description: 'Shortcut for the total to buy, only for lists of kind other.'
-      },
-      unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
-      ownerId: {
-        type: ['string', 'null'],
-        description:
-          'Trip member ID responsible for this dish/item. Pass null or empty string to clear.'
-      },
-      emoji: {
-        type: 'string',
-        description:
-          'One emoji shown for the item. Pass only one that the person chose: without it, the item shows the first letters of its name. Pass "" to clear it.'
-      },
-      plate: {
-        type: 'string',
-        enum: ['', 'bite', 'small', 'normal', 'big', 'none'],
-        description:
-          'How big one portion of a meal or a snack is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to clear it.'
-      },
-      serves: {
-        type: 'number',
-        description: 'How many portions the amounts in subItems are for (default 1).'
-      },
-      subItems: {
-        type: 'array',
-        description:
-          'Optional full list of ingredients, with amounts for the number of portions in serves. Replaces the existing ones, so pass the id of those that stay. Pass [] to clear.',
-        items: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            title: { type: 'string' },
-            amount: { type: 'number' },
-            unit: { type: 'string' }
-          },
-          required: ['title', 'amount']
-        }
-      }
-    })
+      ['itemId']
+    )
   },
   {
     name: 'update_shopping_item_quantity',
@@ -2167,9 +2189,12 @@ async function executeTripTool(
       return jsonResult({ deleted: true, id: listId });
     }
 
+    case 'add_shopping_item':
     case 'save_shopping_item': {
       const existingId =
-        typeof rawArgs.itemId === 'string' && rawArgs.itemId.trim()
+        toolName === 'save_shopping_item' &&
+        typeof rawArgs.itemId === 'string' &&
+        rawArgs.itemId.trim()
           ? rawArgs.itemId.trim()
           : undefined;
       const existing = existingId
@@ -2199,6 +2224,10 @@ async function executeTripTool(
       const title =
         rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
       if (!title) throw new Error('title is required.');
+      if (!existing && !String(rawArgs.emoji ?? '').trim())
+        throw new Error(
+          'emoji is required for a new item: ask the person which emoji to show for it, then pass it as emoji.'
+        );
 
       const portions =
         rawArgs.portions !== undefined ? parseItemAmount(rawArgs.portions) : undefined;
