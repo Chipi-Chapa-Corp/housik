@@ -56,6 +56,8 @@ export type ItemPatch = Partial<
   >
 > & { sub_items?: Pick<ShoppingSubItem, 'id' | 'title' | 'amount' | 'unit'>[] };
 
+const EMPTY_MEMBERS = new Set<string>();
+
 /** Everything on the Food page. Changes show at once and are saved one by one, in order. */
 export class FoodPlan {
   lists = $state.raw<ShoppingList[]>([]);
@@ -117,6 +119,22 @@ export class FoodPlan {
     this.lists.flatMap((list) => [list.name, ...list.items.map((item) => item.title)]).join(' ')
   );
 
+  memberById = $derived(new Map(this.members.map((member) => [member.id, member])));
+  personById = $derived(new Map(this.food.map((person) => [person.memberId, person])));
+  wantedByItem = $derived.by(() => {
+    const map = new Map<string, Set<string>>();
+    for (const pick of this.picks) {
+      if (pick.portions <= 0) continue;
+      let set = map.get(pick.item_id);
+      if (!set) {
+        set = new Set();
+        map.set(pick.item_id, set);
+      }
+      set.add(pick.member_id);
+    }
+    return map;
+  });
+
   /** Shows what the server has, unless something here is still being saved. */
   sync() {
     const { shoppingLists, consumptionSlots, foodPicks } = this.#source();
@@ -132,24 +150,20 @@ export class FoodPlan {
   }
 
   member(memberId: string | null): Member | undefined {
-    return this.members.find((member) => member.id === memberId);
+    return memberId ? this.memberById.get(memberId) : undefined;
   }
 
   person(memberId: string): PersonFood | undefined {
-    return this.food.find((person) => person.memberId === memberId);
+    return this.personById.get(memberId);
   }
 
   portionsOf(memberId: string, itemId: string): number {
-    return this.person(memberId)?.portions.get(itemId) ?? 0;
+    return this.personById.get(memberId)?.portions.get(itemId) ?? 0;
   }
 
   /** Who said they want something, also when it is just bought and has no portions. */
   wantedBy(itemId: string): Set<string> {
-    return new Set(
-      this.picks
-        .filter((pick) => pick.item_id === itemId && pick.portions > 0)
-        .map((pick) => pick.member_id)
-    );
+    return this.wantedByItem.get(itemId) ?? EMPTY_MEMBERS;
   }
 
   /** Someone who still has to pick. Nothing is bought for them until then. */
@@ -263,25 +277,36 @@ export class FoodPlan {
   move(
     memberId: string,
     itemId: string,
-    { from, to, pick = false }: { from?: MealSpot; to?: MealSpot; pick?: boolean }
+    {
+      from,
+      to,
+      portions,
+      pick = false
+    }: { from?: MealSpot; to?: MealSpot; portions?: number; pick?: boolean }
   ) {
     const free = this.freeOf(memberId, itemId);
-    if (!from && free <= 0) {
+    const amount = portions ?? (!from && free > 0 ? Math.min(1, free) : 1);
+    if (!from && amount > free) {
       if (!pick) return;
-      this.#writePick(memberId, itemId, this.portionsOf(memberId, itemId) + 1);
+      const more = roundPortions(amount - free);
+      const before =
+        this.picks.find((entry) => entry.member_id === memberId && entry.item_id === itemId)
+          ?.portions ?? 0;
+      this.#writePick(memberId, itemId, roundPortions(before + more));
     }
     this.slots = moveOne(this.days, this.slots, {
       itemId,
       memberId,
       from,
       to,
-      amount: !from && free > 0 ? Math.min(1, free) : 1
+      amount
     });
     void this.#save('placeFood', {
       item_id: itemId,
       member_id: memberId,
       ...(from ? { from_day: from.day, from_meal: from.meal } : {}),
       ...(to ? { to_day: to.day, to_meal: to.meal } : {}),
+      ...(portions !== undefined ? { portions: String(portions) } : {}),
       pick: String(pick)
     });
   }

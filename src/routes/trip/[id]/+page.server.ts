@@ -607,6 +607,7 @@ export const actions: Actions = {
       member_id: memberId,
       from: meal('from'),
       to: meal('to'),
+      ...(f.has('portions') ? { portions: parsePortionCount(f.get('portions')) } : {}),
       pick: f.get('pick') === 'true'
     });
   }),

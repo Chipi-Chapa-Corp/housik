@@ -890,8 +890,7 @@
   }
 
   .zero .picture > span {
-    filter: grayscale(1);
-    opacity: 0.45;
+    opacity: 0.4;
   }
 
   .zero .title {

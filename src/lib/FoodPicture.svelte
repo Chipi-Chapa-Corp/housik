@@ -5,7 +5,7 @@
 </script>
 
 {#if image}
-  <img class="pic" src={image} alt="" decoding="async" />
+  <img class="pic" src={image} alt="" width="64" height="64" decoding="async" draggable="false" />
 {:else if emoji}
   {emoji}
 {:else}
@@ -19,7 +19,6 @@
     height: 1.24em;
     object-fit: contain;
     vertical-align: -0.2em;
-    filter: drop-shadow(0 1px 1.5px rgba(16, 18, 22, 0.2));
   }
 
   /* As big as an emoji of the same font size. */

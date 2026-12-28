@@ -267,6 +267,10 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
 
     await meal(page, '2026-11-20', 'lunch').locator('.chip').click();
     const pop = page.getByRole('dialog', { name: 'Soup' });
+    // Popover shows pastel member pills (no middle dots) and never overflows its box.
+    await expect(pop.locator('.who-pill')).toHaveCount(1);
+    await expect(pop).not.toContainText('·');
+    expect(await pop.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await Promise.all([
       saved(page, 'setMealPortions'),
       pop.getByRole('button', { name: 'More portions' }).click()
@@ -282,6 +286,48 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
     ]);
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(0);
     await expect(page.locator('[data-at="anytime"] .chip i')).toHaveText('1');
+
+    // Bump Anytime to 2 portions, then drag all 2 straight into a meal cell.
+    await page.locator('[data-at="anytime"] .chip').click();
+    await Promise.all([
+      saved(page, 'setAnytimePortions'),
+      page
+        .getByRole('dialog', { name: 'Soup' })
+        .getByRole('button', { name: 'More portions' })
+        .click()
+    ]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-at="anytime"] .chip i')).toHaveText('2');
+
+    const anyChip = page.locator('[data-at="anytime"] .chip');
+    await anyChip.scrollIntoViewIfNeeded();
+    const from = (await anyChip.boundingBox())!;
+    const target = (await meal(page, '2026-11-21', 'dinner').boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
+    await expect(
+      meal(page, '2026-11-21', 'dinner').getByRole('button', { name: 'Soup, 2' })
+    ).toBeVisible();
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(0);
+
+    // Move back to Anytime via tiles for the snack/just-buy check below.
+    await tile(page, 'Soup').click();
+    await Promise.all([
+      saved(page, 'foodPick'),
+      page.locator('dialog[open]').getByRole('button', { name: 'You: one less' }).click()
+    ]);
+    await Promise.all([
+      saved(page, 'foodPick'),
+      page.locator('dialog[open]').getByRole('button', { name: 'You: one less' }).click()
+    ]);
+    await Promise.all([
+      saved(page, 'foodPick'),
+      page.locator('dialog[open]').getByRole('button', { name: 'You: one more' }).click()
+    ]);
+    await done(page);
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
 
     // Add Chips as Food to buy and place in Snacks: synced with thumbs-up below.
     const chips = await addFood(page, 'Sweets', 'Chips', 'Food to buy');

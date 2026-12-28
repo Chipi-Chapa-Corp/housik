@@ -2,6 +2,8 @@
   import { Clock, EllipsisVertical, Minus, Plus, X } from '@lucide/svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import MealIcon from '#lib/MealIcon.svelte';
+  import MemberAvatar from '#lib/MemberAvatar.svelte';
+  import { EDGE, edgeScroll } from '#lib/edge-scroll.ts';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
     formatCount,
@@ -12,7 +14,7 @@
     type MealKey,
     type MealSpot
   } from '#lib/food.ts';
-  import type { FoodKind } from '#lib/types.ts';
+  import type { FoodKind, Member } from '#lib/types.ts';
 
   let {
     plan,
@@ -40,7 +42,7 @@
     kind: FoodKind;
     total: number;
     mine: number;
-    people: { memberId: string; name: string; count: number }[];
+    people: { member: Member; name: string; count: number }[];
   };
 
   /** Who board edits apply to: the viewed person, or the signed-in user on the shared board. */
@@ -49,8 +51,8 @@
     look ? plan.members.filter((member) => member.id === look) : plan.members
   );
 
-  const labelFor = (memberId: string) =>
-    memberId === plan.me ? 'You' : (shortNames.get(memberId) ?? plan.nameOf(memberId));
+  const labelFor = (member: Member) =>
+    member.id === plan.me ? 'You' : (shortNames.get(member.id) ?? member.name);
 
   function buildChips(byItem: Map<string, Map<string, number>>): Chip[] {
     const out: Chip[] = [];
@@ -61,8 +63,10 @@
       const people: Chip['people'] = [];
       for (const [memberId, count] of perMember) {
         if (count <= 0) continue;
+        const member = plan.member(memberId);
+        if (!member) continue;
         total = roundPortions(total + count);
-        people.push({ memberId, name: labelFor(memberId), count });
+        people.push({ member, name: labelFor(member), count });
       }
       if (total <= 0) continue;
       out.push({
@@ -133,6 +137,122 @@
   );
   const titleOf = (key: MealKey) => MEALS.find((meal) => meal.key === key)!.title;
 
+  // ---- Drag from Anytime into the table ----
+
+  type Drag = {
+    itemId: string;
+    emoji: string;
+    image: string;
+    title: string;
+    count: number;
+    pointerId: number;
+    touch: boolean;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    on: boolean;
+    over: string;
+  };
+  let drag = $state<Drag | null>(null);
+  let droppedAt = 0;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let tableEl = $state<HTMLElement | null>(null);
+
+  const justDropped = () => Date.now() - droppedAt < 350;
+
+  function grabAnytime(event: PointerEvent, entry: Chip) {
+    if (event.button || drag || !actor) return;
+    const free = plan.freeOf(actor, entry.itemId);
+    const count = isEaten(entry.kind) && free > 0 ? free : 1;
+    drag = {
+      itemId: entry.itemId,
+      emoji: entry.emoji,
+      image: entry.image,
+      title: entry.title,
+      count,
+      pointerId: event.pointerId,
+      touch: event.pointerType !== 'mouse',
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      on: false,
+      over: ''
+    };
+    if (drag.touch) holdTimer = setTimeout(lift, 220);
+  }
+
+  function lift() {
+    if (!drag || drag.on) return;
+    clearTimeout(holdTimer);
+    drag.on = true;
+    active = null;
+    if (drag.touch) navigator.vibrate?.(12);
+    edge.start(drag.y);
+  }
+
+  function aim() {
+    if (!drag) return;
+    const cell = document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>('[data-at]');
+    const key = cell && tableEl?.contains(cell) ? (cell.dataset.at ?? '') : '';
+    drag.over = key && key !== 'anytime' ? key : '';
+  }
+
+  const edge = edgeScroll({
+    left(side) {
+      const mealRows = tableEl?.querySelectorAll('.row');
+      if (!mealRows?.length) return 0;
+      return side < 0
+        ? EDGE + 30 - mealRows[0].getBoundingClientRect().top
+        : mealRows[mealRows.length - 1].getBoundingClientRect().bottom + 24 - innerHeight;
+    },
+    onScroll: aim
+  });
+
+  function dragMove(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.on) {
+      aim();
+      edge.move(drag.y);
+      return;
+    }
+    const dx = Math.abs(drag.x - drag.startX);
+    const dy = Math.abs(drag.y - drag.startY);
+    if (drag.touch ? dx > 9 && dx > dy * 1.4 : dx + dy > 5) lift();
+    else if (drag.touch && dy > 9) stopDrag();
+  }
+
+  function stopDrag() {
+    clearTimeout(holdTimer);
+    edge.stop();
+    drag = null;
+  }
+
+  function drop(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const { on, over, itemId, count } = drag;
+    stopDrag();
+    if (!on) return;
+    droppedAt = Date.now();
+    if (!over || !actor) return;
+    const [day, meal] = over.split(' ');
+    const spot: MealSpot = { day, meal: meal as MealKey };
+    const item = plan.items.get(itemId);
+    if (item && !isEaten(item.kind) && plan.cellPortions(actor, itemId, spot) > 0) return;
+    plan.move(actor, itemId, { to: spot, portions: count, pick: true });
+  }
+
+  function holdPage(node: HTMLElement) {
+    const hold = (event: TouchEvent) => {
+      if (drag?.on && event.cancelable) event.preventDefault();
+    };
+    node.addEventListener('touchmove', hold, { passive: false });
+    return () => node.removeEventListener('touchmove', hold);
+  }
+
   // ---- Anchored portion popover ----
 
   let active = $state<{ itemId: string; at: Place; x: number; y: number; bottom: number } | null>(
@@ -160,6 +280,7 @@
 
   function openChip(event: MouseEvent, itemId: string, at: Place) {
     event.stopPropagation();
+    if (justDropped()) return;
     if (isActive(itemId, at)) {
       active = null;
       return;
@@ -176,6 +297,7 @@
   }
 
   function tapCell(meal: Meal) {
+    if (justDropped()) return;
     active = null;
     if (!meal.on) {
       onEditDay(meal.day);
@@ -197,12 +319,12 @@
 
   const popoverStyle = $derived.by(() => {
     if (!active) return '';
-    const width = 268;
     const margin = 12;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
+    const width = Math.min(312, vw - margin * 2);
     const left = Math.max(margin, Math.min(vw - width - margin, active.x - width / 2));
-    const placeAbove = active.bottom + 170 > vh && active.y > 180;
+    const placeAbove = active.bottom + 200 > vh && active.y > 200;
     return placeAbove
       ? `left:${left}px;bottom:${vh - active.y + 8}px;width:${width}px;`
       : `left:${left}px;top:${active.bottom + 8}px;width:${width}px;`;
@@ -210,6 +332,9 @@
 </script>
 
 <svelte:window
+  onpointermove={dragMove}
+  onpointerup={drop}
+  onpointercancel={stopDrag}
   onpointerdown={(event) => {
     if (!active) return;
     const target = event.target as HTMLElement | null;
@@ -217,20 +342,31 @@
     active = null;
   }}
   onkeydown={(event) => {
-    if (event.key === 'Escape') active = null;
+    if (event.key !== 'Escape') return;
+    stopDrag();
+    active = null;
   }}
 />
 
 {#snippet food(entry: Chip, at: Place)}
   {@const mine = !look && entry.mine > 0}
+  {@const fromAnytime = at === null}
   <button
     type="button"
     class="chip"
     class:mine
+    class:draggable={fromAnytime && Boolean(actor)}
+    class:held={fromAnytime && drag?.on && drag.itemId === entry.itemId}
     class:open={isActive(entry.itemId, at)}
     aria-label={`${entry.title}, ${formatCount(entry.total)}`}
     aria-expanded={isActive(entry.itemId, at)}
     data-name={entry.title}
+    onpointerdown={fromAnytime ? (event) => grabAnytime(event, entry) : undefined}
+    oncontextmenu={fromAnytime
+      ? (event) => {
+          if (drag?.touch) event.preventDefault();
+        }
+      : undefined}
     onclick={(event) => openChip(event, entry.itemId, at)}
   >
     <span class="pic"
@@ -240,7 +376,15 @@
   </button>
 {/snippet}
 
-<div class="table" style:--meals={MEALS.length} role="group" aria-label="Meals">
+<div
+  class="table"
+  class:dragging={drag?.on}
+  style:--meals={MEALS.length}
+  bind:this={tableEl}
+  {@attach holdPage}
+  role="group"
+  aria-label="Meals"
+>
   <div class="row head">
     <span></span>
     {#each MEALS as meal (meal.key)}
@@ -277,6 +421,7 @@
             class:empty={!list.length}
             class:gone={!meal.on}
             class:editable={Boolean(actor)}
+            class:over={drag?.on && drag.over === key}
             data-at={meal.on ? key : undefined}
             onclick={() => tapCell(meal)}
           >
@@ -311,6 +456,7 @@
       class:editable={Boolean(actor)}
       data-at="anytime"
       onclick={() => {
+        if (justDropped()) return;
         active = null;
         if (actor) onAdd('anytime');
       }}
@@ -332,6 +478,14 @@
     </div>
   </div>
 </div>
+
+{#if drag?.on}
+  <div class="ghost" style:left={`${drag.x}px`} style:top={`${drag.y}px`} aria-hidden="true">
+    <span><FoodPicture emoji={drag.emoji} image={drag.image} title={drag.title} /></span><b
+      >{drag.title}{#if drag.count > 1}&nbsp;×{formatCount(drag.count)}{/if}</b
+    >
+  </div>
+{/if}
 
 {#if active && activeChip}
   {@const portioned = isEaten(activeChip.kind)}
@@ -367,21 +521,26 @@
     </div>
 
     {#if !look && activeChip.people.length}
-      <p class="pop-who">
-        {#each activeChip.people as person, idx (person.memberId)}
-          {#if idx > 0}
-            ·
-          {/if}<span
-            >{person.name}{#if portioned && person.count !== 1}
-              ×{formatCount(person.count)}{/if}</span
-          >
+      <div class="pop-who">
+        {#each activeChip.people as person (person.member.id)}
+          <span class="who-pill name-bubble color-{person.member.color % 6}">
+            <MemberAvatar member={person.member} />
+            <span class="who-name">{person.name}</span>
+            {#if portioned && person.count !== 1}<b>×{formatCount(person.count)}</b>{/if}
+          </span>
         {/each}
-      </p>
+      </div>
     {/if}
 
     {#if actor}
       <div class="pop-ctrl">
-        <span>{actor === plan.me ? 'Your portions' : plan.nameOf(actor)}</span>
+        <span>
+          {#if portioned}
+            {actor === plan.me ? 'Your portions' : plan.nameOf(actor)}
+          {:else}
+            {actor === plan.me ? 'You' : plan.nameOf(actor)}
+          {/if}
+        </span>
         {#if portioned}
           <div class="stepper">
             <button
@@ -537,6 +696,15 @@
     box-shadow: inset 0 0 0 1.5px var(--line-strong);
   }
 
+  .dragging .cell:not(.gone):not(.anytime) {
+    box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  }
+
+  .dragging .cell.over {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 2.5px var(--link);
+  }
+
   .chip {
     position: relative;
     display: inline-flex;
@@ -548,10 +716,19 @@
     font-size: 1.1875rem;
     line-height: 1;
     color: var(--ink);
-    transition:
-      background-color 0.14s var(--ease),
-      box-shadow 0.14s var(--ease),
-      transform 0.12s var(--ease);
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background-color 0.14s var(--ease);
+  }
+
+  .chip.draggable {
+    cursor: grab;
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
+  }
+
+  .chip.held {
+    opacity: 0.3;
   }
 
   .chip:hover {
@@ -633,6 +810,10 @@
     opacity: 0.55;
   }
 
+  .dragging .add {
+    visibility: hidden;
+  }
+
   .cell:hover .add,
   .add:focus-visible {
     opacity: 1;
@@ -654,22 +835,51 @@
     text-align: left;
   }
 
+  .ghost {
+    position: fixed;
+    z-index: 60;
+    pointer-events: none;
+  }
+
+  .ghost span {
+    position: absolute;
+    transform: translate(-50%, -64%);
+    font-size: 2.5rem;
+    line-height: 1;
+  }
+
+  .ghost b {
+    position: absolute;
+    bottom: 42px;
+    transform: translateX(-50%);
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--ink);
+    color: var(--canvas);
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+
   .pop {
     position: fixed;
     z-index: 50;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 12px 14px;
     border-radius: 18px;
     border: 1px solid var(--line-strong);
     background: var(--surface);
     box-shadow: var(--shadow-md);
+    box-sizing: border-box;
+    overflow: hidden;
   }
 
   .pop-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
+    min-width: 0;
   }
 
   .pop-title {
@@ -682,6 +892,7 @@
   }
 
   .pop-title b {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -700,10 +911,36 @@
   }
 
   .pop-who {
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .who-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    height: 28px;
+    padding: 0 10px 0 3px;
+    border-radius: 99px;
     font-size: 0.8125rem;
-    color: var(--ink-3);
-    line-height: 1.35;
+    font-weight: 600;
+    --avatar-size: 22px;
+    --avatar-ring: transparent;
+  }
+
+  .who-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .who-pill b {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.82;
   }
 
   .pop-ctrl {
@@ -711,6 +948,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    min-width: 0;
     padding-top: 8px;
     border-top: 1px solid var(--line);
     font-size: 0.875rem;
@@ -722,6 +960,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    flex: none;
   }
 
   .stepper b {
@@ -748,8 +987,9 @@
   }
 
   .toggle-btn {
+    flex: none;
     min-height: 34px;
-    padding: 0 12px;
+    padding: 0 14px;
     border-radius: 99px;
     background: var(--link);
     color: #ffffff;
