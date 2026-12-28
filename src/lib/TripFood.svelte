@@ -119,16 +119,18 @@
     const wantedBy = plan.wantedBy(itemId);
     return look ? wantedBy.has(look) : wantedBy.size > 0;
   }
-  let likes = $state<'all' | 'liked' | 'not-liked'>('all');
+  type Likes = 'all' | 'liked' | 'not-liked';
+  let likes = $state<Likes>('all');
   /** Shown since the filter was chosen. A tap on a thumb doesn't take it away under the finger. */
   let kept = $state.raw(new Set<string>());
-  const likesMatch = (itemId: string) => likes === 'all' || isLiked(itemId) === (likes === 'liked');
+  const likesMatch = (itemId: string, which = likes) =>
+    which === 'all' || isLiked(itemId) === (which === 'liked');
 
   function keepMatches() {
-    kept = new Set([...plan.items.keys()].filter(likesMatch));
+    kept = new Set([...plan.items.keys()].filter((id) => likesMatch(id)));
   }
-  function filterLikes(next: 'liked' | 'not-liked') {
-    likes = likes === next ? 'all' : next;
+  function filterLikes(next: Likes) {
+    likes = next;
     keepMatches();
   }
   function lookAt(memberId: string | null) {
@@ -140,8 +142,12 @@
     likes = 'all';
   }
 
+  const kindMatches = (item: ShoppingItem) => !foodOnly || !canFilter || isEaten(item.kind);
   const shows = (item: ShoppingItem) =>
-    (!foodOnly || !canFilter || isEaten(item.kind)) && (kept.has(item.id) || likesMatch(item.id));
+    kindMatches(item) && (kept.has(item.id) || likesMatch(item.id));
+  const countOf = (which: Likes) =>
+    [...plan.items.values()].filter((item) => kindMatches(item) && likesMatch(item.id, which))
+      .length;
   /** A list with nothing in it stays, so that food can be added to it. */
   const lists = $derived(
     plan.lists
@@ -292,20 +298,20 @@
   {/if}
 
   {#if plan.items.size}
-    <div class="show" role="group" aria-label="Show">
+    <div class="show">
+      <div class="likes" role="group" aria-label="Show">
+        {#each [['all', 'All'], ['liked', 'Liked'], ['not-liked', 'Not liked']] as const as [which, label] (which)}
+          <button type="button" aria-pressed={likes === which} onclick={() => filterLikes(which)}
+            >{label}
+            <span>{countOf(which)}</span></button
+          >
+        {/each}
+      </div>
       {#if canFilter}
-        <button type="button" aria-pressed={foodOnly} onclick={() => (foodOnly = !foodOnly)}
-          >Food to pick</button
+        <label class="only"
+          ><input type="checkbox" bind:checked={foodOnly} />Only food to pick</label
         >
       {/if}
-      <button type="button" aria-pressed={likes === 'liked'} onclick={() => filterLikes('liked')}
-        >Liked</button
-      >
-      <button
-        type="button"
-        aria-pressed={likes === 'not-liked'}
-        onclick={() => filterLikes('not-liked')}>Not liked</button
-      >
     </div>
     {#if !lists.some((list) => list.items.length)}<p>Nothing here</p>{/if}
   {/if}
@@ -612,27 +618,61 @@
   .show {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    align-items: center;
+    gap: 4px 18px;
   }
 
-  .show button {
-    min-height: 44px;
-    padding: 0 16px;
+  .likes {
+    display: flex;
+    flex: 1 1 320px;
+    max-width: 420px;
+    padding: 4px;
+    border: 1px solid var(--line);
     border-radius: 99px;
-    background: var(--surface-sub);
-    font-size: 0.9375rem;
-    font-weight: 600;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .likes button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding: 0 8px;
+    border-radius: 99px;
+    font-weight: 650;
     color: var(--ink-2);
+    white-space: nowrap;
   }
 
-  .show button:hover {
+  .likes button span {
+    margin-left: 2px;
+    font-weight: 500;
+  }
+
+  .likes button:hover {
     color: var(--ink);
   }
 
-  .show button[aria-pressed='true'] {
-    background: color-mix(in srgb, var(--link) 12%, var(--surface));
-    box-shadow: inset 0 0 0 2px var(--link);
+  .likes button[aria-pressed='true'] {
+    background: var(--link);
+    color: var(--surface);
+  }
+
+  .only {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 4px;
+    font-size: 1rem;
+    font-weight: 600;
     color: var(--ink);
+    cursor: pointer;
+  }
+
+  .only input:not(:checked) {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1.5px var(--ink-3);
   }
 
   .lists {

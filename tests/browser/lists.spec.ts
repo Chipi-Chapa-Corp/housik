@@ -418,7 +418,9 @@ test('what is just bought can be hidden, and the shopping list is searched', asy
   await createFixtureTrip(page, { people: true });
   await selectTripTab(page, 'Lists');
   const filter = page.getByRole('group', { name: 'Show', exact: true });
-  const show = (name: string) => filter.getByRole('button', { name, exact: true }).click();
+  const show = (name: string) =>
+    filter.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  const foodOnly = page.getByRole('checkbox', { name: 'Food to pick' });
   const names = page.locator('.list h3');
   const tiles = page.locator('[data-food-id] .title');
 
@@ -432,7 +434,8 @@ test('what is just bought can be hidden, and the shopping list is searched', asy
     await done(page);
   }
   // There is nothing to hide yet.
-  await expect(filter.getByRole('button')).toHaveText(['Liked', 'Not liked']);
+  await expect(filter.getByRole('button')).toHaveText([/All\s+3/, /Liked\s+3/, /Not liked\s+0/]);
+  await expect(foodOnly).toHaveCount(0);
   await addFood(page, 'Party', 'Napkins', 'Just buy');
   await done(page);
   await addList(page, 'Home');
@@ -448,7 +451,7 @@ test('what is just bought can be hidden, and the shopping list is searched', asy
     page.getByRole('button', { name: 'You: one less' }).click()
   ]);
   await done(page);
-  await show('Food to pick');
+  await foodOnly.check();
   await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Cola']);
   await expect(names).toHaveText(['Party', 'Sweets']);
   // Lists only move when all of them are there.
@@ -500,18 +503,19 @@ test('what is just bought can be hidden, and the shopping list is searched', asy
     page.getByRole('button', { name: 'You: want Napkins' }).click()
   ]);
   await expect(tiles).toHaveText(['Cola', 'Napkins', 'Bin bags', 'Candles']);
-  await show('Food to pick');
+  await foodOnly.check();
   await expect(tiles).toHaveText(['Cola']);
+  await expect(filter.getByRole('button')).toHaveText([/All\s+3/, /Liked\s+2/, /Not liked\s+1/]);
   await show('Liked');
   await expect(tiles).toHaveText(['Olivier', 'Crisps']);
-  await show('Food to pick');
+  await foodOnly.uncheck();
   await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Napkins']);
   const whose = page.getByRole('group', { name: 'Whose food' });
   await whose.getByRole('button', { name: 'Jamie' }).click();
   await expect(page.getByText('Nothing here')).toBeVisible();
   await whose.getByRole('button', { name: 'Everyone' }).click();
   await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Napkins']);
-  await show('Liked');
+  await show('All');
   await expect(tiles).toHaveCount(6);
 });
 
