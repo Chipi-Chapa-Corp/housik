@@ -15,6 +15,7 @@ import {
   parseEmoji,
   plateOf,
   placedFood,
+  portionSizes,
   portionTotals,
   shoppingRows,
   trimPlaced,
@@ -510,6 +511,35 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
   assert.equal(size(), 'big');
   recipe();
   assert.equal(size(), '');
+});
+
+test('a portion is explained with the meals of the trip', () => {
+  const db = createDb();
+  const mains = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const snacks = saveShoppingList(db, 't1', { name: 'Snacks', kind: 'snack' });
+  const dish = (list_id: string, title: string, plate: string, portions: number) => {
+    const item = saveShoppingItem(db, 't1', { list_id, title, unit: '', plate });
+    if (portions) setFoodPick(db, 't1', { item_id: item, member_id: 'm1', portions });
+  };
+  dish(snacks, 'Sandwich', 'bite', 9);
+  dish(mains, 'Salad', 'normal', 1);
+  dish(mains, 'Olivier', 'normal', 3);
+  dish(mains, 'Lasagne', 'big', 0);
+  dish(mains, 'Soup', 'none', 5);
+  dish(mains, 'Pie', '', 5);
+  const { lists, food } = trip(db);
+  assert.deepEqual(
+    portionSizes(lists, portionTotals(food)).map(({ size, dishes }) => [
+      size,
+      dishes.map(({ title }) => title)
+    ]),
+    [
+      ['bite', []],
+      ['small', []],
+      ['normal', ['Olivier', 'Salad']],
+      ['big', ['Lasagne']]
+    ]
+  );
 });
 
 test('food shows the emoji someone chose, or letters of its name', () => {
