@@ -163,11 +163,14 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     );
     await guest.keyboard.press('Escape');
     await expect(guest.locator('dialog[open]')).toHaveCount(0);
-    await expect(row).toContainText('Pancakes, Just buy');
+    // What it is for only shows when it is open.
+    await expect(row).not.toContainText('Pancakes');
+    await expect(row).not.toContainText('Just buy');
     // Anywhere but the circle shows what it is for.
     await row.getByText('Milk', { exact: true }).first().click();
     await expect(row.locator('.uses > div')).toHaveCount(3);
     await expect(row.locator('.uses > div').first()).toContainText(/4\s+portions × 250 g/);
+    await expect(row.locator('.uses > div').nth(1)).toContainText('Just buy');
     await expect(row.locator('.sum')).toContainText('Together');
     await expect(guest.locator('.line.bought')).toHaveCount(0);
     // It only comes from the lists.
