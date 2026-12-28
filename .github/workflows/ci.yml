@@ -19,6 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Takes the longest, so it runs in the background until the tests need it.
+      # A package mirror sometimes hangs, so slow downloads are tried again.
+      - name: Start installing ffmpeg
+        run: |
+          sudo NEEDRESTART_SUSPEND=1 bash -c '
+            install=(apt-get install -y --no-install-recommends ffmpeg)
+            download() { timeout 30 apt-get update && timeout 30 "${install[@]}" --download-only; }
+            download || download || download
+            "${install[@]}" --no-download
+            echo $? >"$0/ffmpeg.status"
+          ' "$RUNNER_TEMP" >"$RUNNER_TEMP/ffmpeg.log" 2>&1 &
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -28,82 +40,147 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Ensure ffmpeg and zstd are installed
-        run: |
-          missing=()
-          command -v ffmpeg >/dev/null || missing+=(ffmpeg)
-          command -v zstd >/dev/null || missing+=(zstd)
-          if ((${#missing[@]} > 0)); then
-            sudo apt-get update && sudo apt-get install -y --no-install-recommends "${missing[@]}"
-          fi
-
       - run: npm ci
       - run: npm run check
-      - run: npm test
-      - name: Test deploy scripts
-        run: |
-          bash -n scripts/auto-deploy.sh scripts/install-auto-deploy.sh scripts/auto-deploy.test.sh
-          ./scripts/auto-deploy.test.sh
 
-  publish:
-    name: Build and publish release image
-    needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Wait for ffmpeg
+        run: |
+          status="$RUNNER_TEMP/ffmpeg.status"
+          until [[ -s "$status" ]] || ((SECONDS > 240)); do sleep 0.2; done
+          [[ -s "$status" && "$(cat "$status")" == 0 ]] || { cat "$RUNNER_TEMP/ffmpeg.log"; exit 1; }
+
+      - run: npm test
+
+  deploy-scripts:
+    name: Test deploy scripts
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      - run: |
+          bash -n scripts/auto-deploy.sh scripts/install-auto-deploy.sh scripts/auto-deploy.test.sh
+          ./scripts/auto-deploy.test.sh
+
+  build:
+    name: Build app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+      - run: tar -cf - build | zstd -T0 -10 -q -o "housik-app-${GITHUB_SHA}.tar.zst"
+
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: app
+          path: housik-app-*.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [check, deploy-scripts, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+
+      # The base image changes only with Node, the Containerfile or the packages.
+      - name: Look for a published base image
+        id: base
+        run: |
+          set -euo pipefail
+          node_digest=$(docker buildx imagetools inspect docker.io/library/node:22-bookworm-slim --format '{{.Manifest.Digest}}')
+          key=$( (echo "$node_digest"; cat Containerfile package.json package-lock.json) | sha256sum | cut -d' ' -f1)
+          asset="housik-base-${key}.tar.zst"
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          echo "asset=$asset" >>"$GITHUB_OUTPUT"
+
+          gh release download deploy-main -p release.json -O previous.json || echo '{}' >previous.json
+          assets=$(gh release view deploy-main --json assets --jq '.assets[].name' || true)
+          if [[ "$(jq -r '.base.key // empty' previous.json)" == "$key" ]] && grep -qxF "$asset" <<<"$assets"; then
+            jq '.base' previous.json >base.json
+          else
+            echo "missing=true" >>"$GITHUB_OUTPUT"
+          fi
+
       - uses: docker/setup-buildx-action@v4
+        if: steps.base.outputs.missing
 
       - uses: docker/build-push-action@v7
+        if: steps.base.outputs.missing
         with:
           context: .
           file: Containerfile
+          target: base
           platforms: linux/amd64
           load: true
-          tags: localhost/housik:production
+          tags: localhost/housik-base:${{ steps.base.outputs.key }}
           labels: |
             org.opencontainers.image.source=https://github.com/Chipi-Chapa-Corp/housik
-            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Publish image to rolling deploy-main release
+      - name: Publish to rolling deploy-main release
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE_KEY: ${{ steps.base.outputs.key }}
+          BASE_ASSET: ${{ steps.base.outputs.asset }}
+          BASE_MISSING: ${{ steps.base.outputs.missing }}
         run: |
           set -euo pipefail
-          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
-
-          sha="${GITHUB_SHA}"
-          asset="housik-image-${sha}.tar.zst"
-          docker save localhost/housik:production | zstd -T0 -3 -q -o "$asset"
-          asset_sha256=$(sha256sum "$asset" | awk '{print $1}')
-
-          jq -n \
-            --arg sha "$sha" \
-            --arg asset "$asset" \
-            --arg sha256 "$asset_sha256" \
-            '{sha: $sha, asset: $asset, sha256: $sha256}' > release.json
+          sha256() { sha256sum "$1" | cut -d' ' -f1; }
 
           if ! gh release view deploy-main >/dev/null 2>&1; then
             gh release create deploy-main \
               --prerelease \
               --title "Auto-deploy main" \
-              --notes "Latest CI-verified production image for main." \
-              --target "$sha"
+              --notes "Latest CI-verified production build of main." \
+              --target "$GITHUB_SHA"
           fi
+
+          if [[ "$BASE_MISSING" == true ]]; then
+            docker save "localhost/housik-base:$BASE_KEY" | zstd -T0 -3 -q -o "$BASE_ASSET"
+            jq -n --arg key "$BASE_KEY" --arg asset "$BASE_ASSET" --arg sha256 "$(sha256 "$BASE_ASSET")" \
+              '{key: $key, asset: $asset, sha256: $sha256}' >base.json
+            gh release upload deploy-main "$BASE_ASSET" --clobber
+          fi
+
+          asset="housik-app-${GITHUB_SHA}.tar.zst"
+          jq -n --arg sha "$GITHUB_SHA" --arg asset "$asset" --arg sha256 "$(sha256 "$asset")" \
+            --slurpfile base base.json \
+            '{sha: $sha, asset: $asset, sha256: $sha256, base: $base[0]}' >release.json
 
           gh release upload deploy-main "$asset" --clobber
           gh release upload deploy-main release.json --clobber
 
           for old in $(gh release view deploy-main --json assets --jq '.assets[].name'); do
-            if [[ "$old" != "$asset" && "$old" != "release.json" ]]; then
+            if [[ "$old" != "$asset" && "$old" != "$BASE_ASSET" && "$old" != "release.json" ]]; then
               gh release delete-asset deploy-main "$old" --yes || true
             fi
           done

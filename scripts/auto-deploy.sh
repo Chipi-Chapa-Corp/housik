@@ -5,10 +5,11 @@ DEPLOY_DIR="${DEPLOY_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-https://github.com/Chipi-Chapa-Corp/housik/releases/download/deploy-main}"
 LOCAL_IMAGE="${LOCAL_IMAGE:-localhost/housik:production}"
 ROLLBACK_IMAGE="${ROLLBACK_IMAGE:-localhost/housik:rollback}"
+BASE_IMAGE="${BASE_IMAGE:-localhost/housik-base}"
 COMPOSE_FILE="${COMPOSE_FILE:-compose.production.yml}"
 CONTAINER="${CONTAINER:-housik-app}"
 APP_URL="${APP_URL:-http://127.0.0.1:4827/}"
-POLL_SECONDS="${POLL_SECONDS:-10}"
+POLL_SECONDS="${POLL_SECONDS:-5}"
 ERROR_BACKOFF_SECONDS="${ERROR_BACKOFF_SECONDS:-20}"
 SUPERSEDE_CHECK_SECONDS="${SUPERSEDE_CHECK_SECONDS:-5}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-60}"
@@ -49,17 +50,26 @@ cleanup() { rm -rf "$WORK_DIR"; }
 trap cleanup EXIT
 
 fetch_manifest() {
-  local body sha asset sha256
+  local body sha asset sha256 base_key base_asset base_sha256
   body=$(curl -fsSL --max-time 15 -H "Cache-Control: no-cache" "${RELEASE_BASE_URL}/release.json") || return 1
   sha=$(jq -r '.sha // empty' <<<"$body")
   asset=$(jq -r '.asset // empty' <<<"$body")
   sha256=$(jq -r '.sha256 // empty' <<<"$body")
+  base_key=$(jq -r '.base.key // empty' <<<"$body")
+  base_asset=$(jq -r '.base.asset // empty' <<<"$body")
+  base_sha256=$(jq -r '.base.sha256 // empty' <<<"$body")
 
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || return 1
   [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  if [[ -n "$base_key" ]]; then
+    [[ "$base_key" =~ ^[0-9a-f]{64}$ ]] || return 1
+    [[ "$base_asset" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+    [[ "$base_sha256" =~ ^[0-9a-f]{64}$ ]] || return 1
+  fi
 
-  printf '%s\t%s\t%s\n' "$sha" "$asset" "$sha256"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$sha" "$asset" "$sha256" "$base_key" "$base_asset" "$base_sha256"
 }
 
 download_with_supersede() {
@@ -164,6 +174,51 @@ sync_git_revision() {
   git reset -q --keep "$revision"
 }
 
+# Downloads what the release needs. The base image (Node, ffmpeg and
+# node_modules) is large but rarely changes, so it is skipped when present.
+# Without a base, the asset is a whole image. Releases were like that before, so
+# this keeps a revert to them deployable.
+download_release() {
+  local target_sha="$1" asset="$2" sha256="$3"
+  local base_key="$4" base_asset="$5" base_sha256="$6"
+
+  if [[ -n "$base_key" ]] && ! podman image exists "$BASE_IMAGE:$base_key"; then
+    download_with_supersede "$target_sha" "$base_asset" "$base_sha256" || return $?
+    zstd -dc "$DOWNLOADED_ARCHIVE" | podman load >/dev/null || return 1
+    rm -f "$DOWNLOADED_ARCHIVE"
+  fi
+  download_with_supersede "$target_sha" "$asset" "$sha256"
+}
+
+build_image() {
+  local revision="$1" base_key="$2" archive="$3"
+  local context="$WORK_DIR/context"
+  if [[ -z "$base_key" ]]; then
+    zstd -dc "$archive" | podman load >/dev/null
+    rm -f "$archive"
+    return 0
+  fi
+  rm -rf "$context"
+  mkdir "$context"
+  tar -C "$context" --use-compress-program=zstd -xf "$archive"
+  rm -f "$archive"
+  cat >"$context/Containerfile" <<CONTAINERFILE
+FROM $BASE_IMAGE:$base_key
+COPY --chown=node:node build ./build
+LABEL org.opencontainers.image.revision=$revision
+CONTAINERFILE
+  podman build -q --pull=never --layers=false --format docker \
+    -t "$LOCAL_IMAGE" -f "$context/Containerfile" "$context" >/dev/null
+}
+
+remove_old_bases() {
+  local current="$BASE_IMAGE:$1" image
+  [[ -n "$1" ]] || return 0
+  while read -r image; do
+    [[ "$image" == "$current" ]] || podman rmi "$image" >/dev/null 2>&1 || true
+  done < <(podman images --filter "reference=$BASE_IMAGE" --format '{{.Repository}}:{{.Tag}}')
+}
+
 remove_old_rollback() {
   local old_id="$1"
   [[ -n "$old_id" ]] || return 0
@@ -177,6 +232,7 @@ remove_old_rollback() {
 deploy_release() {
   local target_sha="$1"
   local archive="$2"
+  local base_key="$3"
   local previous_head old_rollback_id had_rollback=0
 
   previous_head=$(git rev-parse HEAD)
@@ -186,15 +242,14 @@ deploy_release() {
     had_rollback=1
   fi
 
+  build_image "$target_sha" "$base_key" "$archive"
   sync_git_revision "$target_sha" "$previous_head"
-
-  zstd -dc "$archive" | podman load >/dev/null
-  rm -f "$archive"
 
   if restart_container && wait_stable; then
     write_file .deploy-sha "$target_sha"
     rm -f .deploy-failed
     remove_old_rollback "$old_rollback_id"
+    remove_old_bases "$base_key"
     log "deployed $target_sha"
     return 0
   fi
@@ -228,7 +283,8 @@ attempts=0
 while ((attempts < MAX_SUPERSEDES)); do
   attempts=$((attempts + 1))
 
-  IFS=$'\t' read -r target_sha target_asset target_sha256 <<<"$manifest"
+  IFS=$'\t' read -r target_sha target_asset target_sha256 \
+    base_key base_asset base_sha256 <<<"$manifest"
 
   if [[ "$target_sha" == "$(read_file .deploy-sha)" ]]; then
     exit 0
@@ -238,7 +294,8 @@ while ((attempts < MAX_SUPERSEDES)); do
   fi
 
   dl_rc=0
-  download_with_supersede "$target_sha" "$target_asset" "$target_sha256" || dl_rc=$?
+  download_release "$target_sha" "$target_asset" "$target_sha256" \
+    "$base_key" "$base_asset" "$base_sha256" || dl_rc=$?
   if ((dl_rc == 2)); then
     manifest="$NEXT_MANIFEST"
     continue
@@ -247,7 +304,7 @@ while ((attempts < MAX_SUPERSEDES)); do
     exit 1
   fi
 
-  deploy_release "$target_sha" "$DOWNLOADED_ARCHIVE"
+  deploy_release "$target_sha" "$DOWNLOADED_ARCHIVE" "$base_key"
 
   newer_manifest=$(fetch_manifest 2>/dev/null || true)
   newer_sha="${newer_manifest%%$'\t'*}"

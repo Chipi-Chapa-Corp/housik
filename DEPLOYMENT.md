@@ -15,16 +15,21 @@ Pushing to `main` triggers `.github/workflows/ci.yml`:
 
 1. Concurrent runs on `main` are cancelled (`cancel-in-progress: true`), so a
    newer push interrupts any older check or image build.
-2. `npm run check`, `npm test`, and `./scripts/auto-deploy.test.sh` run first.
-3. On `main`, the image is built and uploaded to the rolling `deploy-main`
-   GitHub Release (`housik-image-<sha>.tar.zst` + atomic `release.json` with
-   its SHA-256 checksum).
-4. On `kitkat@server.local`, `housik-deploy.service` (`scripts/auto-deploy.sh`)
+2. The checks (`npm run check`, `npm test`, `./scripts/auto-deploy.test.sh`) and
+   the app build run in parallel, also on pull requests.
+3. On `main`, once all of them pass, the rolling `deploy-main` GitHub Release
+   gets the built app (`housik-app-<sha>.tar.zst`, about 1 MB) and then
+   `release.json`, which names the files to deploy and their SHA-256 checksums.
+4. The base image (`housik-base-<key>.tar.zst`: Node, ffmpeg and
+   `node_modules`, about 300 MB) is built and uploaded only when `Containerfile`,
+   `package.json`, `package-lock.json` or the official Node image changes. Such
+   a deploy takes a few minutes longer.
+5. On `kitkat@server.local`, `housik-deploy.service` (`scripts/auto-deploy.sh`)
    polls `release.json`, cancels an in-flight download if a newer commit is
-   published, verifies the SHA-256 checksum, loads `localhost/housik:production`,
-   syncs the checkout to that commit, recreates `housik-app` with
-   `podman-compose`, and rolls back automatically if health or stability checks
-   fail.
+   published, verifies the checksums, loads the base image if it is not there
+   yet, adds the app to it as `localhost/housik:production`, syncs the checkout
+   to that commit, recreates `housik-app` with `podman-compose`, and rolls back
+   automatically if health or stability checks fail.
 
 Install or inspect the watcher on the server:
 

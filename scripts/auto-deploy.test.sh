@@ -28,22 +28,38 @@ assert_file_not_contains() {
   ! grep -qF "$needle" "$file" || fail "$msg (unexpected '$needle' in $file)"
 }
 
+BASE_1=$(printf '1%.0s' {1..64})
+BASE_2=$(printf '2%.0s' {1..64})
+
 make_release_asset() {
   local sha="$1"
-  local asset="housik-image-${sha}.tar.zst"
-  printf 'image:%s' "$sha" | zstd -q -o "$STATE/assets/$asset"
+  local asset="housik-app-${sha}.tar.zst"
+  local app="$STATE/app-$sha"
+  mkdir -p "$app/build"
+  printf 'image:%s' "$sha" >"$app/build/index.js"
+  tar -C "$app" -cf - build | zstd -q -o "$STATE/assets/$asset"
   sha256sum "$STATE/assets/$asset" | awk '{print $1}'
+}
+
+make_base_asset() {
+  printf 'base:%s' "$1" | zstd -q -f -o "$STATE/assets/housik-base-$1.tar.zst"
 }
 
 publish_manifest() {
   local sha="$1"
   local sha256="$2"
-  local asset="housik-image-${sha}.tar.zst"
+  local base="${3:-$BASE_1}"
+  local base_asset="housik-base-${base}.tar.zst"
+  [[ -f "$STATE/assets/$base_asset" ]] || make_base_asset "$base"
   jq -n \
     --arg sha "$sha" \
-    --arg asset "$asset" \
+    --arg asset "housik-app-${sha}.tar.zst" \
     --arg sha256 "$sha256" \
-    '{sha: $sha, asset: $asset, sha256: $sha256}' >"$STATE/release.json"
+    --arg base "$base" \
+    --arg base_asset "$base_asset" \
+    --arg base_sha256 "$(sha256sum "$STATE/assets/$base_asset" | awk '{print $1}')" \
+    '{sha: $sha, asset: $asset, sha256: $sha256,
+      base: {key: $base, asset: $base_asset, sha256: $base_sha256}}' >"$STATE/release.json"
 }
 
 setup_fixture() {
@@ -53,7 +69,7 @@ setup_fixture() {
   STATE="$FIXTURE/state"
   ORIGIN="$FIXTURE/origin.git"
   APP="$FIXTURE/app"
-  mkdir -p "$MOCK_BIN" "$STATE/assets"
+  mkdir -p "$MOCK_BIN" "$STATE/assets" "$STATE/bases"
 
   git init -q --bare "$ORIGIN"
   git init -q -b main "$APP"
@@ -109,7 +125,7 @@ if [[ "$url" == *"/release.json" ]]; then
   cat "$STATE/release.json"
   exit 0
 fi
-if [[ "$url" == *"/housik-image-"* ]]; then
+if [[ "$url" == *"/housik-"* ]]; then
   if [[ -e /proc/$$/fd/9 ]]; then
     echo "FD9_LEAKED" >>"$STATE/events.log"
   fi
@@ -137,11 +153,29 @@ if [[ -e /proc/$$/fd/9 ]]; then
 fi
 cmd="$1"
 shift
+args=("$@")
 case "$cmd" in
   load)
     payload=$(cat)
     echo "load:$payload" >>"$STATE/events.log"
+    if [[ "$payload" == base:* ]]; then
+      touch "$STATE/bases/${payload#base:}"
+    else
+      printf '%s' "$payload" >"$STATE/tag_production"
+    fi
+    ;;
+  build)
+    context="${args[$((${#args[@]} - 1))]}"
+    base=$(sed -n 's/^FROM localhost\/housik-base://p' "$context/Containerfile")
+    [[ -f "$STATE/bases/$base" ]] || exit 125
+    payload=$(cat "$context/build/index.js")
+    echo "build:$payload:$base" >>"$STATE/events.log"
     printf '%s' "$payload" >"$STATE/tag_production"
+    ;;
+  images)
+    for base in "$STATE"/bases/*; do
+      echo "localhost/housik-base:${base##*/}"
+    done
     ;;
   image)
     sub="$1"
@@ -153,6 +187,8 @@ case "$cmd" in
           [[ -f "$STATE/tag_production" ]]
         elif [[ "$ref" == "localhost/housik:rollback" ]]; then
           [[ -f "$STATE/tag_rollback" ]]
+        elif [[ "$ref" == "localhost/housik-base:"* ]]; then
+          [[ -f "$STATE/bases/${ref##*:}" ]]
         else
           exit 1
         fi
@@ -250,7 +286,8 @@ publish_manifest "$COMMIT_2" "$sum2"
 run_once
 assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_2" "writes deployed sha"
 assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_2" "syncs git checkout"
-assert_file_contains "$STATE/events.log" "load:image:$COMMIT_2" "loads image archive"
+assert_file_contains "$STATE/events.log" "build:image:$COMMIT_2" "builds image from the app archive"
+assert_file_contains "$STATE/events.log" "load:base:$BASE_1" "loads missing base image"
 assert_file_contains "$STATE/events.log" "compose:-f compose.production.yml up -d --no-build --force-recreate:image:$COMMIT_2" "recreates container"
 assert_file_not_contains "$STATE/events.log" "FD9_LEAKED" "does not leak lock FD 9"
 
@@ -264,26 +301,51 @@ run_once
 assert_file_contains "$STATE/events.log" "rmi:image:$COMMIT_1" "removes superseded rollback image"
 assert_file_not_contains "$STATE/events.log" "rmi:image:$COMMIT_2" "keeps current rollback image"
 assert_file_not_contains "$STATE/events.log" "rmi:image:$COMMIT_3" "keeps active production image"
+assert_file_not_contains "$STATE/events.log" "download:housik-base-" "keeps using the base image it has"
+
+: >"$STATE/events.log"
+sum4=$(make_release_asset "$COMMIT_4")
+publish_manifest "$COMMIT_4" "$sum4" "$BASE_2"
+run_once
+assert_file_contains "$STATE/events.log" "load:base:$BASE_2" "loads changed base image"
+assert_file_contains "$STATE/events.log" "build:image:$COMMIT_4:$BASE_2" "builds on the changed base image"
+assert_file_contains "$STATE/events.log" "rmi:localhost/housik-base:$BASE_1" "removes the old base image"
+assert_file_not_contains "$STATE/events.log" "rmi:localhost/housik-base:$BASE_2" "keeps the current base image"
 pass "happy path, no-op, targeted cleanup, and FD 9 isolation"
+
+setup_fixture whole_image
+sum2=$(make_release_asset "$COMMIT_2")
+publish_manifest "$COMMIT_2" "$sum2"
+run_once
+asset="housik-image-${COMMIT_3}.tar.zst"
+printf 'image:%s' "$COMMIT_3" | zstd -q -o "$STATE/assets/$asset"
+jq -n --arg sha "$COMMIT_3" --arg asset "$asset" \
+  --arg sha256 "$(sha256sum "$STATE/assets/$asset" | awk '{print $1}')" \
+  '{sha: $sha, asset: $asset, sha256: $sha256}' >"$STATE/release.json"
+run_once
+assert_file_contains "$STATE/events.log" "load:image:$COMMIT_3" "loads the whole image"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_3" "deploys a release without a base image"
+pass "release with a whole image, as before a revert"
 
 setup_fixture supersede_mid_download
 sum2=$(make_release_asset "$COMMIT_2")
 sum3=$(make_release_asset "$COMMIT_3")
 publish_manifest "$COMMIT_2" "$sum2"
 cat >"$STATE/download_hook" <<HOOK
-if [[ "\$1" == "housik-image-${COMMIT_2}.tar.zst" ]]; then
-  jq -n --arg sha "$COMMIT_3" --arg asset "housik-image-${COMMIT_3}.tar.zst" --arg sha256 "$sum3" \
-    '{sha: \$sha, asset: \$asset, sha256: \$sha256}' >"$STATE/release.json"
+if [[ "\$1" == "housik-app-${COMMIT_2}.tar.zst" ]]; then
+  jq --arg sha "$COMMIT_3" --arg asset "housik-app-${COMMIT_3}.tar.zst" --arg sha256 "$sum3" \
+    '. + {sha: \$sha, asset: \$asset, sha256: \$sha256}' "$STATE/release.json" >"$STATE/newer.json"
+  mv "$STATE/newer.json" "$STATE/release.json"
   sleep 10
 fi
 HOOK
 run_once
 assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_3" "deploys superseding sha"
 assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_3" "syncs to superseding commit"
-assert_file_contains "$STATE/events.log" "download:housik-image-${COMMIT_2}.tar.zst" "started downloading stale release"
-assert_file_not_contains "$STATE/events.log" "downloaded:housik-image-${COMMIT_2}.tar.zst" "aborted stale download"
-assert_file_not_contains "$STATE/events.log" "load:image:$COMMIT_2" "never loaded stale image"
-assert_file_contains "$STATE/events.log" "load:image:$COMMIT_3" "loaded newest image"
+assert_file_contains "$STATE/events.log" "download:housik-app-${COMMIT_2}.tar.zst" "started downloading stale release"
+assert_file_not_contains "$STATE/events.log" "downloaded:housik-app-${COMMIT_2}.tar.zst" "aborted stale download"
+assert_file_not_contains "$STATE/events.log" "build:image:$COMMIT_2" "never loaded stale image"
+assert_file_contains "$STATE/events.log" "build:image:$COMMIT_3" "loaded newest image"
 pass "mid-download superseding aborts stale download"
 
 setup_fixture supersede_post_download
@@ -291,14 +353,15 @@ sum2=$(make_release_asset "$COMMIT_2")
 sum3=$(make_release_asset "$COMMIT_3")
 publish_manifest "$COMMIT_2" "$sum2"
 cat >"$STATE/download_hook" <<HOOK
-if [[ "\$1" == "housik-image-${COMMIT_2}.tar.zst" ]]; then
-  jq -n --arg sha "$COMMIT_3" --arg asset "housik-image-${COMMIT_3}.tar.zst" --arg sha256 "$sum3" \
-    '{sha: \$sha, asset: \$asset, sha256: \$sha256}' >"$STATE/release.json"
+if [[ "\$1" == "housik-app-${COMMIT_2}.tar.zst" ]]; then
+  jq --arg sha "$COMMIT_3" --arg asset "housik-app-${COMMIT_3}.tar.zst" --arg sha256 "$sum3" \
+    '. + {sha: \$sha, asset: \$asset, sha256: \$sha256}' "$STATE/release.json" >"$STATE/newer.json"
+  mv "$STATE/newer.json" "$STATE/release.json"
 fi
 HOOK
 SUPERSEDE_CHECK_SECONDS=60 run_once
 assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_3" "skips restarting stale release"
-assert_file_not_contains "$STATE/events.log" "load:image:$COMMIT_2" "never loaded stale image before restart"
+assert_file_not_contains "$STATE/events.log" "build:image:$COMMIT_2" "never loaded stale image before restart"
 pass "pre-restart superseding skips stale restart"
 
 setup_fixture checksum_mismatch
@@ -307,8 +370,17 @@ publish_manifest "$COMMIT_2" "00000000000000000000000000000000000000000000000000
 if run_once; then
   fail "expected checksum mismatch to fail"
 fi
-assert_file_not_contains "$STATE/events.log" "load:image:" "refuses to load corrupted archive"
-pass "checksum verification rejects corrupted archive"
+assert_file_not_contains "$STATE/events.log" "build:image:" "refuses to load corrupted archive"
+
+setup_fixture base_checksum_mismatch
+sum2=$(make_release_asset "$COMMIT_2")
+publish_manifest "$COMMIT_2" "$sum2"
+printf 'corrupted' | zstd -q -f -o "$STATE/assets/housik-base-$BASE_1.tar.zst"
+if run_once; then
+  fail "expected base checksum mismatch to fail"
+fi
+assert_file_not_contains "$STATE/events.log" "load:corrupted" "refuses to load corrupted base image"
+pass "checksum verification rejects corrupted archives"
 
 setup_fixture rollback
 sum2=$(make_release_asset "$COMMIT_2")
