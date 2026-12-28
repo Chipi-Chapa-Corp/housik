@@ -2,7 +2,7 @@
   import { Plus } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
-  import KindPicker from '#lib/KindPicker.svelte';
+  import KindSelect from '#lib/KindSelect.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import { FOOD_KINDS, isPlaceable, type MealKey } from '#lib/food.ts';
@@ -88,7 +88,7 @@
       </div>
     </div>
     {#if missing}<p class="form-error" role="alert">Choose an emoji</p>{/if}
-    <KindPicker {kind} {kinds} onChange={(next) => (chosenKind = next)} />
+    <KindSelect {kind} {kinds} onChange={(next) => (chosenKind = next)} />
     <div class="lists" role="group" aria-label="List">
       {#each plan.lists as entry (entry.id)}
         <button
