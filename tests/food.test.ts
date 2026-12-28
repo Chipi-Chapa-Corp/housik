@@ -28,7 +28,8 @@ import {
   saveShoppingItem,
   saveShoppingList,
   saveShoppingSubItems,
-  tripLists
+  tripLists,
+  updateShoppingItemSpec
 } from '../src/lib/server/lists.ts';
 import {
   forgetConsumptionMember,
@@ -353,6 +354,56 @@ test('an item says what it counts as, whatever list it is in', () => {
   saveShoppingItem(db, 't1', { ...same, id: soup, list_id: other, kind: 'snack' });
   assert.deepEqual(items().get(soup), [other, 'snack', 2]);
   assert.throws(() => saveShoppingList(db, 't2', { id: list, name: 'Супы' }), /List not found/);
+});
+
+test('something to buy with ingredients is bought as they are written', () => {
+  const db = createDb();
+  const list_id = saveShoppingList(db, 't1', { name: 'Party' });
+  const chips = { list_id, title: 'Chips', unit: 'packs' };
+  const id = saveShoppingItem(db, 't1', { ...chips, kind: 'other', portions: 8 });
+  const item = () => tripLists(db, 't1').shoppingLists[0].items[0];
+  const rows = () => {
+    const { lists, food } = trip(db);
+    return shoppingRows(lists, portionTotals(food)).map(({ name, amount }) => [name, amount]);
+  };
+  assert.deepEqual(rows(), [['Chips', '8 packs']]);
+
+  const [paprika] = saveShoppingSubItems(db, 't1', id, [
+    { title: 'Paprika', amount: 2, unit: 'packs' }
+  ]);
+  assert.deepEqual(rows(), [['Paprika', '2 packs']]);
+  assert.throws(() => updateShoppingItemSpec(db, 't1', id, { portions: 3 }), /ingredients/);
+  saveShoppingItem(db, 't1', { ...chips, id, portions: 5 });
+  assert.deepEqual(rows(), [['Paprika', '2 packs']]);
+  saveShoppingSubItems(db, 't1', id, [
+    { ...paprika, amount: 3 },
+    { title: 'Salt', amount: 4, unit: 'packs' }
+  ]);
+  assert.deepEqual(rows(), [
+    ['Paprika', '3 packs'],
+    ['Salt', '4 packs']
+  ]);
+  // Without them it is what it was.
+  saveShoppingSubItems(db, 't1', id, []);
+  assert.deepEqual(rows(), [['Chips', '8 packs']]);
+
+  // A recipe for four stays one when a dish is only bought for a while.
+  const recipe = [{ title: 'Potatoes', amount: 2, unit: 'kg' }];
+  saveShoppingItem(db, 't1', { ...chips, id, kind: 'meal', serves: 4 });
+  saveShoppingSubItems(db, 't1', id, recipe);
+  setFoodPick(db, 't1', { item_id: id, member_id: 'm1', portions: 6 });
+  assert.deepEqual(rows(), [['Potatoes', '3 kg']]);
+  saveShoppingItem(db, 't1', { ...chips, id, kind: 'other' });
+  assert.deepEqual(rows(), [['Potatoes', '2 kg']]);
+  saveShoppingItem(db, 't1', { ...chips, id, kind: 'meal' });
+  assert.deepEqual([rows(), item().serves], [[['Potatoes', '3 kg']], 4]);
+
+  // From when they were multiplied: the same is bought.
+  db.exec("UPDATE shopping_items SET kind='other',portions=9,serves=NULL");
+  migrateLists(db);
+  migrateLists(db);
+  assert.deepEqual(rows(), [['Potatoes', '18 kg']]);
+  assert.equal(item().sub_items[0].amount, 18);
 });
 
 test('items get the kind their list had', () => {

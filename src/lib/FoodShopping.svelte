@@ -109,11 +109,7 @@
                   <span class="what"
                     ><span lang={lang(use.title)}>{use.title}</span>
                     <small
-                      >{#if isPicked(use)}<PortionsOf
-                          {use}
-                        />{:else if !use.subId}{KIND_TITLES.other}{:else if use.each !== use.amount}{formatCount(
-                          use.portions
-                        )}&nbsp;×&nbsp;{use.each}{/if}</small
+                      >{#if isPicked(use)}<PortionsOf {use} />{:else}{KIND_TITLES.other}{/if}</small
                     ></span
                   >
                   <b>{use.amount}</b>

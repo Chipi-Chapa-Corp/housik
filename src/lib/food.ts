@@ -126,6 +126,13 @@ export function foodLetters(title: string): string {
  */
 export const DRINKS_IN_TABLE: boolean = false;
 
+export const KIND_NOTES: Record<FoodKind, string> = {
+  meal: 'Counts as portions',
+  snack: 'In the table, but not counted',
+  drink: DRINKS_IN_TABLE ? 'In the table, but not counted' : 'Only picked, not in the table',
+  other: 'Only on the shopping list'
+};
+
 export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snacks' | 'drinks';
 const ALL_MEALS: { key: MealKey; title: string; needs: number }[] = [
   { key: 'breakfast', title: 'Breakfast', needs: 1 },

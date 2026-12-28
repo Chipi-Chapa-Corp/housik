@@ -329,6 +329,18 @@ function migrateFood(db: Database.Database) {
     for (const list of lists)
       update.run(listKind(list.kind, list.is_food === 1, list.name), list.id);
   })();
+
+  // Ingredients of things to buy used to be multiplied by how many of the thing there were.
+  db.transaction(() => {
+    db.exec(`
+UPDATE shopping_sub_items SET amount=MAX(0.001, ROUND(shopping_sub_items.amount*si.portions/COALESCE(si.serves,1),3))
+FROM shopping_items si
+WHERE si.id=shopping_sub_items.item_id AND si.kind='other' AND si.portions>0 AND si.portions!=COALESCE(si.serves,1);
+UPDATE shopping_items SET serves=portions
+WHERE kind='other' AND portions>0 AND portions!=COALESCE(serves,1)
+  AND id IN (SELECT item_id FROM shopping_sub_items);
+`);
+  })();
 }
 
 function nextShoppingListPosition(db: Database.Database, tripId: string): number {
@@ -648,6 +660,7 @@ export function saveShoppingItem(
         );
       }
       saveLook(itemId);
+      matchIngredients(db, itemId, true);
     })();
     return itemId;
   }
@@ -683,6 +696,22 @@ export function saveShoppingItem(
   return itemId;
 }
 
+const hasIngredients = (db: Database.Database, itemId: string) =>
+  Boolean(db.prepare('SELECT 1 FROM shopping_sub_items WHERE item_id=?').get(itemId));
+
+/**
+ * The ingredients of something that is just bought are bought as they are written, so they are for
+ * as many portions as it has. The number someone set is there again without ingredients, and so is
+ * the recipe when it becomes food.
+ */
+function matchIngredients(db: Database.Database, itemId: string, hadIngredients: boolean) {
+  if (!hasIngredients(db, itemId)) return;
+  db.prepare(
+    `UPDATE shopping_items SET ${hadIngredients ? 'portions=COALESCE(serves,1)' : 'serves=portions'}
+     WHERE id=? AND kind='other'`
+  ).run(itemId);
+}
+
 export function updateShoppingItemSpec(
   db: Database.Database,
   tripId: string,
@@ -702,6 +731,8 @@ export function updateShoppingItemSpec(
   if (isFood && input.portions !== undefined) {
     throw new Error('People pick the portions of this food themselves.');
   }
+  if (input.portions !== undefined && hasIngredients(db, itemId))
+    throw new Error('Change the amounts of its ingredients instead.');
   const portionSize =
     input.portion_size !== undefined
       ? parseItemAmount(input.portion_size)
@@ -841,6 +872,7 @@ export function saveShoppingSubItems(
       );
     }
 
+    matchIngredients(db, itemId, existingRows.length > 0);
     return saved;
   })();
 }

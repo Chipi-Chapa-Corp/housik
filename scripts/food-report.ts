@@ -60,6 +60,15 @@ function onlyFilled(before: string, after: string | undefined): boolean {
   );
 }
 
+/** Ingredients of things to buy get the whole amount instead of the one for each thing. */
+function onlyMultiplied(key: string, before: string, after: string | undefined): boolean {
+  if (!after || !key.startsWith('shopping_sub_items ')) return false;
+  const now = JSON.parse(after) as Row;
+  return Object.entries(JSON.parse(before) as Row).every(
+    ([column, value]) => column === 'amount' || value === now[column]
+  );
+}
+
 function oldTables(db: Database.Database): Map<string, string[]> {
   const tables = db
     .prepare(
@@ -151,8 +160,12 @@ export function foodReport(live: Database.Database): { lines: string[]; ok: bool
   const kept = snapshot(after, tables);
   const different = [...values].filter(([key, row]) => kept.get(key) !== row);
   const filled = different.filter(([key, row]) => onlyFilled(row, kept.get(key))).length;
-  const changed = different.length - filled;
+  const multiplied = different.filter(([key, row]) =>
+    onlyMultiplied(key, row, kept.get(key))
+  ).length;
+  const changed = different.length - filled - multiplied;
   if (filled) say(`Rows that only get a value where there was none: ${filled}.`);
+  if (multiplied) say(`Ingredients of things to buy that get their whole amount: ${multiplied}.`);
   const updated = snapshot(after, oldTables(after));
   update();
   const again = snapshot(after, oldTables(after));

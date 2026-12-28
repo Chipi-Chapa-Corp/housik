@@ -4,7 +4,7 @@
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
   import FoodPlate from '#lib/FoodPlate.svelte';
-  import KindPicker from '#lib/KindPicker.svelte';
+  import KindSelect from '#lib/KindSelect.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import Modal from '#lib/Modal.svelte';
   import Stepper from '#lib/Stepper.svelte';
@@ -162,8 +162,9 @@
     >
   </div>
 
-  <div class="kind">
-    <KindPicker kind={item.kind} onChange={(kind) => plan.saveItem(itemId, { kind })} />
+  <div class="select-label kind">
+    <span aria-hidden="true">Type</span>
+    <KindSelect kind={item.kind} onChange={(kind) => plan.saveItem(itemId, { kind })} />
   </div>
 
   {#if hasPlate(item.kind)}
@@ -215,6 +216,7 @@
               label="How much to buy"
               value={roundPortions(item.portions * item.portion_size)}
               min={1}
+              boxed
               onChange={(value) => plan.saveItem(itemId, { portions: value, portion_size: 1 })}
             />
           {/if}
@@ -244,16 +246,15 @@
       {/if}
       <div class="heading">
         <h3>Ingredients</h3>
-        {#if ingredients.length && !item.batch}
+        {#if eaten && ingredients.length && !item.batch}
           <span class="serves"
-            >{eaten ? 'for' : '×'}
+            >for
             <Stepper
-              label={eaten ? 'Ingredients for portions' : 'How many'}
-              value={eaten ? item.serves : item.portions}
+              label="Ingredients for portions"
+              value={item.serves}
               min={1}
-              onChange={(value) =>
-                plan.saveItem(itemId, eaten ? { serves: value } : { portions: value })}
-            />{#if eaten}{item.serves === 1 ? 'portion' : 'portions'}{/if}</span
+              onChange={(value) => plan.saveItem(itemId, { serves: value })}
+            />{item.serves === 1 ? 'portion' : 'portions'}</span
           >
         {/if}
       </div>
@@ -513,6 +514,7 @@
   .buy :global(select),
   .buy :global(div > input) {
     width: 130px;
+    min-width: 0;
   }
 
   .one {

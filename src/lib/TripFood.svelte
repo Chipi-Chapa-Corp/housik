@@ -150,9 +150,7 @@
       amount: eaten
         ? ''
         : item.sub_items.length
-          ? item.portions === 1
-            ? ''
-            : `×${formatCount(item.portions)}`
+          ? ''
           : formatAmount(item.portions * item.portion_size, item.unit)
     };
   }
@@ -310,14 +308,6 @@
           aria-label={list.name}
         >
           <div class="list-name">
-            <h3>{list.name}</h3>
-            <button
-              type="button"
-              class="icon-btn"
-              aria-label={`Edit ${list.name}`}
-              onclick={() => (panel = { kind: 'list', listId: list.id })}
-              ><Pencil size={15} /></button
-            >
             {#if plan.lists.length > 1}
               <button
                 type="button"
@@ -329,6 +319,14 @@
                 ><GripVertical size={18} /></button
               >
             {/if}
+            <h3>{list.name}</h3>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label={`Edit ${list.name}`}
+              onclick={() => (panel = { kind: 'list', listId: list.id })}
+              ><Pencil size={15} /></button
+            >
           </div>
           <div class="tiles">
             {#each list.items as item (item.id)}
@@ -710,8 +708,11 @@
     color: var(--ink-3);
   }
 
+  /* The dots are right before the name, above the edge of the tiles. */
   .list-name .grip {
-    margin-left: auto;
+    width: 34px;
+    margin: 0 -4px 0 -11px;
+    border-radius: 12px;
     cursor: grab;
     touch-action: none;
   }

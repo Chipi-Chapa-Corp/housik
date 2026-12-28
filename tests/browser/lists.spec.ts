@@ -22,13 +22,20 @@ async function pickEmoji(page: Page, button: string, emoji: string) {
   await dialog.getByRole('group', { name: 'Emojis' }).getByRole('button', { name: emoji }).click();
 }
 
+/** Chooses what something is in the open window. */
+async function pickType(page: Page, type: string) {
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByRole('button', { name: /^Type: / }).click();
+  await dialog.getByRole('option', { name: type, exact: true }).click();
+}
+
 /** Adds something to a list and leaves its panel open. */
 async function addFood(page: Page, list: string, title: string, kind = 'Meal') {
   await page.getByRole('button', { name: `Add to ${list}`, exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill(title);
   await pickEmoji(page, 'Choose an emoji', '🍲');
-  await dialog.getByRole('radio', { name: kind, exact: true }).click();
+  await pickType(page, kind);
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();
   return dialog;
@@ -261,18 +268,12 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
       saved(page, 'shoppingItem'),
       sheet.getByRole('combobox', { name: /^List/ }).selectOption('Sweets')
     ]);
-    await Promise.all([
-      saved(page, 'shoppingItem'),
-      sheet.getByRole('radio', { name: 'Snack' }).click()
-    ]);
+    await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Snack')]);
     await done(page);
     await expect(page.getByText('You picked 0 meal portions')).toBeVisible();
     await expect(meal(page, '2026-11-21', 'dinner').locator('.chip')).toHaveCount(1);
     await tile(page, 'Soup').click();
-    await Promise.all([
-      saved(page, 'shoppingItem'),
-      sheet.getByRole('radio', { name: 'Just buy' }).click()
-    ]);
+    await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Just buy')]);
     await expect(page.locator('.chip')).toHaveCount(0);
 
     // Its amount is for everyone, with the unit right next to it.
@@ -306,16 +307,37 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
 
   await addList(page, 'Party');
   const dialog = page.locator('dialog[open]');
-  const kind = (name: string) => dialog.getByRole('radio', { name, exact: true });
+  const type = dialog.getByRole('button', { name: /^Type: / });
   await addFood(page, 'Party', 'Napkins', 'Just buy');
   const amount = dialog.getByRole('textbox', { name: 'How much to buy: how many' });
-  await amount.fill('90');
-  await Promise.all([saved(page, 'shoppingItem'), amount.press('Enter')]);
-  await done(page);
+  // A typed amount is saved without Enter too.
+  await amount.click();
+  await page.keyboard.type('90');
+  await Promise.all([saved(page, 'shoppingItem'), done(page)]);
   await expect(page.getByText('No food to pick yet')).toBeVisible();
+  // With ingredients only they are bought, as they are written. Without them it's the same again.
+  await tile(page, 'Napkins').click();
+  await dialog.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await dialog.getByLabel('Ingredient', { exact: true }).fill('Red ones');
+  const red = dialog.getByLabel('Red ones: amount');
+  await red.fill('20');
+  await Promise.all([saved(page, 'shoppingItem'), red.press('Tab')]);
+  await expect(dialog.getByRole('button', { name: /one more$/ })).toHaveCount(0);
+  await expect(dialog.getByText('Who wants it')).toHaveCount(0);
+  await dialog.getByRole('combobox', { name: 'Red ones: unit' }).selectOption('');
+  await done(page);
+  await expect(tile(page, 'Napkins')).not.toContainText('90');
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await expect(page.locator('.line', { hasText: 'Red ones' }).locator('.amount')).toHaveText('20');
+  await expect(page.locator('.line', { hasText: 'Napkins' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to Lists' }).click();
+  await tile(page, 'Napkins').click();
+  await dialog.getByRole('button', { name: 'Remove Red ones' }).click();
+  await expect(amount).toHaveValue('90');
+  await done(page);
   // The next thing starts as the last one was.
   await page.getByRole('button', { name: 'Add to Party', exact: true }).click();
-  await expect(kind('Just buy')).toBeChecked();
+  await expect(type).toHaveAccessibleName('Type: Just buy');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await addFood(page, 'Party', 'Cola', 'Drink');
   await done(page);
@@ -323,12 +345,12 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   await expect(tile(page, 'Napkins')).toContainText('90');
 
   await tile(page, 'Napkins').click();
-  await Promise.all([saved(page, 'shoppingItem'), kind('Snack').click()]);
+  await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Snack')]);
   await expect(dialog.getByText('Who wants it')).toBeVisible();
   await page.reload();
-  await expect(kind('Snack')).toBeChecked();
+  await expect(type).toHaveAccessibleName('Type: Snack');
   // Going back shows the old amount again.
-  await Promise.all([saved(page, 'shoppingItem'), kind('Just buy').click()]);
+  await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Just buy')]);
   await page.reload();
   await expect(amount).toHaveValue('90');
   await done(page);
@@ -336,9 +358,17 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   // Only something to eat can be added to a meal.
   await meal(page, '2026-11-20', 'snacks').click();
   await dialog.getByRole('button', { name: 'Something new', exact: true }).click();
-  await expect(kind('Snack')).toBeChecked();
-  await expect(kind('Meal')).toBeVisible();
-  await expect(kind('Just buy')).toHaveCount(0);
+  await expect(type).toHaveAccessibleName('Type: Snack');
+  await type.press('ArrowDown');
+  await expect(dialog.getByRole('option')).toHaveText([/Meal/, /Snack.*not counted/]);
+  // Escape closes only the menu, and the keys work too.
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('option')).toHaveCount(0);
+  await expect(type).toBeFocused();
+  await type.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await expect(type).toHaveAccessibleName('Type: Meal');
 });
 
 test('picking for one person changes nobody else', async ({ page }) => {
