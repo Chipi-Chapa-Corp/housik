@@ -9,7 +9,6 @@ import {
   parseMeal,
   roundPortions,
   type Meal,
-  USUAL_A_DAY,
   type MealKey
 } from '#lib/food.ts';
 import type {
@@ -73,10 +72,6 @@ CREATE TABLE IF NOT EXISTS food_picks (
  portions REAL NOT NULL CHECK(portions > 0),
  PRIMARY KEY(item_id, member_id)
 );
-CREATE TABLE IF NOT EXISTS food_a_day (
- member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
- portions REAL NOT NULL CHECK(portions > 0)
-);
 `);
   // Portions used to exist only inside a meal, so what someone put into meals is what they picked.
   // Nobody has more in meals than they picked, unless the older version ran in between.
@@ -89,8 +84,6 @@ CREATE TABLE IF NOT EXISTS food_a_day (
      WHERE excluded.portions > food_picks.portions`
   );
   const slotColumns = tableColumns(db, 'consumption_slots');
-  if (!slotColumns.includes('needs'))
-    db.exec('ALTER TABLE consumption_slots ADD COLUMN needs REAL CHECK(needs >= 0)');
   if (!slotColumns.includes('off'))
     db.exec('ALTER TABLE consumption_slots ADD COLUMN off INTEGER NOT NULL DEFAULT 0');
 }
@@ -134,7 +127,7 @@ export function pickTotals(db: Database.Database, tripId: string): Map<string, n
 export function tripConsumption(db: Database.Database, tripId: string): ConsumptionSlot[] {
   const slotRows = db
     .prepare(
-      `SELECT id,trip_id,day,title,time,needs,off
+      `SELECT id,trip_id,day,title,time,off
        FROM consumption_slots
        WHERE trip_id=?
        ORDER BY CASE WHEN day='' THEN 1 ELSE 0 END ASC, day ASC, position ASC, rowid ASC`
@@ -361,24 +354,6 @@ export function setFoodPick(
   return { item_id: input.item_id, member_id: input.member_id, portions };
 }
 
-/** Meal portions someone eats on a day with all meals. The usual number isn't stored. */
-export function setPortionsADay(
-  db: Database.Database,
-  tripId: string,
-  input: { member_id: string; portions: number }
-) {
-  assertMember(db, tripId, input.member_id);
-  const portions = parsePortionCount(input.portions);
-  if (portions <= 0) throw new Error('Enter more than zero portions a day.');
-  if (portions === USUAL_A_DAY)
-    db.prepare('DELETE FROM food_a_day WHERE member_id=?').run(input.member_id);
-  else
-    db.prepare(
-      `INSERT INTO food_a_day(member_id,portions) VALUES(?,?)
-       ON CONFLICT(member_id) DO UPDATE SET portions=excluded.portions`
-    ).run(input.member_id, portions);
-}
-
 export type MealRef = { day: string; meal: MealKey };
 
 /** The table as people see it, with a stored slot for every meal that is on. */
@@ -427,28 +402,16 @@ function entryIn(db: Database.Database, tripId: string, slotId: string, itemId: 
   return entryId;
 }
 
-/** Turns a meal of one day on or off for everyone, or changes how many portions it needs. */
-export function setMeal(
-  db: Database.Database,
-  tripId: string,
-  input: MealRef & { on?: boolean; needs?: number }
-) {
+/** Turns a meal of one day on or off for everyone. */
+export function setMeal(db: Database.Database, tripId: string, input: MealRef & { on: boolean }) {
   db.transaction(() => {
     const meal = findMeal(db, tripId, input);
     const slotIds = meal.slots.map((slot) => slot.id);
-    if (!slotIds.length && input.on !== false)
-      slotIds.push(addMeal(db, tripId, meal.day, meal.key));
-    if (input.on !== undefined)
-      for (const slotId of slotIds)
-        db.prepare('UPDATE consumption_slots SET off=? WHERE id=? AND trip_id=?').run(
-          Number(!input.on),
-          slotId,
-          tripId
-        );
-    if (input.needs !== undefined && slotIds.length)
-      db.prepare('UPDATE consumption_slots SET needs=? WHERE id=? AND trip_id=?').run(
-        parsePortionCount(input.needs),
-        slotIds[0],
+    if (!slotIds.length && input.on) slotIds.push(addMeal(db, tripId, meal.day, meal.key));
+    for (const slotId of slotIds)
+      db.prepare('UPDATE consumption_slots SET off=? WHERE id=? AND trip_id=?').run(
+        Number(!input.on),
+        slotId,
         tripId
       );
   })();

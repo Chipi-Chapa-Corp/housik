@@ -5,8 +5,6 @@ export type Member = {
   username: string;
   color: number;
   avatar?: string;
-  /** Meal portions they eat on a day with all meals, when it's not the usual number. */
-  a_day?: number | null;
 };
 export type Tag = { id: string; trip_id: string; name: string; members: string[] };
 export type Choice = {
@@ -129,8 +127,6 @@ export type ConsumptionSlot = {
   day: string;
   title: string;
   time: string;
-  /** Portions each person eats in this meal, or null for the usual amount. */
-  needs: number | null;
   /** Turned off for everyone. Its food waits for another meal. */
   off: boolean;
   entries: ConsumptionEntry[];

@@ -21,19 +21,16 @@ import {
   FOOD_KINDS,
   isEaten,
   isPlaceable,
-  judge,
   mealPortions,
   MEALS,
   mealTable,
   parseFoodKind,
   parseMeal,
   placedFood,
-  ownNeeds,
   plateOf,
   portionTotals,
   roundPortions,
   shoppingRows,
-  tripNeeds,
   type ShoppingRow
 } from '#lib/food.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
@@ -241,7 +238,7 @@ const ITEM_PROPERTIES = {
     type: 'string',
     enum: [...FOOD_KINDS],
     description:
-      'What the item is. meal, snack and drink are eaten: people pick portions with set_food_portions, and only meals count towards how much food someone needs. other is just bought, such as napkins or cherry tomatoes for everyone, and has one amount.'
+      'What the item is. meal, snack and drink are eaten: people pick portions with set_food_portions, and only meals count as meal portions. other is just bought, such as napkins or cherry tomatoes for everyone, and has one amount.'
   },
   portions: {
     type: 'number',
@@ -300,7 +297,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_trip',
     description:
-      'Get full trip overview: details, members, tags, shopping list summaries, current user identity, balances, unpaid transfers, how much food everyone still has to pick, and counts.',
+      'Get full trip overview: details, members, tags, shopping list summaries, current user identity, balances, unpaid transfers, how many meal portions everyone picked, and counts.',
     inputSchema: schema({})
   },
   {
@@ -514,7 +511,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_food_plan',
     description:
-      'Get the Food page: which meals each day has and how many portions a person eats in them, what everyone picked and whether it is enough, where picked portions are in the table of meals, and which ones still have no meal (to_place). People who have not picked anything yet have has_picked false, and nothing is bought for them until they do. Filter by memberId or day; large unfiltered responses automatically summarize.',
+      'Get the Food page: which meals each day has, what everyone picked and how many meal portions that is, where picked portions are in the table of meals, and which ones still have no meal (to_place). People who have not picked anything yet have has_picked false, and nothing is bought for them until they do. Filter by memberId or day; large unfiltered responses automatically summarize.',
     inputSchema: schema({
       memberId: { type: 'string', description: 'Only this member.' },
       day: { type: 'string', description: 'Only this day of the table (YYYY-MM-DD).' },
@@ -576,15 +573,14 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'set_meal',
     description:
-      'Turn a meal of one day on or off for everyone, or change how many portions each person eats in it. These numbers add up to what everyone needs for the trip. Food in a meal that is turned off stays picked and waits for another meal.',
+      'Turn a meal of one day on or off for everyone. Food in a meal that is turned off stays picked and waits for another meal.',
     inputSchema: schema(
       {
         day: { type: 'string', description: 'Day of the trip (YYYY-MM-DD).' },
         meal: { type: 'string', enum: MEALS.map(({ key }) => key) },
-        on: { type: 'boolean', description: 'Whether the group has this meal.' },
-        needs: { type: 'number', description: 'Portions each person eats in this meal (0+).' }
+        on: { type: 'boolean', description: 'Whether the group has this meal.' }
       },
-      ['day', 'meal']
+      ['day', 'meal', 'on']
     )
   },
   {
@@ -1075,7 +1071,7 @@ function loadTripSnapshot(db: Database.Database, tripId: string) {
   if (!trip) throw new Error('Trip not found.');
   const members = db
     .prepare(
-      'SELECT m.id,m.trip_id,m.name,m.username,m.color,m.user_id,d.portions AS a_day FROM members m LEFT JOIN food_a_day d ON d.member_id=m.id WHERE m.trip_id=? ORDER BY m.rowid'
+      'SELECT id,trip_id,name,username,color,user_id FROM members WHERE trip_id=? ORDER BY rowid'
     )
     .all(tripId) as (Member & { user_id: string | null })[];
   const tags = (
@@ -1478,30 +1474,18 @@ function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSna
     items: new Map(
       snapshot.shoppingLists.flatMap((list) => list.items.map((item) => [item.id, item]))
     ),
-    need: tripNeeds(table),
     rows: shoppingRows(snapshot.shoppingLists, totals)
   };
 }
 type FoodPlan = ReturnType<typeof foodPlan>;
 
-const ENOUGH_FOOD = {
-  none: 'nothing_picked',
-  low: 'too_little',
-  ok: 'enough',
-  high: 'too_much'
-} as const;
-
 function formatPersonFood(plan: FoodPlan, member: Member, currentMemberId: string | null) {
   const person = plan.people.get(member.id)!;
-  const need = ownNeeds(plan.need, member.a_day);
-  const { state, picked } = judge(mealPortions(person, plan.kinds), need);
   return {
     member_id: member.id,
     name: member.name,
     is_current_user: member.id === currentMemberId,
-    meal_portions: picked,
-    state: ENOUGH_FOOD[state],
-    ...(member.a_day ? { portions_a_day: member.a_day, meal_portions_needed: need } : {}),
+    meal_portions: mealPortions(person, plan.kinds),
     ...(person.portions.size ? {} : { has_picked: false })
   };
 }
@@ -1741,8 +1725,7 @@ function personResult(
       plan,
       snapshot.members.find((member) => member.id === memberId)!,
       currentMemberId
-    ),
-    meal_portions_needed_each: plan.need
+    )
   };
 }
 
@@ -1829,7 +1812,6 @@ async function executeTripTool(
         })),
         shopping_lists: snapshot.shoppingLists.map(formatShoppingListSummary),
         food: {
-          meal_portions_needed_each: plan.need,
           people: snapshot.members.map((member) => formatPersonFood(plan, member, ctx.memberId))
         },
         balances: ledger,
@@ -2335,7 +2317,6 @@ async function executeTripTool(
       );
       const build = (full: boolean, truncated = false): Record<string, unknown> => ({
         trip_id: tripId,
-        meal_portions_needed_each: plan.need,
         ...(full ? {} : { summary_only: true }),
         ...(truncated
           ? {
@@ -2351,7 +2332,7 @@ async function executeTripTool(
             );
             return {
               meal: meal.key,
-              ...(meal.on ? { needs_each: meal.needs } : { off: true }),
+              ...(meal.on ? {} : { off: true }),
               ...(here.length
                 ? {
                     food: [...new Set(here.map((entry) => entry.itemId))].map((itemId) => {
@@ -2439,25 +2420,11 @@ async function executeTripTool(
     case 'set_meal': {
       const day = parseSlotDay(rawArgs.day);
       const meal = parseMeal(rawArgs.meal);
-      if (rawArgs.on === undefined && rawArgs.needs === undefined)
-        throw new Error('Pass on or needs.');
-      if (rawArgs.on !== undefined && typeof rawArgs.on !== 'boolean')
-        throw new Error('Invalid on.');
-      setMeal(db, tripId, {
-        day,
-        meal,
-        on: rawArgs.on,
-        needs: rawArgs.needs === undefined ? undefined : parsePortionCount(rawArgs.needs)
-      });
+      if (typeof rawArgs.on !== 'boolean') throw new Error('Pass on: true or false.');
+      setMeal(db, tripId, { day, meal, on: rawArgs.on });
       const plan = foodPlan(db, loadTripSnapshot(db, tripId));
       const saved = plan.table.flat().find((entry) => entry.day === day && entry.key === meal)!;
-      return jsonResult({
-        day,
-        meal,
-        on: saved.on,
-        needs_each: saved.needs,
-        meal_portions_needed_each: plan.need
-      });
+      return jsonResult({ day, meal, on: saved.on });
     }
 
     case 'update_food_note': {

@@ -150,19 +150,17 @@ export function tripData(tripId: string) {
   const members = (
     db
       .prepare(
-        `SELECT m.id,m.trip_id,m.name,m.username,m.color,m.user_id,u.avatar_version,d.portions AS a_day
-         FROM members m LEFT JOIN users u ON u.id=m.user_id
-         LEFT JOIN food_a_day d ON d.member_id=m.id WHERE m.trip_id=? ORDER BY m.rowid`
+        `SELECT m.id,m.trip_id,m.name,m.username,m.color,m.user_id,u.avatar_version
+         FROM members m LEFT JOIN users u ON u.id=m.user_id WHERE m.trip_id=? ORDER BY m.rowid`
       )
       .all(tripId) as (Member & { user_id: string | null; avatar_version: string | null })[]
-  ).map(({ id, trip_id, name, username, color, user_id, avatar_version, a_day }) => ({
+  ).map(({ id, trip_id, name, username, color, user_id, avatar_version }) => ({
     id,
     trip_id,
     name,
     username,
     color,
-    avatar: avatarUrl(user_id, avatar_version),
-    a_day
+    avatar: avatarUrl(user_id, avatar_version)
   }));
   const tags = (
     db.prepare('SELECT * FROM tags WHERE trip_id=? ORDER BY rowid').all(tripId) as Omit<

@@ -4,17 +4,7 @@
   import MealIcon from '#lib/MealIcon.svelte';
   import { EDGE, edgeScroll } from '#lib/edge-scroll.ts';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import {
-    formatCount,
-    judge,
-    MEALS,
-    roundPortions,
-    shareOf,
-    TOO_MUCH,
-    type Meal,
-    type MealKey,
-    type MealSpot
-  } from '#lib/food.ts';
+  import { formatCount, MEALS, type Meal, type MealKey, type MealSpot } from '#lib/food.ts';
 
   let {
     plan,
@@ -66,46 +56,14 @@
 
   const keyOf = (place: Place) => (place ? `${place.day} ${place.meal}` : 'none');
 
-  /** A day isn't short of food while there is still some to place. */
-  const placing = $derived(
-    people.some(({ memberId }) =>
-      [...(plan.placed.get(memberId)?.unplaced.keys() ?? [])].some(
-        (itemId) => plan.kinds.get(itemId) === 'meal'
-      )
-    )
-  );
-
   const rows = $derived(
     plan.table.map((meals) => {
       const day = meals[0].day;
-      const picked = people.reduce(
-        (sum, { memberId }) =>
-          sum +
-          placedOf(memberId)
-            .filter((entry) => entry.day === day && plan.kinds.get(entry.itemId) === 'meal')
-            .reduce((total, entry) => total + entry.portions, 0),
-        0
-      );
-      const each = meals.reduce((sum, meal) => sum + (meal.on ? meal.needs : 0), 0);
-      const need = roundPortions(
-        each * people.reduce((sum, { memberId }) => sum + shareOf(plan.aDayOf(memberId)), 0)
-      );
-      // One portion here or there is nothing to worry about when it's for the whole group.
-      const least = look ? 1 : people.length + 1;
-      const short = Math.floor(need - picked + 0.01);
-      const extra = Math.floor(picked - need * TOO_MUCH + 0.01);
-      const low = placing ? 'placing' : 'low';
-      const state = picked <= 0 ? 'none' : short >= least ? low : extra >= least ? 'high' : 'ok';
       const date = new Date(`${day}T12:00:00`);
       return {
         day,
         meals,
-        need,
-        state,
         some: meals.some((meal) => meal.on),
-        fill: Math.min(100, (picked / (need || 1)) * 100),
-        note: state === 'low' ? `${short} short` : state === 'high' ? `${extra} extra` : '',
-        label: `${formatCount(judge(picked, need).picked)} of ${formatCount(need)} portions`,
         weekday: date.toLocaleDateString('en', { weekday: 'short' }),
         date: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
       };
@@ -335,7 +293,7 @@
     <div class="row">
       <button
         type="button"
-        class="day {row.state}"
+        class="day"
         aria-label={`${row.weekday} ${row.date}: change its meals`}
         onclick={() => {
           selected = null;
@@ -345,12 +303,6 @@
         <span class="date"
           ><b>{row.weekday}<EllipsisVertical size={13} /></b><span>{row.date}</span></span
         >
-        {#if row.need > 0}
-          <span class="fill" role="img" aria-label={row.label} title={row.label}
-            ><i style:width={`${row.fill}%`}></i></span
-          >
-        {/if}
-        {#if row.note}<em>{row.note}</em>{/if}
       </button>
       {#if row.some}
         {#each row.meals as meal (meal.key)}
@@ -490,38 +442,6 @@
   .day:hover b,
   .day:hover :global(svg) {
     color: var(--ink);
-  }
-
-  .fill {
-    display: block;
-    height: 7px;
-    border-radius: 9px;
-    background: var(--surface-sub);
-    overflow: hidden;
-  }
-
-  .fill i {
-    display: block;
-    height: 100%;
-    background: var(--green);
-  }
-
-  .placing .fill i {
-    background: var(--link);
-  }
-
-  .low .fill i,
-  .high .fill i {
-    background: var(--off);
-  }
-
-  .day em {
-    font-size: 0.8125rem;
-    font-style: normal;
-    font-weight: 700;
-    line-height: 1;
-    letter-spacing: -0.02em;
-    color: var(--amber);
   }
 
   .cell {

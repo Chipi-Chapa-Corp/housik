@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Check, GripVertical, Pencil, Plus, TriangleAlert, Users } from '@lucide/svelte';
+  import { GripVertical, Pencil, Plus, Users } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import FoodAdd from '#lib/FoodAdd.svelte';
   import FoodDay from '#lib/FoodDay.svelte';
   import FoodDish from '#lib/FoodDish.svelte';
   import FoodListPanel from '#lib/FoodListPanel.svelte';
   import FoodMeal from '#lib/FoodMeal.svelte';
-  import FoodPerson from '#lib/FoodPerson.svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import FoodShopping from '#lib/FoodShopping.svelte';
   import FoodTable from '#lib/FoodTable.svelte';
@@ -17,11 +16,10 @@
     formatAmount,
     formatCount,
     isEaten,
-    judge,
-    judgeGroup,
+    barScale,
     mealPortions,
-    type MealSpot,
-    type Verdict
+    roundPortions,
+    type MealSpot
   } from '#lib/food.ts';
   import { ListDrag } from '#lib/list-drag.svelte.ts';
   import { slidePill } from '#lib/slide-pill.ts';
@@ -44,7 +42,6 @@
 
   type Panel =
     | { kind: 'day'; day: string }
-    | { kind: 'person'; memberId: string }
     | { kind: 'meal'; spot: MealSpot }
     | { kind: 'list'; listId: string }
     | { kind: 'add'; listId: string; spot: MealSpot | null };
@@ -71,7 +68,7 @@
     window.scrollTo(0, 0);
   }
 
-  // ---- Enough or not ---
+  // ---- How much people picked ---
 
   const shortNames = $derived.by(() => {
     const first = plan.members.map((member) => member.name.split(' ')[0]);
@@ -82,56 +79,31 @@
       ])
     );
   });
-  const verdicts = $derived(
-    new Map(
-      plan.food.map((food) => [
-        food.memberId,
-        judge(mealPortions(food, plan.kinds), plan.needOf(food.memberId))
-      ])
-    )
-  );
-  const group = $derived(
-    judgeGroup(
-      plan.food.reduce((sum, food) => sum + mealPortions(food, plan.kinds), 0),
-      plan.members.map((member) => plan.needOf(member.id))
-    )
-  );
   const picking = $derived(
     new Set(plan.picks.filter((pick) => pick.portions > 0).map((pick) => pick.member_id))
   );
+  const counts = $derived(
+    new Map(plan.food.map((food) => [food.memberId, mealPortions(food, plan.kinds)]))
+  );
 
-  function warning(verdict: Verdict | undefined, picked: boolean): string {
-    if (!picked) return '';
-    return verdict?.state === 'low' ? 'Too little' : verdict?.state === 'high' ? 'Too much' : '';
-  }
-
+  /** Everyone's bar is as long, so that two people can be compared. */
+  const ROOM = 20;
   const status = $derived.by(() => {
-    const verdict = look ? verdicts.get(look)! : group;
+    const all = [...counts.values()];
+    const count = look ? (counts.get(look) ?? 0) : roundPortions(all.reduce((a, b) => a + b, 0));
+    const scale = barScale(
+      look ? Math.max(ROOM, ...all) : Math.max(ROOM * plan.members.length, count)
+    );
     const name = look ? plan.nameOf(look) : '';
     const waits = look ? !picking.has(look) : picking.size === 0;
     const title = !waits
-      ? `${name ? `${name} picked ` : ''}${formatCount(verdict.picked)} meal ${verdict.picked === 1 ? 'portion' : 'portions'}${name ? '' : ' picked'}`
+      ? `${name ? `${name} picked ` : ''}${formatCount(count)} meal ${count === 1 ? 'portion' : 'portions'}${name ? '' : ' picked'}`
       : look === plan.me
         ? 'Pick your food'
         : look
           ? `${name} hasn't picked yet`
           : 'Nobody has picked yet';
-    const word =
-      waits || verdict.state === 'none'
-        ? ''
-        : verdict.state === 'low'
-          ? `${formatCount(verdict.need - verdict.picked)} too few`
-          : verdict.state === 'high'
-            ? `${formatCount(verdict.picked - verdict.max)} too many`
-            : 'Enough';
-    return {
-      ...verdict,
-      title,
-      word,
-      state: waits ? 'none' : verdict.state,
-      fill: Math.min(100, (verdict.picked / (verdict.need * 2 || 1)) * 100),
-      maxAt: Math.min(100, (verdict.max / (verdict.need * 2 || 1)) * 100)
-    };
+    return { title, scale, fill: (count / scale[scale.length - 1]) * 100 };
   });
 
   // ---- Lists ---
@@ -226,31 +198,21 @@
   }}
 />
 
-{#snippet face(
-  memberId: string | null,
-  name: string,
-  verdict: Verdict | undefined,
-  picked: boolean
-)}
-  {@const warn = warning(verdict, picked)}
+{#snippet face(memberId: string | null, name: string)}
   {@const member = memberId ? plan.member(memberId) : undefined}
   <button
     type="button"
     class="person"
     class:on={look === memberId}
-    class:warn
     aria-pressed={look === memberId}
     title={member?.name}
     onclick={() => (look = memberId)}
   >
     <span class="face">
       {#if member}<MemberAvatar {member} />{:else}<span class="all"><Users size={20} /></span>{/if}
-      {#if warn}<i><TriangleAlert size={14} /></i>{/if}
     </span>
     <b>{name}</b>
-    {#if warn}<em>{warn}</em>{:else if memberId && memberId !== plan.me && plan.waits(memberId)}<em
-        class="waits">No picks</em
-      >{/if}
+    {#if memberId && memberId !== plan.me && plan.waits(memberId)}<em>No picks</em>{/if}
   </button>
 {/snippet}
 
@@ -264,54 +226,29 @@
   {#if plan.members.length}
     <section class="plan" aria-label="Who eats what">
       <div class="people" role="group" aria-label="Whose food">
-        {@render face(null, 'Everyone', group, picking.size > 0)}
+        {@render face(null, 'Everyone')}
         {#each plan.members as member (member.id)}
           {@render face(
             member.id,
-            member.id === plan.me ? 'You' : (shortNames.get(member.id) ?? member.name),
-            verdicts.get(member.id),
-            picking.has(member.id)
+            member.id === plan.me ? 'You' : (shortNames.get(member.id) ?? member.name)
           )}
         {/each}
       </div>
 
       {#if !hasFood}
         <p class="no-food"><b>No food to pick yet</b></p>
-      {:else if status.need > 0}
-        <div class="status {status.state}">
+      {:else}
+        <div class="status">
           <div class="title-row">
             {#if looked}<MemberAvatar member={looked} />{:else}<Users size={20} />{/if}
             <b>{status.title}</b>
             <PortionHint {plan} />
-            {#if status.word}
-              <em
-                >{#if status.state === 'ok'}<Check size={17} strokeWidth={3} />{:else}<TriangleAlert
-                    size={15}
-                  />{/if}{status.word}</em
-              >
-            {/if}
           </div>
-          <div class="gauge" aria-hidden="true">
-            <span style:left="50%" style:right={`${100 - status.maxAt}%`}></span>
+          <div class="amount" aria-hidden="true">
             <i style:width={`${status.fill}%`}></i>
-            <u style:left="50%"></u><u style:left={`${status.maxAt}%`}></u>
           </div>
-          <div class="scale">
-            <span style:left="25%">Too little</span>
-            {#if looked}
-              <button
-                type="button"
-                style:left="50%"
-                aria-label={`${formatCount(status.need)}, change how much ${looked.id === plan.me ? 'you eat' : `${plan.nameOf(looked.id)} eats`}`}
-                onclick={() => (panel = { kind: 'person', memberId: looked.id })}
-                ><Pencil size={13} />{formatCount(status.need)}</button
-              >
-            {:else}
-              <b style:left="50%">{formatCount(status.need)}</b>
-            {/if}
-            <span style:left={`${(50 + status.maxAt) / 2}%`}>Enough</span>
-            <b style:left={`${status.maxAt}%`}>{formatCount(status.max)}</b>
-            <span style:left={`${(100 + status.maxAt) / 2}%`}>Too much</span>
+          <div class="scale" aria-hidden="true">
+            {#each status.scale as number (number)}<span>{formatCount(number)}</span>{/each}
           </div>
         </div>
       {/if}
@@ -432,11 +369,6 @@
 {/if}
 
 <FoodDay {plan} day={panel?.kind === 'day' ? panel.day : null} onClose={() => (panel = null)} />
-<FoodPerson
-  {plan}
-  memberId={panel?.kind === 'person' ? panel.memberId : null}
-  onClose={() => (panel = null)}
-/>
 <FoodMeal
   {plan}
   {look}
@@ -555,13 +487,8 @@
   .person em {
     font-size: 0.8125rem;
     font-style: normal;
-    font-weight: 700;
-    line-height: 1.15;
-    color: var(--amber);
-  }
-
-  .person .waits {
     font-weight: 600;
+    line-height: 1.15;
     color: var(--ink-3);
   }
 
@@ -582,25 +509,6 @@
 
   .on .all {
     background: var(--surface);
-  }
-
-  .warn .face > :global(span) {
-    box-shadow:
-      0 0 0 2.5px var(--surface),
-      0 0 0 5px var(--off);
-  }
-
-  .face i {
-    position: absolute;
-    right: -9px;
-    top: -6px;
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    background: var(--off);
-    color: var(--off-ink);
   }
 
   .status {
@@ -626,27 +534,7 @@
     margin: -8px 0 -8px -8px;
   }
 
-  .status em {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    font-size: 0.9375rem;
-    font-style: normal;
-    font-weight: 700;
-    white-space: nowrap;
-    color: var(--green);
-  }
-
-  .status:is(.low, .high) em {
-    padding: 3px 11px 3px 8px;
-    border-radius: 99px;
-    background: var(--amber);
-    color: var(--surface);
-  }
-
-  .gauge {
-    position: relative;
+  .amount {
     height: 20px;
     margin-top: 9px;
     border-radius: 99px;
@@ -654,74 +542,21 @@
     overflow: hidden;
   }
 
-  .gauge > * {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-  }
-
-  .gauge span {
-    background: var(--green-soft);
-  }
-
-  .gauge i {
-    left: 0;
-    background: var(--green);
+  .amount i {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--link);
     transition: width 0.25s var(--ease);
   }
 
-  .status:is(.low, .high) .gauge i {
-    background: var(--off);
-  }
-
-  .gauge u {
-    width: 3px;
-    margin-left: -1px;
-    background: var(--surface);
-  }
-
   .scale {
-    position: relative;
-    height: 22px;
+    display: flex;
+    justify-content: space-between;
     margin-top: 4px;
     font-size: 0.8125rem;
     line-height: 20px;
     color: var(--ink-3);
-    white-space: nowrap;
-  }
-
-  .scale > * {
-    position: absolute;
-    transform: translateX(-50%);
-  }
-
-  /* The number is in the middle of the mark, and easy to hit. */
-  .scale button {
-    top: -12px;
-    min-height: 44px;
-    padding: 0 18px;
-    border-radius: 12px;
-    line-height: 20px;
-  }
-
-  .scale button > :global(svg) {
-    position: absolute;
-    left: 1px;
-    top: 50%;
-    translate: 0 -50%;
-    color: var(--ink-3);
-  }
-
-  .scale button:hover > :global(svg) {
-    color: var(--ink);
-  }
-
-  .scale :is(b, button),
-  .low .scale span:first-child,
-  .ok .scale span:nth-of-type(2),
-  .high .scale span:last-child {
-    font-weight: 700;
-    color: var(--ink);
   }
 
   .filters {

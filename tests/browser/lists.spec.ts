@@ -130,15 +130,15 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(page.locator('.tray .chip i')).toHaveText('2');
     await expect(page.locator('.cell .chip')).toHaveCount(1);
 
-    // Turning a meal off for everyone changes what people need.
-    await expect(page.locator('.scale')).toContainText('16');
+    // A meal can be turned off for everyone. Nobody is told how much to pick.
     await page.getByRole('button', { name: /^Mon 23 Nov: change/ }).click();
     await Promise.all([
       saved(page, 'setMeal'),
       page.locator('dialog[open]').getByRole('switch', { name: 'Dinner' }).click()
     ]);
     await done(page);
-    await expect(page.locator('.scale')).toContainText('14');
+    await expect(meal(page, '2026-11-23', 'dinner')).toHaveCount(0);
+    await expect(page.getByText(/too (little|few|much|many)|enough|short/i)).toHaveCount(0);
 
     // Someone else sees that it is their turn, and nobody's food counts as theirs.
     await guest.goto('/');
@@ -230,9 +230,7 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     await expect(page.locator('.bar')).toContainText('Soup');
     await Promise.all([saved(page, 'placeFood'), meal(page, '2026-11-20', 'lunch').click()]);
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(1);
-    // The day isn't short of food while the rest waits to be placed.
     await expect(page.locator('.tray .chip')).toHaveCount(1);
-    await expect(page.locator('.day em')).toHaveCount(0);
     await page.locator('.bar').getByRole('button', { name: 'Close' }).click();
 
     // Hold it to drag it. A quick swipe scrolls the page instead.
@@ -489,7 +487,7 @@ test('picking for one person changes nobody else', async ({ page }) => {
   // The tile, the table and the shopping list count the same, and you see who still has to pick.
   await expect(face('You')).toHaveText('You');
   await expect(face('Sam')).toContainText('No picks');
-  await expect(face('Robin')).toContainText('Too little');
+  await expect(face('Robin')).toHaveText('Robin');
   await face('Everyone').click();
   await expect(tile(page, 'Olivier')).toContainText('×3');
   await face('Sam').click();
@@ -497,49 +495,6 @@ test('picking for one person changes nobody else', async ({ page }) => {
   await expect(page.locator('.table .chip, .tray .chip')).toHaveCount(0);
   await page.getByRole('button', { name: /^Shopping list/ }).click();
   await expect(page.locator('.line', { hasText: 'Olivier' }).locator('.amount')).toHaveText('3');
-});
-
-test('someone who eats less has enough with less', async ({ page }) => {
-  await loginWithTelegram(page, 'Mika', { telegramId: '710000032' });
-  await createFixtureTrip(page, { people: true });
-  await selectTripTab(page, 'Lists');
-  await addList(page, 'Mains');
-  const dish = await addFood(page, 'Mains', 'Pasta');
-  const mine = dish.getByLabel('You: how many');
-  await mine.fill('8');
-  await Promise.all([saved(page, 'foodPick'), mine.press('Enter')]);
-  await done(page);
-  const face = (name: string) =>
-    page.getByRole('group', { name: 'Whose food' }).getByRole('button', { name });
-  const status = page.locator('.status');
-  const bounds = status.locator('.scale :is(b, button)');
-  // Four full days.
-  await expect(bounds).toHaveText(['16', '24']);
-  await expect(status).toContainText('8 too few');
-
-  await page.getByRole('button', { name: '16, change how much you eat' }).click();
-  const dialog = page.locator('dialog[open]');
-  const aDay = dialog.getByLabel('Portions a day: how many');
-  await expect(aDay).toHaveValue('4');
-  await expect(dialog.getByText('16–24')).toBeVisible();
-  await aDay.fill('2');
-  await Promise.all([saved(page, 'portionsADay'), aDay.press('Enter')]);
-  await expect(dialog.getByText('8–12')).toBeVisible();
-  expect(await fits(page)).toBe(true);
-  await done(page);
-  await expect(bounds).toHaveText(['8', '12']);
-  await expect(status).toContainText('Enough');
-  await expect(face('You')).toHaveText('You');
-
-  // It's only theirs, and everyone together needs less.
-  await page.reload();
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await expect(bounds).toHaveText(['8', '12']);
-  await face('Jamie').click();
-  await expect(bounds).toHaveText(['16', '24']);
-  await face('Everyone').click();
-  await expect(bounds).toHaveText(['56', '84']);
-  await expect(status.locator('.scale button')).toHaveCount(0);
 });
 
 test('people choose the emoji of food, any emoji they like', async ({ page, context }) => {

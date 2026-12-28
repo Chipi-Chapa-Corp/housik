@@ -55,7 +55,6 @@ import {
   parseSlotDay,
   placeFood,
   setFoodPick,
-  setPortionsADay,
   setMeal,
   updateConsumptionEntryNote
 } from '#lib/server/consumption.ts';
@@ -585,13 +584,6 @@ export const actions: Actions = {
     });
     return { success: true, ...pick };
   }),
-  portionsADay: wrap((event, f) => {
-    const s = requireSession(event);
-    setPortionsADay(db, s.trip_id, {
-      member_id: text(f, 'member_id'),
-      portions: parsePortionCount(f.get('portions'))
-    });
-  }),
   placeFood: wrap((event, f) => {
     const s = requireSession(event);
     const memberId = String(f.get('member_id') || '').trim() || s.member_id;
@@ -613,8 +605,7 @@ export const actions: Actions = {
     setMeal(db, s.trip_id, {
       day: parseSlotDay(f.get('day')),
       meal: parseMeal(f.get('meal')),
-      ...(f.has('on') ? { on: f.get('on') === 'true' } : {}),
-      ...(f.has('needs') ? { needs: parsePortionCount(f.get('needs')) } : {})
+      on: f.get('on') === 'true'
     });
   }),
   crossOff: wrap((event, f) => {

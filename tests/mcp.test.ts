@@ -418,10 +418,8 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
         member_id: 'm2',
         name: 'Zhenya',
         is_current_user: true,
-        meal_portions: 1,
-        state: 'too_little'
-      },
-      meal_portions_needed_each: 16
+        meal_portions: 1
+      }
     });
     await callJson(client, 'set_food_portions', { ...chat, itemId, portions: 1, memberId: 'm3' });
     const placed = await callJson(client, 'place_food', {
@@ -802,25 +800,23 @@ test('food tools follow the rules of the Food page', async () => {
 
     // The third person hasn't picked, so nothing is planned for them.
     const plan = await call('get_food_plan');
-    assert.equal(plan.meal_portions_needed_each, 16);
     assert.deepEqual(
       plan.people.map((person: Record<string, unknown>) => [
         person.name,
         person.meal_portions,
-        person.state,
         person.has_picked
       ]),
       [
-        ['Artem', 2, 'too_little', undefined],
-        ['Zhenya', 2, 'too_little', undefined],
-        ['Vadim', 0, 'nothing_picked', false]
+        ['Artem', 2, undefined],
+        ['Zhenya', 2, undefined],
+        ['Vadim', 0, false]
       ]
     );
     const [day] = (await call('get_food_plan', { day: '2026-12-10' })).days;
     const [, , evening] = day.meals;
     assert.deepEqual(
-      [evening.meal, evening.needs_each, evening.food[0].portions, evening.food[0].people.length],
-      ['dinner', 2, 4, 2]
+      [evening.meal, evening.food[0].portions, evening.food[0].people.length],
+      ['dinner', 4, 2]
     );
     const one = await call('get_food_plan', { memberId: 'm2' });
     assert.deepEqual(
@@ -839,23 +835,15 @@ test('food tools follow the rules of the Food page', async () => {
     assert.equal((await call('get_food_plan', { summaryOnly: true })).people[0].food, undefined);
     assert.match((await call('get_food_plan', { day: '2026-01-01' })).error, /day of the trip/);
 
-    // Someone who eats less has enough with less.
-    db.prepare(
-      "INSERT INTO food_a_day(member_id,portions) SELECT id,0.5 FROM members WHERE name='Zhenya'"
-    ).run();
-    const [light] = (await call('get_food_plan', { memberId: 'm2' })).people;
-    assert.deepEqual(
-      [light.portions_a_day, light.meal_portions_needed, light.meal_portions, light.state],
-      [0.5, 2, 2, 'enough']
-    );
-
-    // A meal nobody has makes the trip need less, and its food waits for another meal.
+    // The food of a meal nobody has waits for another meal.
     const off = await call('set_meal', { day: '2026-12-10', meal: 'dinner', on: false });
-    assert.deepEqual([off.on, off.meal_portions_needed_each], [false, 14]);
+    assert.equal(off.on, false);
     assert.equal((await call('get_food_plan', { memberId: 'm2' })).people[0].food[0].to_place, 2);
-    const more = await call('set_meal', { day: '2026-12-11', meal: 'lunch', needs: 2 });
-    assert.deepEqual([more.needs_each, more.meal_portions_needed_each], [2, 15]);
-    assert.match((await call('set_meal', { day: '2026-12-11', meal: 'tea' })).error, /meal|on/);
+    assert.match((await call('set_meal', { day: '2026-12-11', meal: 'lunch' })).error, /on/);
+    assert.match(
+      (await call('set_meal', { day: '2026-12-11', meal: 'tea', on: true })).error,
+      /meal|on/
+    );
 
     // One row per thing, for the same portions as on the page: 4 of pancakes and 5 of milk.
     const rows = async (args = {}) => (await call('get_shopping_list', args)).rows;
@@ -913,7 +901,6 @@ test('food tools follow the rules of the Food page', async () => {
       name: 'Vadim',
       is_current_user: false,
       meal_portions: 0,
-      state: 'nothing_picked',
       has_picked: false
     });
   } finally {
