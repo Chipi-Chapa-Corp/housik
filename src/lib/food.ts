@@ -3,6 +3,7 @@ import type {
   FoodKind,
   FoodPick,
   PlateSize,
+  SavedPlate,
   ShoppingItem,
   ShoppingList
 } from './types.ts';
@@ -614,9 +615,9 @@ export const PLATES: {
   { size: 'none', title: 'No size', weight: '', upTo: Infinity, about: 0 }
 ];
 
-export function parsePlate(value: unknown): PlateSize | '' {
+export function parsePlate(value: unknown): SavedPlate {
   const text = String(value ?? '').trim();
-  if (!text) return '';
+  if (text === '' || text === 'unset') return text;
   const plate = PLATES.find(({ size }) => size === text);
   if (!plate) throw new Error('Choose how big a portion is.');
   return plate.size;
@@ -652,9 +653,17 @@ function recipePlate(item: ShoppingItem): PlateSize | '' {
   return sure || size === 'big' ? size : '';
 }
 
-/** The size someone chose, or the one the recipe adds up to. */
+/** The size someone chose, or the one the recipe adds up to unless someone took it away. */
 export function plateOf(item: ShoppingItem): PlateSize | '' {
-  return hasPlate(item.kind) ? item.plate || recipePlate(item) : '';
+  if (!hasPlate(item.kind) || item.plate === 'unset') return '';
+  return item.plate || recipePlate(item);
+}
+
+/** What to save after a tap on a size. A tap on the chosen one takes it away. */
+export function tapPlate(item: ShoppingItem, size: PlateSize): SavedPlate {
+  const recipe = recipePlate(item);
+  if (plateOf(item) === size) return recipe ? 'unset' : '';
+  return size === recipe ? '' : size;
 }
 
 /**

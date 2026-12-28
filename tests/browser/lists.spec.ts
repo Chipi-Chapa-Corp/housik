@@ -648,13 +648,21 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await tile(page, 'Stew').click();
     await expect(plate('Big')).toHaveAttribute('aria-pressed', 'true');
 
-    // Tapping it again goes back to the recipe.
+    // Tapping any size again leaves nothing chosen, whatever the recipe says.
+    const chosen = dish.locator('.plates [aria-pressed="true"]');
     await Promise.all([saved(page, 'shoppingItem'), plate('Big').click()]);
-    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'true');
-    // Whatever the recipe says, a dish can have no size.
-    await Promise.all([saved(page, 'shoppingItem'), plate('No size').click()]);
-    await expect(plate('No size')).toHaveAttribute('aria-pressed', 'true');
-    await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'false');
+    await expect(chosen).toHaveCount(0);
+    for (const size of ['Normal', 'No size']) {
+      await Promise.all([saved(page, 'shoppingItem'), plate(size).click()]);
+      await expect(chosen).toHaveCount(1);
+      await expect(plate(size)).toHaveAttribute('aria-pressed', 'true');
+      await Promise.all([saved(page, 'shoppingItem'), plate(size).click()]);
+      await expect(chosen).toHaveCount(0);
+    }
+    await page.reload();
+    await page.locator('html[data-hydrated=true]').waitFor();
+    await expect(dish.getByText('One portion is')).toBeVisible();
+    await expect(chosen).toHaveCount(0);
     await done(page);
 
     await addFood(page, 'Drinks', 'Juice', 'Drink');

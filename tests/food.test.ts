@@ -17,6 +17,7 @@ import {
   mealTable,
   parseEmoji,
   plateOf,
+  tapPlate,
   placedFood,
   portionSizes,
   portionTotals,
@@ -43,7 +44,7 @@ import {
   tripPicks,
   type MealRef
 } from '../src/lib/server/consumption.ts';
-import type { FoodKind } from '../src/lib/types.ts';
+import type { FoodKind, PlateSize } from '../src/lib/types.ts';
 import { oldEntry, oldMeal } from './old-meals.ts';
 
 const DAYS = tripDays('2026-12-29', 5);
@@ -719,6 +720,23 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
   assert.equal(size(), '');
   save({ kind: 'meal', plate: '' });
   assert.equal(size(), 'big');
+  // A tap on the chosen size takes it away, also when only the recipe chose it.
+  const tap = (plate: PlateSize) => {
+    const dish = trip(db)
+      .lists.flatMap((list) => list.items)
+      .find((entry) => entry.id === item)!;
+    save({ plate: tapPlate(dish, plate) });
+    return size();
+  };
+  assert.equal(tap('big'), '');
+  assert.equal(recipe([700, 'г']), '');
+  assert.equal(tap('none'), 'none');
+  assert.equal(tap('none'), '');
+  assert.equal(tap('small'), 'small');
+  // Choosing what the recipe says follows the recipe again.
+  assert.equal(tap('big'), 'big');
+  assert.equal(recipe([300, 'г']), 'small');
+  assert.equal(recipe([600, 'г']), 'big');
   // The unit of the dish itself only counts when it has no ingredients.
   save({ unit: 'замес' });
   assert.equal(size(), 'big');
