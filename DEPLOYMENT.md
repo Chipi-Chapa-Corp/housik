@@ -11,15 +11,34 @@ of Tailscale, SigNoz, and the rest of infra.
 
 ## Deploy an update
 
-Commit and push app changes to `main`, then run:
+Pushing to `main` triggers `.github/workflows/ci.yml`:
+
+1. Concurrent runs on `main` are cancelled (`cancel-in-progress: true`), so a
+   newer push interrupts any older check or image build.
+2. `npm run check`, `npm test`, and `./scripts/auto-deploy.test.sh` run first.
+3. On `main`, the image is built and pushed to
+   `ghcr.io/chipi-chapa-corp/housik:main` (and `:sha-<commit>`).
+4. On `kitkat@server.local`, `housik-deploy.service` (`scripts/auto-deploy.sh`)
+   polls GHCR for a new `:main` digest, cancels an in-flight pull if a newer
+   digest appears, tags the pulled image as `localhost/housik:production`, syncs
+   the checkout to the image's revision, recreates `housik-app` with
+   `podman-compose`, and rolls back automatically if health or stability checks
+   fail.
+
+Install or inspect the watcher on the server:
+
+```sh
+ssh kitkat@server.local 'cd /home/kitkat/housik && ./scripts/install-auto-deploy.sh'
+ssh kitkat@server.local 'journalctl --user -u housik-deploy -f'
+```
+
+To force a manual rebuild directly on the server with pm3:
 
 ```sh
 ssh kitkat@server.local 'pm3 restart housik -d'
 ```
 
-pm3 pulls the repository, rebuilds the image, and restarts Housik. The `-d`
-flag backgrounds the operation; it does not mean the deployment has finished.
-Check progress and logs with:
+Check status and app logs with:
 
 ```sh
 ssh kitkat@server.local 'pm3 view housik'
