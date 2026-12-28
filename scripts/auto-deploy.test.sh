@@ -28,10 +28,23 @@ assert_file_not_contains() {
   ! grep -qF "$needle" "$file" || fail "$msg (unexpected '$needle' in $file)"
 }
 
-DIGEST_A="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-DIGEST_B="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-DIGEST_C="sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-DIGEST_BAD="sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+make_release_asset() {
+  local sha="$1"
+  local asset="housik-image-${sha}.tar.zst"
+  printf 'image:%s' "$sha" | zstd -q -o "$STATE/assets/$asset"
+  sha256sum "$STATE/assets/$asset" | awk '{print $1}'
+}
+
+publish_manifest() {
+  local sha="$1"
+  local sha256="$2"
+  local asset="housik-image-${sha}.tar.zst"
+  jq -n \
+    --arg sha "$sha" \
+    --arg asset "$asset" \
+    --arg sha256 "$sha256" \
+    '{sha: $sha, asset: $asset, sha256: $sha256}' >"$STATE/release.json"
+}
 
 setup_fixture() {
   local name="$1"
@@ -40,7 +53,7 @@ setup_fixture() {
   STATE="$FIXTURE/state"
   ORIGIN="$FIXTURE/origin.git"
   APP="$FIXTURE/app"
-  mkdir -p "$MOCK_BIN" "$STATE/images"
+  mkdir -p "$MOCK_BIN" "$STATE/assets"
 
   git init -q --bare "$ORIGIN"
   git init -q -b main "$APP"
@@ -66,9 +79,15 @@ setup_fixture() {
   COMMIT_3=$(git -C "$APP" rev-parse HEAD)
   git -C "$APP" push -q origin main
 
+  echo "v4" >"$APP/version.txt"
+  git -C "$APP" add version.txt
+  git -C "$APP" commit -q -m "commit 4"
+  COMMIT_4=$(git -C "$APP" rev-parse HEAD)
+  git -C "$APP" push -q origin main
+
   git -C "$APP" reset -q --hard "$COMMIT_1"
 
-  printf '%s' "id-initial-00000000000000000000000000000000000000000000000000000" >"$STATE/tag_production"
+  printf 'image:%s' "$COMMIT_1" >"$STATE/tag_production"
   printf '%s' "2026-12-28T10:00:00Z" >"$STATE/started_at"
   printf '%s' "true" >"$STATE/running"
   printf '%s' "1" >"$STATE/healthy"
@@ -77,16 +96,30 @@ setup_fixture() {
   cat >"$MOCK_BIN/curl" <<'MOCK_CURL'
 #!/usr/bin/env bash
 set -euo pipefail
-url="${@: -1}"
-args="$*"
-if [[ "$url" == *"/token?"* ]]; then
-  printf '%s\n' "$args" >>"$STATE/token_calls.log"
-  printf '{"token":"mock-token"}'
+out=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if [[ "${args[$i]}" == "-o" ]]; then
+    out="${args[$((i + 1))]}"
+  fi
+done
+url="${args[$((${#args[@]} - 1))]}"
+
+if [[ "$url" == *"/release.json" ]]; then
+  cat "$STATE/release.json"
   exit 0
 fi
-if [[ "$url" == *"/manifests/"* ]]; then
-  digest=$(cat "$STATE/remote_digest")
-  printf 'HTTP/2 200\r\ndocker-content-digest: %s\r\n\r\n' "$digest"
+if [[ "$url" == *"/housik-image-"* ]]; then
+  if [[ -e /proc/$$/fd/9 ]]; then
+    echo "FD9_LEAKED" >>"$STATE/events.log"
+  fi
+  asset="${url##*/}"
+  echo "download:$asset" >>"$STATE/events.log"
+  if [[ -f "$STATE/download_hook" ]]; then
+    bash "$STATE/download_hook" "$asset"
+  fi
+  cp "$STATE/assets/$asset" "$out"
+  echo "downloaded:$asset" >>"$STATE/events.log"
   exit 0
 fi
 if [[ "$url" == "http://127.0.0.1:4827/" ]]; then
@@ -105,19 +138,10 @@ fi
 cmd="$1"
 shift
 case "$cmd" in
-  pull)
-    ref="${@: -1}"
-    digest="${ref#*@}"
-    echo "pull:$digest" >>"$STATE/events.log"
-    if [[ -f "$STATE/pull_hook" ]]; then
-      bash "$STATE/pull_hook" "$digest"
-    fi
-    if [[ -f "$STATE/pull_sleep" ]]; then
-      sleep "$(cat "$STATE/pull_sleep")"
-    fi
-    id=$(printf '%s' "$digest" | sha256sum | cut -d' ' -f1)
-    printf '%s' "$id" >"$STATE/images/${digest}"
-    echo "pulled:$digest" >>"$STATE/events.log"
+  load)
+    payload=$(cat)
+    echo "load:$payload" >>"$STATE/events.log"
+    printf '%s' "$payload" >"$STATE/tag_production"
     ;;
   image)
     sub="$1"
@@ -133,53 +157,19 @@ case "$cmd" in
           exit 1
         fi
         ;;
-      inspect)
-        fmt=""
-        while (($# > 1)); do
-          if [[ "$1" == "-f" || "$1" == "--format" ]]; then
-            fmt="$2"
-            shift 2
-          else
-            shift
-          fi
-        done
-        ref="$1"
-        if [[ "$fmt" == *"revision"* ]]; then
-          digest="${ref#*@}"
-          cat "$STATE/rev_${digest}" 2>/dev/null || true
-        elif [[ "$fmt" == "{{.Id}}" ]]; then
-          if [[ "$ref" == "localhost/housik:production" ]]; then
-            cat "$STATE/tag_production"
-          elif [[ "$ref" == "localhost/housik:rollback" ]]; then
-            cat "$STATE/tag_rollback"
-          fi
-        fi
+      prune)
+        echo "prune" >>"$STATE/events.log"
         ;;
     esac
-    ;;
-  images)
-    for f in "$STATE/images/"*; do
-      [[ -f "$f" ]] || continue
-      cat "$f"
-      printf '\n'
-    done
     ;;
   tag)
     src="$1"
     dst="$2"
     echo "tag:$src->$dst" >>"$STATE/events.log"
     if [[ "$src" == "localhost/housik:production" ]]; then
-      val=$(cat "$STATE/tag_production")
+      cp "$STATE/tag_production" "$STATE/tag_rollback"
     elif [[ "$src" == "localhost/housik:rollback" ]]; then
-      val=$(cat "$STATE/tag_rollback")
-    else
-      digest="${src#*@}"
-      val=$(cat "$STATE/images/${digest}")
-    fi
-    if [[ "$dst" == "localhost/housik:production" ]]; then
-      printf '%s' "$val" >"$STATE/tag_production"
-    elif [[ "$dst" == "localhost/housik:rollback" ]]; then
-      printf '%s' "$val" >"$STATE/tag_rollback"
+      cp "$STATE/tag_rollback" "$STATE/tag_production"
     fi
     ;;
   inspect)
@@ -200,16 +190,6 @@ case "$cmd" in
     ;;
   logs)
     echo "mock container log output"
-    ;;
-  rmi)
-    id="$1"
-    echo "rmi:$id" >>"$STATE/events.log"
-    for f in "$STATE/images/"*; do
-      [[ -f "$f" ]] || continue
-      if [[ "$(cat "$f")" == "$id" ]]; then
-        rm -f "$f"
-      fi
-    done
     ;;
 esac
 MOCK_PODMAN
@@ -240,102 +220,99 @@ run_once() {
     SUPERSEDE_CHECK_SECONDS="${SUPERSEDE_CHECK_SECONDS:-1}" \
     HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-1}" \
     STABILITY_SECONDS="${STABILITY_SECONDS:-0}" \
-    AUTH_FILE="${TEST_AUTH_FILE:-$FIXTURE/no-auth.json}" \
     "$AUTO_DEPLOY" --once
 }
 
 setup_fixture happy
-printf '%s' "$DIGEST_A" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
+sum2=$(make_release_asset "$COMMIT_2")
+publish_manifest "$COMMIT_2" "$sum2"
 run_once
-assert_eq "$(cat "$APP/.deploy-digest")" "$DIGEST_A" "writes deployed digest"
-assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_2" "syncs git checkout to image revision"
-assert_file_contains "$STATE/events.log" "compose:-f compose.production.yml up -d --no-build --force-recreate:" "recreates container"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_2" "writes deployed sha"
+assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_2" "syncs git checkout"
+assert_file_contains "$STATE/events.log" "load:image:$COMMIT_2" "loads image archive"
+assert_file_contains "$STATE/events.log" "compose:-f compose.production.yml up -d --no-build --force-recreate:image:$COMMIT_2" "recreates container"
+assert_file_contains "$STATE/events.log" "prune" "prunes dangling images"
 assert_file_not_contains "$STATE/events.log" "FD9_LEAKED" "does not leak lock FD 9"
 
 : >"$STATE/events.log"
 run_once
-assert_eq "$(cat "$STATE/events.log")" "" "no-op when remote digest matches deployed digest"
-
-printf '%s' "$DIGEST_B" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_3" >"$STATE/rev_${DIGEST_B}"
-run_once
-printf '%s' "$DIGEST_C" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_3" >"$STATE/rev_${DIGEST_C}"
-run_once
-id_a=$(printf '%s' "$DIGEST_A" | sha256sum | cut -d' ' -f1)
-id_b=$(printf '%s' "$DIGEST_B" | sha256sum | cut -d' ' -f1)
-id_c=$(printf '%s' "$DIGEST_C" | sha256sum | cut -d' ' -f1)
-assert_file_contains "$STATE/events.log" "rmi:$id_a" "prunes old image beyond rollback"
-assert_file_not_contains "$STATE/events.log" "rmi:$id_b" "keeps rollback image"
-assert_file_not_contains "$STATE/events.log" "rmi:$id_c" "keeps current image"
+assert_eq "$(cat "$STATE/events.log")" "" "no-op when sha matches deployed sha"
 pass "happy path, no-op, pruning, and FD 9 isolation"
 
-setup_fixture supersede_mid_pull
-printf '%s' "$DIGEST_A" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
-printf '%s' "$COMMIT_3" >"$STATE/rev_${DIGEST_B}"
-cat >"$STATE/pull_hook" <<HOOK
-if [[ "\$1" == "$DIGEST_A" ]]; then
-  printf '%s' "$DIGEST_B" >"$STATE/remote_digest"
+setup_fixture supersede_mid_download
+sum2=$(make_release_asset "$COMMIT_2")
+sum3=$(make_release_asset "$COMMIT_3")
+publish_manifest "$COMMIT_2" "$sum2"
+cat >"$STATE/download_hook" <<HOOK
+if [[ "\$1" == "housik-image-${COMMIT_2}.tar.zst" ]]; then
+  jq -n --arg sha "$COMMIT_3" --arg asset "housik-image-${COMMIT_3}.tar.zst" --arg sha256 "$sum3" \
+    '{sha: \$sha, asset: \$asset, sha256: \$sha256}' >"$STATE/release.json"
   sleep 10
 fi
 HOOK
 run_once
-assert_eq "$(cat "$APP/.deploy-digest")" "$DIGEST_B" "deploys superseding digest"
-assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_3" "syncs to superseding revision"
-assert_file_contains "$STATE/events.log" "pull:$DIGEST_A" "started pulling A"
-assert_file_not_contains "$STATE/events.log" "pulled:$DIGEST_A" "aborted A before pull finished"
-assert_file_not_contains "$STATE/events.log" "tag:ghcr.io/chipi-chapa-corp/housik@$DIGEST_A->localhost/housik:production" "never tagged superseded A"
-assert_file_contains "$STATE/events.log" "pulled:$DIGEST_B" "pulled B"
-pass "mid-pull superseding aborts stale pull"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_3" "deploys superseding sha"
+assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_3" "syncs to superseding commit"
+assert_file_contains "$STATE/events.log" "download:housik-image-${COMMIT_2}.tar.zst" "started downloading stale release"
+assert_file_not_contains "$STATE/events.log" "downloaded:housik-image-${COMMIT_2}.tar.zst" "aborted stale download"
+assert_file_not_contains "$STATE/events.log" "load:image:$COMMIT_2" "never loaded stale image"
+assert_file_contains "$STATE/events.log" "load:image:$COMMIT_3" "loaded newest image"
+pass "mid-download superseding aborts stale download"
 
-setup_fixture supersede_post_pull
-printf '%s' "$DIGEST_A" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
-printf '%s' "$COMMIT_3" >"$STATE/rev_${DIGEST_B}"
-cat >"$STATE/pull_hook" <<HOOK
-if [[ "\$1" == "$DIGEST_A" ]]; then
-  printf '%s' "$DIGEST_B" >"$STATE/remote_digest"
+setup_fixture supersede_post_download
+sum2=$(make_release_asset "$COMMIT_2")
+sum3=$(make_release_asset "$COMMIT_3")
+publish_manifest "$COMMIT_2" "$sum2"
+cat >"$STATE/download_hook" <<HOOK
+if [[ "\$1" == "housik-image-${COMMIT_2}.tar.zst" ]]; then
+  jq -n --arg sha "$COMMIT_3" --arg asset "housik-image-${COMMIT_3}.tar.zst" --arg sha256 "$sum3" \
+    '{sha: \$sha, asset: \$asset, sha256: \$sha256}' >"$STATE/release.json"
 fi
 HOOK
 SUPERSEDE_CHECK_SECONDS=60 run_once
-assert_eq "$(cat "$APP/.deploy-digest")" "$DIGEST_B" "skips restarting A and deploys B"
-assert_file_not_contains "$STATE/events.log" "tag:ghcr.io/chipi-chapa-corp/housik@$DIGEST_A->localhost/housik:production" "never restarted with stale A"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_3" "skips restarting stale release"
+assert_file_not_contains "$STATE/events.log" "load:image:$COMMIT_2" "never loaded stale image before restart"
 pass "pre-restart superseding skips stale restart"
 
-setup_fixture rollback
-printf '%s' "$DIGEST_A" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
-run_once
-id_a=$(printf '%s' "$DIGEST_A" | sha256sum | cut -d' ' -f1)
-id_bad=$(printf '%s' "$DIGEST_BAD" | sha256sum | cut -d' ' -f1)
-printf '%s' "$id_bad" >"$STATE/unhealthy_image"
-printf '%s' "$DIGEST_BAD" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_3" >"$STATE/rev_${DIGEST_BAD}"
+setup_fixture checksum_mismatch
+make_release_asset "$COMMIT_2" >/dev/null
+publish_manifest "$COMMIT_2" "0000000000000000000000000000000000000000000000000000000000000000"
+if run_once; then
+  fail "expected checksum mismatch to fail"
+fi
+assert_file_not_contains "$STATE/events.log" "load:image:" "refuses to load corrupted archive"
+pass "checksum verification rejects corrupted archive"
 
+setup_fixture rollback
+sum2=$(make_release_asset "$COMMIT_2")
+sum3=$(make_release_asset "$COMMIT_3")
+sum4=$(make_release_asset "$COMMIT_4")
+publish_manifest "$COMMIT_2" "$sum2"
+run_once
+
+printf 'image:%s' "$COMMIT_3" >"$STATE/unhealthy_image"
+publish_manifest "$COMMIT_3" "$sum3"
 if run_once; then
   fail "expected unhealthy deploy to return non-zero"
 fi
-assert_eq "$(cat "$APP/.deploy-failed")" "$DIGEST_BAD" "quarantines failed digest"
-assert_eq "$(cat "$APP/.deploy-digest")" "$DIGEST_A" "keeps last good digest"
-assert_eq "$(cat "$STATE/tag_production")" "$id_a" "rolled back production image tag"
+assert_eq "$(cat "$APP/.deploy-failed")" "$COMMIT_3" "quarantines failed sha"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_2" "keeps last good sha"
+assert_eq "$(cat "$STATE/tag_production")" "image:$COMMIT_2" "rolled back production image"
 assert_eq "$(git -C "$APP" rev-parse HEAD)" "$COMMIT_2" "rolled back git checkout"
 
 : >"$STATE/events.log"
 run_once
-assert_eq "$(cat "$STATE/events.log")" "" "does not retry quarantined digest"
+assert_eq "$(cat "$STATE/events.log")" "" "does not retry quarantined sha"
 
-printf '%s' "$DIGEST_C" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_3" >"$STATE/rev_${DIGEST_C}"
+publish_manifest "$COMMIT_4" "$sum4"
 run_once
-assert_eq "$(cat "$APP/.deploy-digest")" "$DIGEST_C" "deploys fixed digest after rollback"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_4" "deploys fixed sha after rollback"
 [[ ! -e "$APP/.deploy-failed" ]] || fail "clears .deploy-failed after recovery"
 pass "automatic rollback, quarantine, and recovery"
 
 setup_fixture lock
-printf '%s' "$DIGEST_A" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
+sum2=$(make_release_asset "$COMMIT_2")
+publish_manifest "$COMMIT_2" "$sum2"
 (
   exec 9>"$APP/.deploy.lock"
   flock 9
@@ -344,15 +321,5 @@ printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
 )
 assert_eq "$(cat "$STATE/events.log")" "" "skips work while locked"
 pass "lock contention exits cleanly"
-
-setup_fixture auth
-printf '%s' "$DIGEST_A" >"$STATE/remote_digest"
-printf '%s' "$COMMIT_2" >"$STATE/rev_${DIGEST_A}"
-cat >"$FIXTURE/auth.json" <<'JSON'
-{"auths":{"ghcr.io":{"auth":"dXNlcjp0b2tlbg=="}}}
-JSON
-TEST_AUTH_FILE="$FIXTURE/auth.json" run_once
-assert_file_contains "$STATE/token_calls.log" "Authorization: Basic dXNlcjp0b2tlbg==" "sends basic auth from auth.json"
-pass "optional registry auth header"
 
 echo "All auto-deploy tests passed."

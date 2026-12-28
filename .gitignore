@@ -9,7 +9,7 @@ test-results/
 playwright-report/
 
 .test-data/
-.deploy-digest
+.deploy-sha
 .deploy-failed
 .deploy.lock
 .deploy-*.tmp

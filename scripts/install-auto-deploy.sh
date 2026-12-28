@@ -19,7 +19,7 @@ fail() {
   exit 1
 }
 
-for tool in podman podman-compose git curl jq flock systemctl; do
+for tool in podman podman-compose git curl jq zstd flock systemctl; do
   command -v "$tool" >/dev/null || fail "$tool is missing"
 done
 [[ -f .env ]] || fail "$APP_DIR/.env is missing"
@@ -32,7 +32,7 @@ fi
 mkdir -p "$UNIT_DIR"
 cat >"$UNIT_DIR/$UNIT.service" <<UNIT_FILE
 [Unit]
-Description=Auto-deploy Housik from GHCR on push to main
+Description=Auto-deploy Housik from GitHub Releases on push to main
 After=network-online.target
 
 [Service]

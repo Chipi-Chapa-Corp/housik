@@ -16,12 +16,13 @@ Pushing to `main` triggers `.github/workflows/ci.yml`:
 1. Concurrent runs on `main` are cancelled (`cancel-in-progress: true`), so a
    newer push interrupts any older check or image build.
 2. `npm run check`, `npm test`, and `./scripts/auto-deploy.test.sh` run first.
-3. On `main`, the image is built and pushed to
-   `ghcr.io/chipi-chapa-corp/housik:main` (and `:sha-<commit>`).
+3. On `main`, the image is built and uploaded to the rolling `deploy-main`
+   GitHub Release (`housik-image-<sha>.tar.zst` + atomic `release.json` with
+   its SHA-256 checksum).
 4. On `kitkat@server.local`, `housik-deploy.service` (`scripts/auto-deploy.sh`)
-   polls GHCR for a new `:main` digest, cancels an in-flight pull if a newer
-   digest appears, tags the pulled image as `localhost/housik:production`, syncs
-   the checkout to the image's revision, recreates `housik-app` with
+   polls `release.json`, cancels an in-flight download if a newer commit is
+   published, verifies the SHA-256 checksum, loads `localhost/housik:production`,
+   syncs the checkout to that commit, recreates `housik-app` with
    `podman-compose`, and rolls back automatically if health or stability checks
    fail.
 
