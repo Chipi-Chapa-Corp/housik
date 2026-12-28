@@ -659,18 +659,19 @@
     min-width: 0;
   }
 
+  /* Bigger than it looks, up into the gap between tiles, because a miss opens the item. */
   .want {
     position: absolute;
-    top: 0;
-    right: 0;
+    top: -4px;
+    right: -4px;
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 3px;
-    min-width: 44px;
-    height: 40px;
-    padding: 0 9px;
-    border-radius: 0 18px 0 18px;
+    min-width: 56px;
+    height: 52px;
+    padding: 0 13px 4px;
+    border-radius: 8px;
     font-size: 0.8125rem;
     font-weight: 650;
     color: var(--ink-3);

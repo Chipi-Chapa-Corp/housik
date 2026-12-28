@@ -388,6 +388,8 @@ test('people say that they want something that is just bought', async ({ page })
 
   // One tap on the page is enough, and it is only for one person.
   const thumb = page.getByRole('button', { name: 'You: want Pickles' });
+  const area = (await thumb.boundingBox())!;
+  expect(Math.min(area.width, area.height)).toBeGreaterThanOrEqual(48);
   await expect(thumb).toHaveText('1');
   await Promise.all([saved(page, 'foodPick'), thumb.click()]);
   await expect(dialog).toHaveCount(0);
