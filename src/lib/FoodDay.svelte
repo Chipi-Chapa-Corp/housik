@@ -2,7 +2,7 @@
   import Modal from '#lib/Modal.svelte';
   import Stepper from '#lib/Stepper.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { MEALS, type MealKey } from '#lib/food.ts';
+  import { MEALS, type Meal, type MealKey } from '#lib/food.ts';
 
   let { plan, day, onClose }: { plan: FoodPlan; day: string | null; onClose: () => void } =
     $props();
@@ -18,12 +18,14 @@
       : ''
   );
   const usual = (key: MealKey) => MEALS.find((meal) => meal.key === key)!;
+  /** Snacks have no number. */
+  const counted = (meal: Meal) => meal.on && usual(meal.key).needs > 0;
 </script>
 
 <Modal open={Boolean(day)} {title} {onClose} width="min(calc(100vw - 24px), 440px)">
-  <p class="who">Meals for everyone</p>
+  {#if meals.some(counted)}<p>Portions<br />per person</p>{/if}
   {#each meals as meal (meal.key)}
-    {@const { title: name, needs } = usual(meal.key)}
+    {@const name = usual(meal.key).title}
     <div class="meal">
       <button
         type="button"
@@ -33,9 +35,9 @@
       >
         <i></i><span>{name}</span>
       </button>
-      {#if meal.on && needs > 0}
+      {#if counted(meal)}
         <Stepper
-          label={name}
+          label={`${name}, portions per person`}
           value={meal.needs}
           onChange={(value) => plan.setMeal({ day: meal.day, meal: meal.key }, { needs: value })}
         />
@@ -49,21 +51,25 @@
 </Modal>
 
 <style>
-  .who {
-    margin: -14px 0 8px;
+  /* As wide as the buttons and the number below it. */
+  p:not(.form-error) {
+    width: 124px;
+    margin: -14px 0 4px auto;
     font-size: 0.9375rem;
-    color: var(--ink-3);
+    font-weight: 650;
+    line-height: 1.25;
+    text-align: center;
+    color: var(--ink-2);
   }
 
   .meal {
     display: flex;
     align-items: center;
     min-height: 56px;
-    border-top: 1px solid var(--line);
   }
 
-  .who + .meal {
-    border-top: 0;
+  .meal + .meal {
+    border-top: 1px solid var(--line);
   }
 
   [role='switch'] {
@@ -109,5 +115,11 @@
 
   [aria-checked='true'] i::after {
     transform: translateX(18px);
+  }
+
+  @media (min-width: 821px) {
+    p:not(.form-error) {
+      width: 112px;
+    }
   }
 </style>
