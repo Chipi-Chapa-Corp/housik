@@ -20,10 +20,14 @@ jobs:
     timeout-minutes: 10
     steps:
       # Takes the longest, so it runs in the background until the tests need it.
+      # A package mirror sometimes hangs, so slow downloads are tried again.
       - name: Start installing ffmpeg
         run: |
-          sudo env NEEDRESTART_SUSPEND=1 sh -c '
-            apt-get update && apt-get install -y --no-install-recommends ffmpeg
+          sudo NEEDRESTART_SUSPEND=1 bash -c '
+            install=(apt-get install -y --no-install-recommends ffmpeg)
+            download() { timeout 30 apt-get update && timeout 30 "${install[@]}" --download-only; }
+            download || download || download
+            "${install[@]}" --no-download
             echo $? >"$0/ffmpeg.status"
           ' "$RUNNER_TEMP" >"$RUNNER_TEMP/ffmpeg.log" 2>&1 &
 
@@ -40,10 +44,10 @@ jobs:
       - run: npm run check
 
       - name: Wait for ffmpeg
-        timeout-minutes: 3
         run: |
-          until [[ -s "$RUNNER_TEMP/ffmpeg.status" ]]; do sleep 0.2; done
-          [[ "$(cat "$RUNNER_TEMP/ffmpeg.status")" == 0 ]] || { cat "$RUNNER_TEMP/ffmpeg.log"; exit 1; }
+          status="$RUNNER_TEMP/ffmpeg.status"
+          until [[ -s "$status" ]] || ((SECONDS > 240)); do sleep 0.2; done
+          [[ -s "$status" && "$(cat "$status")" == 0 ]] || { cat "$RUNNER_TEMP/ffmpeg.log"; exit 1; }
 
       - run: npm test
 
