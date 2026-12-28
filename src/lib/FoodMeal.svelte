@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Check, Plus } from '@lucide/svelte';
+  import { Plus } from '@lucide/svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isEaten, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
+  import { formatCount, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
 
   let {
     plan,
@@ -59,21 +59,20 @@
   const inHere = $derived(foods.filter((food) => food.here > 0));
   const choices = $derived(foods.filter((food) => food.here <= 0));
 
-  function add(itemId: string, kind: (typeof foods)[number]['kind'], current: number) {
+  function add(itemId: string, current: number) {
     if (!spot || !actor) return;
-    const next = isEaten(kind) ? current + 1 : 1;
-    plan.setCellPortion(actor, itemId, place, next);
+    plan.setCellPortion(actor, itemId, place, current + 1);
     onClose();
   }
 </script>
 
 {#snippet choice(food: (typeof foods)[number])}
-  <button type="button" class="food" onclick={() => add(food.id, food.kind, food.here)}>
+  <button type="button" class="food" onclick={() => add(food.id, food.here)}>
     <span><FoodPicture emoji={food.emoji} image={food.image} title={food.title} /></span><b
       >{food.title}</b
     >
-    <em>{food.here > 0 && isEaten(food.kind) ? `×${formatCount(food.here)}` : ''}</em>
-    {#if food.here > 0 && !isEaten(food.kind)}<Check size={17} />{:else}<Plus size={17} />{/if}
+    <em>{food.here > 0 ? `×${formatCount(food.here)}` : ''}</em>
+    <Plus size={17} />
   </button>
 {/snippet}
 

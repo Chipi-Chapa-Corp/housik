@@ -4,6 +4,7 @@ import {
   changeMeal,
   everyonesFood,
   isEaten,
+  isPickable,
   isPlaceable,
   MAX_PORTIONS,
   mealTable,
@@ -121,6 +122,27 @@ export class FoodPlan {
 
   memberById = $derived(new Map(this.members.map((member) => [member.id, member])));
   personById = $derived(new Map(this.food.map((person) => [person.memberId, person])));
+  picksByMember = $derived.by(() => {
+    const map = new Map<string, Map<string, number>>();
+    for (const pick of this.picks) {
+      if (pick.portions <= 0) continue;
+      let own = map.get(pick.member_id);
+      if (!own) {
+        own = new Map();
+        map.set(pick.member_id, own);
+      }
+      own.set(pick.item_id, pick.portions);
+    }
+    return map;
+  });
+  pickTotalsAll = $derived.by(() => {
+    const map = new Map<string, number>();
+    for (const pick of this.picks) {
+      if (pick.portions <= 0) continue;
+      map.set(pick.item_id, roundPortions((map.get(pick.item_id) ?? 0) + pick.portions));
+    }
+    return map;
+  });
   wantedByItem = $derived.by(() => {
     const map = new Map<string, Set<string>>();
     for (const pick of this.picks) {
@@ -158,7 +180,26 @@ export class FoodPlan {
   }
 
   portionsOf(memberId: string, itemId: string): number {
-    return this.personById.get(memberId)?.portions.get(itemId) ?? 0;
+    return this.picksByMember.get(memberId)?.get(itemId) ?? 0;
+  }
+
+  totalPickedOf(itemId: string): number {
+    return this.pickTotalsAll.get(itemId) ?? 0;
+  }
+
+  /** Adds or removes 1 portion on a tile (+ adds to Anytime, - removes from Anytime first). */
+  stepTile(memberId: string, itemId: string, delta: number) {
+    const kind = this.kinds.get(itemId) ?? 'other';
+    if (!isPickable(kind)) return;
+    if (isPlaceable(kind)) {
+      const free = this.freeOf(memberId, itemId);
+      if (delta > 0 || free > 0) {
+        this.setCellPortion(memberId, itemId, null, Math.max(0, roundPortions(free + delta)));
+        return;
+      }
+    }
+    const current = this.portionsOf(memberId, itemId);
+    this.setPick(memberId, itemId, Math.max(0, roundPortions(current + delta)));
   }
 
   /** Who said they want something, also when it is just bought and has no portions. */

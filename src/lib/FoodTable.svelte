@@ -7,7 +7,6 @@
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
     formatCount,
-    isEaten,
     MEALS,
     roundPortions,
     type Meal,
@@ -164,7 +163,7 @@
   function grabAnytime(event: PointerEvent, entry: Chip) {
     if (event.button || drag || !actor) return;
     const free = plan.freeOf(actor, entry.itemId);
-    const count = isEaten(entry.kind) && free > 0 ? free : 1;
+    const count = free > 0 ? free : 1;
     drag = {
       itemId: entry.itemId,
       emoji: entry.emoji,
@@ -240,8 +239,6 @@
     if (!over || !actor) return;
     const [day, meal] = over.split(' ');
     const spot: MealSpot = { day, meal: meal as MealKey };
-    const item = plan.items.get(itemId);
-    if (item && !isEaten(item.kind) && plan.cellPortions(actor, itemId, spot) > 0) return;
     plan.move(actor, itemId, { to: spot, portions: count, pick: true });
   }
 
@@ -310,11 +307,6 @@
     if (!active || !activeChip || !actor) return;
     const next = Math.max(0, roundPortions(activeChip.mine + delta));
     plan.setCellPortion(actor, active.itemId, active.at, next);
-  }
-
-  function toggleBuyable() {
-    if (!active || !activeChip || !actor) return;
-    plan.setCellPortion(actor, active.itemId, active.at, activeChip.mine > 0 ? 0 : 1);
   }
 
   const popoverStyle = $derived.by(() => {
@@ -488,7 +480,6 @@
 {/if}
 
 {#if active && activeChip}
-  {@const portioned = isEaten(activeChip.kind)}
   <div
     class="pop"
     style={popoverStyle}
@@ -526,7 +517,7 @@
           <span class="who-pill name-bubble color-{person.member.color % 6}">
             <MemberAvatar member={person.member} />
             <span class="who-name">{person.name}</span>
-            {#if portioned && person.count !== 1}<b>×{formatCount(person.count)}</b>{/if}
+            {#if person.count !== 1}<b>×{formatCount(person.count)}</b>{/if}
           </span>
         {/each}
       </div>
@@ -534,37 +525,20 @@
 
     {#if actor}
       <div class="pop-ctrl">
-        <span>
-          {#if portioned}
-            {actor === plan.me ? 'Your portions' : plan.nameOf(actor)}
-          {:else}
-            {actor === plan.me ? 'You' : plan.nameOf(actor)}
-          {/if}
-        </span>
-        {#if portioned}
-          <div class="stepper">
-            <button
-              type="button"
-              class="round"
-              aria-label="Fewer portions"
-              disabled={activeChip.mine <= 0}
-              onclick={() => adjust(-1)}><Minus size={16} /></button
-            >
-            <b>{formatCount(activeChip.mine)}</b>
-            <button type="button" class="round" aria-label="More portions" onclick={() => adjust(1)}
-              ><Plus size={16} /></button
-            >
-          </div>
-        {:else}
+        <span>{actor === plan.me ? 'Your portions' : plan.nameOf(actor)}</span>
+        <div class="stepper">
           <button
             type="button"
-            class="toggle-btn"
-            class:on={activeChip.mine > 0}
-            onclick={toggleBuyable}
+            class="round"
+            aria-label="Fewer portions"
+            disabled={activeChip.mine <= 0}
+            onclick={() => adjust(-1)}><Minus size={16} /></button
           >
-            {activeChip.mine > 0 ? 'Remove' : 'I want this'}
-          </button>
-        {/if}
+          <b>{formatCount(activeChip.mine)}</b>
+          <button type="button" class="round" aria-label="More portions" onclick={() => adjust(1)}
+            ><Plus size={16} /></button
+          >
+        </div>
       </div>
     {/if}
   </div>
@@ -984,26 +958,6 @@
   .round:disabled {
     opacity: 0.35;
     cursor: default;
-  }
-
-  .toggle-btn {
-    flex: none;
-    min-height: 34px;
-    padding: 0 14px;
-    border-radius: 99px;
-    background: var(--link);
-    color: #ffffff;
-    font-size: 0.875rem;
-    font-weight: 600;
-  }
-
-  :global(:root[data-theme='dark']) .toggle-btn {
-    color: #0f1013;
-  }
-
-  .toggle-btn.on {
-    background: var(--surface-sub);
-    color: var(--ink);
   }
 
   @media (min-width: 821px) {

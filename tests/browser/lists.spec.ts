@@ -329,19 +329,29 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
     await done(page);
     await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
 
-    // Add Chips as Food to buy and place in Snacks: synced with thumbs-up below.
+    // Add Chips as Food to buy: tile gets + / - stepper (adds to Anytime), synced with board.
     const chips = await addFood(page, 'Sweets', 'Chips', 'Food to buy');
     await done(page);
-    await meal(page, '2026-11-21', 'snacks').click();
     await Promise.all([
-      saved(page, 'setMealPortions'),
-      page.locator('dialog[open]').getByRole('button', { name: /Chips/ }).click()
+      saved(page, 'setAnytimePortions'),
+      page.getByRole('button', { name: 'You: add Chips' }).click()
     ]);
-    await expect(meal(page, '2026-11-21', 'snacks').locator('.chip')).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'You: want Chips' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    await expect(page.locator('[data-at="anytime"] .chip[data-name="Chips"]')).toHaveCount(1);
+    await Promise.all([
+      saved(page, 'setAnytimePortions'),
+      page.getByRole('button', { name: 'You: one more Chips' }).click()
+    ]);
+    await expect(page.locator('[data-at="anytime"] .chip[data-name="Chips"] i')).toHaveText('2');
+    await Promise.all([
+      saved(page, 'setAnytimePortions'),
+      page.getByRole('button', { name: 'You: one less Chips' }).click()
+    ]);
+    await Promise.all([
+      saved(page, 'setAnytimePortions'),
+      page.getByRole('button', { name: 'You: one less Chips' }).click()
+    ]);
+    await expect(page.locator('[data-at="anytime"] .chip[data-name="Chips"]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'You: add Chips' })).toBeVisible();
 
     // Snacks don't count as meals, and Just buy leaves the table.
     await expect(page.getByText('1 meal portion picked')).toBeVisible();
@@ -492,6 +502,10 @@ test('people say that they want something that is just bought', async ({ page })
   await expect(thumb).toHaveText('2');
   await Promise.all([saved(page, 'foodPick'), thumb.click()]);
   await expect(thumb).toHaveText('1');
+  // Shopping list shows the like count for Not Pickable items that have likes.
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await expect(page.locator('.line', { hasText: 'Pickles' }).locator('.likes')).toHaveText('1');
+  await page.getByRole('button', { name: 'Back to Lists' }).click();
   await page
     .getByRole('group', { name: 'Whose food' })
     .getByRole('button', { name: 'Jamie' })

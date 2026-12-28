@@ -15,6 +15,7 @@
     gramUnit,
     hasPlate,
     isEaten,
+    isPickable,
     isVagueUnit,
     MAX_PORTIONS,
     PLATES,
@@ -44,6 +45,7 @@
 
   const itemId = untrack(() => item.id);
   const eaten = $derived(isEaten(item.kind));
+  const pickable = $derived(isPickable(item.kind));
   const wantedBy = $derived(plan.wantedBy(item.id));
   const plate = $derived(plateOf(item));
   const grams = $derived(gramUnit(plan.names));
@@ -165,9 +167,10 @@
   />
 {/snippet}
 
-<Modal open title={item.title} {onClose} width="min(calc(100vw - 24px), {eaten ? 860 : 520}px)">
+<Modal open title={item.title} {onClose} width="min(calc(100vw - 24px), {pickable ? 860 : 520}px)">
   {#snippet headerExtra()}
-    {#if eaten}<span class="total">{formatCount(total)} {total === 1 ? 'portion' : 'portions'}</span
+    {#if pickable}<span class="total"
+        >{formatCount(total)} {total === 1 ? 'portion' : 'portions'}</span
       >{/if}
     <CopyLinkButton {url} label={`Copy link to ${item.title}`} onCopy={onCopyUrl} />
   {/snippet}
@@ -238,8 +241,8 @@
     </section>
   {/if}
 
-  <div class="columns" class:two={eaten}>
-    {#if eaten}
+  <div class="columns" class:two={pickable}>
+    {#if pickable}
       <section class="who" aria-label="Who wants it">
         <div class="heading">
           <h3>Who wants it</h3>

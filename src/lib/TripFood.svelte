@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { GripVertical, Pencil, Plus, ThumbsUp, Users } from '@lucide/svelte';
+  import { GripVertical, Minus, Pencil, Plus, ThumbsUp, Users } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import FoodAdd from '#lib/FoodAdd.svelte';
   import FoodDay from '#lib/FoodDay.svelte';
@@ -16,6 +16,7 @@
     formatAmount,
     formatCount,
     isEaten,
+    isPickable,
     barScale,
     describeMeals,
     mealGrams,
@@ -120,16 +121,17 @@
     const wantedBy = plan.wantedBy(itemId);
     return look ? wantedBy.has(look) : wantedBy.size > 0;
   }
-  /** Food is picked in portions, and what is just bought is liked with a thumb. */
+  /** Food is picked in portions, and Not Pickable items are liked with a thumb. */
   type Group = 'picked' | 'not-picked' | 'liked' | 'not-liked';
   function groupOf(item: ShoppingItem): Group {
-    if (isEaten(item.kind)) return isWanted(item.id) ? 'picked' : 'not-picked';
+    if (isPickable(item.kind)) return isWanted(item.id) ? 'picked' : 'not-picked';
     return isWanted(item.id) ? 'liked' : 'not-liked';
   }
   /** As many pictures as fit in a row of a card. */
   const PICTURES = 5;
   const cards = $derived.by(() => {
     const items = [...plan.items.values()];
+    const hasPickable = items.some((item) => isPickable(item.kind));
     const card = (group: Group, name: string) => {
       const own = items.filter((item) => groupOf(item) === group);
       const drawn = own.filter((item) => item.image || item.emoji);
@@ -143,8 +145,8 @@
       };
     };
     return [
-      ...(hasFood ? [card('picked', 'Picked'), card('not-picked', 'Not picked')] : []),
-      ...(items.some((item) => !isEaten(item.kind))
+      ...(hasPickable ? [card('picked', 'Picked'), card('not-picked', 'Not picked')] : []),
+      ...(items.some((item) => !isPickable(item.kind))
         ? [card('liked', 'Liked'), card('not-liked', 'Not liked')]
         : [])
     ];
@@ -183,16 +185,20 @@
 
   function tile(item: ShoppingItem) {
     const eaten = isEaten(item.kind);
-    const count = !eaten
+    const pickable = isPickable(item.kind);
+    const count = !pickable
       ? 0
       : look
         ? plan.portionsOf(look, item.id)
-        : (plan.totals.get(item.id) ?? 0);
+        : plan.totalPickedOf(item.id);
+    const mine = pickable && wisher ? plan.portionsOf(wisher, item.id) : 0;
     return {
+      pickable,
       count,
+      mine,
       owner: item.owner_id ? plan.member(item.owner_id) : undefined,
       wantedBy: plan.wantedBy(item.id),
-      votes: eaten ? plan.wantedBy(item.id).size : 0,
+      votes: pickable ? plan.wantedBy(item.id).size : 0,
       amount: eaten
         ? ''
         : item.sub_items.length
@@ -384,11 +390,11 @@
           <div class="tiles">
             {#each list.items as item (item.id)}
               {@const info = tile(item)}
-              <div class="cell">
+              <div class="cell" class:has-step={info.pickable && Boolean(wisher)}>
                 <button
                   type="button"
                   class="tile"
-                  class:zero={isEaten(item.kind) && info.count <= 0}
+                  class:zero={info.pickable && info.count <= 0}
                   data-food-id={item.id}
                   onclick={() => showItem(item.id)}
                 >
@@ -428,7 +434,33 @@
                     </span>
                   {/if}
                 </button>
-                {#if !isEaten(item.kind) && wisher}
+                {#if info.pickable && wisher}
+                  <div class="pick-ctrl" class:active={info.mine > 0}>
+                    {#if info.mine > 0}
+                      <button
+                        type="button"
+                        class="pick-btn"
+                        aria-label={`${plan.nameOf(wisher)}: one less ${item.title}`}
+                        onclick={() => plan.stepTile(wisher, item.id, -1)}
+                        ><Minus size={15} /></button
+                      >
+                      <span class="pick-count">{formatCount(info.mine)}</span>
+                      <button
+                        type="button"
+                        class="pick-btn"
+                        aria-label={`${plan.nameOf(wisher)}: one more ${item.title}`}
+                        onclick={() => plan.stepTile(wisher, item.id, 1)}><Plus size={15} /></button
+                      >
+                    {:else}
+                      <button
+                        type="button"
+                        class="pick-add"
+                        aria-label={`${plan.nameOf(wisher)}: add ${item.title}`}
+                        onclick={() => plan.stepTile(wisher, item.id, 1)}><Plus size={16} /></button
+                      >
+                    {/if}
+                  </div>
+                {:else if !info.pickable && wisher}
                   {@const wants = info.wantedBy.has(wisher)}
                   <button
                     type="button"
@@ -814,6 +846,64 @@
     position: relative;
     display: grid;
     min-width: 0;
+  }
+
+  .has-step .tile {
+    padding-bottom: 46px;
+  }
+
+  .pick-ctrl {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    border-radius: 99px;
+    background: var(--surface-sub);
+    color: var(--ink-2);
+  }
+
+  .pick-ctrl.active {
+    justify-content: space-between;
+    padding: 0 2px;
+    background: var(--pill-0-bg);
+    color: var(--pill-0-fg);
+  }
+
+  .pick-add {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    color: var(--ink-2);
+  }
+
+  .pick-add:hover {
+    color: var(--ink);
+  }
+
+  .pick-btn {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    color: inherit;
+  }
+
+  .pick-btn:hover {
+    background: rgba(128, 128, 128, 0.14);
+  }
+
+  .pick-count {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
   }
 
   /* Bigger than it looks, up into the gap between tiles, because a miss opens the item. */

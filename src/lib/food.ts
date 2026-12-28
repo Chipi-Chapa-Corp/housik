@@ -61,6 +61,9 @@ export const isEaten = (kind: FoodKind) => kind === 'meal' || kind === 'snack' |
 export const isPlaceable = (kind: FoodKind) =>
   kind === 'meal' || kind === 'snack' || kind === 'food' || (DRINKS_IN_TABLE && kind === 'drink');
 
+/** Items picked with + / - portions (everything except Not Pickable "Just buy"). */
+export const isPickable = (kind: FoodKind) => isPlaceable(kind) || isEaten(kind);
+
 export const foodImageUrl = (tripId: string, imageId: string | null | undefined) =>
   imageId ? `/trip/${tripId}/food-image/${imageId}` : '';
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, Check, ChevronDown, Search, X } from '@lucide/svelte';
+  import { ArrowLeft, Check, ChevronDown, Search, ThumbsUp, X } from '@lucide/svelte';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -9,7 +9,14 @@
   import PortionsOf from '#lib/PortionsOf.svelte';
   import ShoppingHint from '#lib/ShoppingHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { isEaten, KIND_TITLES, searchRows, type ShoppingUse } from '#lib/food.ts';
+  import {
+    isEaten,
+    isPickable,
+    KIND_TITLES,
+    searchRows,
+    type ShoppingRow,
+    type ShoppingUse
+  } from '#lib/food.ts';
 
   let {
     plan,
@@ -29,6 +36,17 @@
   const rows = $derived(searchRows(plan.rows, search));
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
   const isPicked = (use: ShoppingUse) => isEaten(plan.items.get(use.itemId)?.kind ?? 'other');
+
+  function rowLikes(row: ShoppingRow): string[] {
+    const ids = new Set<string>();
+    for (const use of row.uses) {
+      const item = plan.items.get(use.itemId);
+      if (item && !isPickable(item.kind)) {
+        for (const memberId of plan.wantedBy(item.id)) ids.add(memberId);
+      }
+    }
+    return [...ids];
+  }
 
   /** Their amounts are for whole batches, which may be far too much. */
   const batches = $derived(
@@ -94,6 +112,7 @@
     <div class="lines">
       {#each rows as row (row.key)}
         {@const by = plan.member(row.by[0] ?? null)}
+        {@const likes = rowLikes(row)}
         <div
           class="line {row.state}"
           animate:flip={{ duration: prefersReducedMotion.current ? 0 : 260, easing: cubicOut }}
@@ -124,6 +143,14 @@
                 >{/if}</span
             >
             {#if by}<MemberAvatar member={by} />{/if}
+            {#if likes.length}
+              <span
+                class="likes"
+                title={likes.map((id) => plan.nameOf(id)).join(', ')}
+                aria-label={`${likes.length} ${likes.length === 1 ? 'like' : 'likes'}`}
+                ><ThumbsUp size={13} />{likes.length}</span
+              >
+            {/if}
             <span class="amount">{row.amount}</span><ChevronDown size={15} />
           </button>
           {#if row.state === 'open'}
@@ -318,6 +345,21 @@
     line-height: 1.3;
     font-size: 0.8125rem;
     color: var(--ink-3);
+  }
+
+  .likes {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 99px;
+    background: var(--pill-0-bg);
+    color: var(--pill-0-fg);
+    font-size: 0.8125rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
   }
 
   .amount {
