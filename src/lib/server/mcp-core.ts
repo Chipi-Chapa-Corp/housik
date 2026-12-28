@@ -568,15 +568,14 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'set_meal',
     description:
-      'Turn a meal of one day on or off for everyone, or change how many portions each person eats in it. These numbers add up to what everyone needs for the trip. Food in a meal that is turned off stays picked and waits for another meal.',
+      'Turn a meal of one day on or off for everyone. The meals that are on add up to what everyone needs for the trip. Food in a meal that is turned off stays picked and waits for another meal.',
     inputSchema: schema(
       {
         day: { type: 'string', description: 'Day of the trip (YYYY-MM-DD).' },
         meal: { type: 'string', enum: MEALS.map(({ key }) => key) },
-        on: { type: 'boolean', description: 'Whether the group has this meal.' },
-        needs: { type: 'number', description: 'Portions each person eats in this meal (0+).' }
+        on: { type: 'boolean', description: 'Whether the group has this meal.' }
       },
-      ['day', 'meal']
+      ['day', 'meal', 'on']
     )
   },
   {
@@ -2433,16 +2432,8 @@ async function executeTripTool(
     case 'set_meal': {
       const day = parseSlotDay(rawArgs.day);
       const meal = parseMeal(rawArgs.meal);
-      if (rawArgs.on === undefined && rawArgs.needs === undefined)
-        throw new Error('Pass on or needs.');
-      if (rawArgs.on !== undefined && typeof rawArgs.on !== 'boolean')
-        throw new Error('Invalid on.');
-      setMeal(db, tripId, {
-        day,
-        meal,
-        on: rawArgs.on,
-        needs: rawArgs.needs === undefined ? undefined : parsePortionCount(rawArgs.needs)
-      });
+      if (typeof rawArgs.on !== 'boolean') throw new Error('Pass on as true or false.');
+      setMeal(db, tripId, { day, meal, on: rawArgs.on });
       const plan = foodPlan(db, loadTripSnapshot(db, tripId));
       const saved = plan.table.flat().find((entry) => entry.day === day && entry.key === meal)!;
       return jsonResult({

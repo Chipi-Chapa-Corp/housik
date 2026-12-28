@@ -834,9 +834,10 @@ test('food tools follow the rules of the Food page', async () => {
     const off = await call('set_meal', { day: '2026-12-10', meal: 'dinner', on: false });
     assert.deepEqual([off.on, off.meal_portions_needed_each], [false, 14]);
     assert.equal((await call('get_food_plan', { memberId: 'm2' })).people[0].food[0].to_place, 2);
-    const more = await call('set_meal', { day: '2026-12-11', meal: 'lunch', needs: 2 });
-    assert.deepEqual([more.needs_each, more.meal_portions_needed_each], [2, 15]);
-    assert.match((await call('set_meal', { day: '2026-12-11', meal: 'tea' })).error, /meal|on/);
+    const lunch = { day: '2026-12-11', meal: 'lunch' };
+    assert.match((await call('set_meal', { ...lunch, needs: 2 })).error, /Pass on/);
+    assert.equal((await call('set_meal', { ...lunch, on: true })).meal_portions_needed_each, 14);
+    assert.match((await call('set_meal', { ...lunch, meal: 'tea', on: true })).error, /meal/);
 
     // One row per thing, for the same portions as on the page: 4 of pancakes and 5 of milk.
     const rows = async (args = {}) => (await call('get_shopping_list', args)).rows;

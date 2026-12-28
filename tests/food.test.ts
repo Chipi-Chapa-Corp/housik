@@ -91,9 +91,10 @@ test('a trip needs the meals that are in its table', () => {
   );
   setMeal(db, 't1', { ...at(TUE, 'dinner'), on: true });
   assert.equal(tripNeeds(trip(db).table), 19);
-  setMeal(db, 't1', { ...at(TUE, 'dinner'), needs: 1 });
-  assert.equal(tripNeeds(trip(db).table), 18);
-  assert.throws(() => setMeal(db, 't1', at('2027-02-01', 'dinner')), /day of the trip/);
+  assert.throws(
+    () => setMeal(db, 't1', { ...at('2027-02-01', 'dinner'), on: true }),
+    /day of the trip/
+  );
   assert.deepEqual(
     [0, 16, 17, 25, 26].map((picked) => judge(picked, 17).state),
     ['none', 'low', 'ok', 'ok', 'high']
@@ -581,6 +582,21 @@ test('the shopping list goes from A to Z, whatever was crossed off', () => {
   assert.deepEqual(names(), sorted);
 });
 
+test('a number someone once set for one day stays saved but no longer counts', () => {
+  const db = createDb();
+  db.exec('ALTER TABLE consumption_slots ADD COLUMN needs REAL CHECK(needs >= 0)');
+  setMeal(db, 't1', { ...at(THU, 'dinner'), on: true });
+  db.prepare("UPDATE consumption_slots SET needs=7 WHERE day=? AND title='Dinner'").run(THU);
+  migrateLists(db);
+  setMeal(db, 't1', { ...at(THU, 'dinner'), on: false });
+  setMeal(db, 't1', { ...at(THU, 'dinner'), on: true });
+  assert.equal(tripNeeds(trip(db).table), 24);
+  assert.deepEqual(
+    db.prepare('SELECT needs FROM consumption_slots WHERE needs IS NOT NULL').pluck().all(),
+    [7]
+  );
+});
+
 test('nobody is stopped from picking many portions', () => {
   const db = createDb();
   const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
@@ -589,8 +605,6 @@ test('nobody is stopped from picking many portions', () => {
   assert.equal(setFoodPick(db, 't1', { ...mine, portions: 1250 }).portions, 1250);
   placeFood(db, 't1', { ...mine, to: at(THU, 'dinner'), pick: true });
   assert.deepEqual(trip(db).where('m1').unplaced, { [soup]: 1249 });
-  setMeal(db, 't1', { ...at(THU, 'dinner'), needs: 120 });
-  assert.equal(tripNeeds(trip(db).table), 142);
   assert.throws(() => setFoodPick(db, 't1', { ...mine, portions: 1_000_000 }), /portions/);
   assert.equal(trip(db).lists[0].items[0].portions, 1250);
 });

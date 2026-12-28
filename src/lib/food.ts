@@ -155,13 +155,13 @@ export function mealFor(title: string): MealKey | null {
   return MEALS.some((meal) => meal.key === key) ? key! : null;
 }
 
-type SlotLike = { day: string; title: string; needs: number | null; off: boolean };
+type SlotLike = { day: string; title: string; off: boolean };
 export type Meal<Slot extends SlotLike = ConsumptionSlot> = {
   day: string;
   key: MealKey;
   /** Turned off for everyone. */
   on: boolean;
-  /** Portions each person eats in this meal. */
+  /** Portions each person eats in this meal, the same on every day. */
   needs: number;
   slots: Slot[];
 };
@@ -181,7 +181,7 @@ export function mealTable<Slot extends SlotLike>(days: string[], slots: Slot[]):
         day,
         key,
         on: slots.length === 0 || own.some((slot) => !slot.off),
-        needs: own[0]?.needs ?? needs,
+        needs,
         slots: own
       };
     });
@@ -306,7 +306,6 @@ function filledSlots(days: string[], slots: ConsumptionSlot[]): ConsumptionSlot[
       day,
       title: MEALS.find((meal) => meal.key === key)!.title,
       time: '',
-      needs: null,
       off: false,
       entries: []
     }))
@@ -397,11 +396,11 @@ export function trimPlaced(
   return slots;
 }
 
-/** The table after a meal was turned on or off, or needs another number of portions. */
+/** The table after a meal was turned on or off. */
 export function changeMeal(
   days: string[],
   before: ConsumptionSlot[],
-  { day, meal, on, needs }: MealSpot & { on?: boolean; needs?: number }
+  { day, meal, on }: MealSpot & { on: boolean }
 ): ConsumptionSlot[] {
   const slots = filledSlots(days, before);
   if (on && !slots.some((slot) => slot.day === day && mealFor(slot.title) === meal))
@@ -411,19 +410,11 @@ export function changeMeal(
       day,
       title: MEALS.find(({ key }) => key === meal)!.title,
       time: '',
-      needs: null,
       off: false,
       entries: []
     });
-  const first = mealTable([day], slots)[0].find(({ key }) => key === meal)?.slots[0]?.id;
   return slots.map((slot) =>
-    slot.day !== day || mealFor(slot.title) !== meal
-      ? slot
-      : {
-          ...slot,
-          off: on === undefined ? slot.off : !on,
-          needs: needs !== undefined && slot.id === first ? needs : slot.needs
-        }
+    slot.day !== day || mealFor(slot.title) !== meal ? slot : { ...slot, off: !on }
   );
 }
 

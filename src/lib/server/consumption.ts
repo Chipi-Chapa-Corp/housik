@@ -84,8 +84,6 @@ CREATE TABLE IF NOT EXISTS food_picks (
      WHERE excluded.portions > food_picks.portions`
   );
   const slotColumns = tableColumns(db, 'consumption_slots');
-  if (!slotColumns.includes('needs'))
-    db.exec('ALTER TABLE consumption_slots ADD COLUMN needs REAL CHECK(needs >= 0)');
   if (!slotColumns.includes('off'))
     db.exec('ALTER TABLE consumption_slots ADD COLUMN off INTEGER NOT NULL DEFAULT 0');
 }
@@ -129,7 +127,7 @@ export function pickTotals(db: Database.Database, tripId: string): Map<string, n
 export function tripConsumption(db: Database.Database, tripId: string): ConsumptionSlot[] {
   const slotRows = db
     .prepare(
-      `SELECT id,trip_id,day,title,time,needs,off
+      `SELECT id,trip_id,day,title,time,off
        FROM consumption_slots
        WHERE trip_id=?
        ORDER BY CASE WHEN day='' THEN 1 ELSE 0 END ASC, day ASC, position ASC, rowid ASC`
@@ -404,28 +402,16 @@ function entryIn(db: Database.Database, tripId: string, slotId: string, itemId: 
   return entryId;
 }
 
-/** Turns a meal of one day on or off for everyone, or changes how many portions it needs. */
-export function setMeal(
-  db: Database.Database,
-  tripId: string,
-  input: MealRef & { on?: boolean; needs?: number }
-) {
+/** Turns a meal of one day on or off for everyone. */
+export function setMeal(db: Database.Database, tripId: string, input: MealRef & { on: boolean }) {
   db.transaction(() => {
     const meal = findMeal(db, tripId, input);
     const slotIds = meal.slots.map((slot) => slot.id);
-    if (!slotIds.length && input.on !== false)
-      slotIds.push(addMeal(db, tripId, meal.day, meal.key));
-    if (input.on !== undefined)
-      for (const slotId of slotIds)
-        db.prepare('UPDATE consumption_slots SET off=? WHERE id=? AND trip_id=?').run(
-          Number(!input.on),
-          slotId,
-          tripId
-        );
-    if (input.needs !== undefined && slotIds.length)
-      db.prepare('UPDATE consumption_slots SET needs=? WHERE id=? AND trip_id=?').run(
-        parsePortionCount(input.needs),
-        slotIds[0],
+    if (!slotIds.length && input.on) slotIds.push(addMeal(db, tripId, meal.day, meal.key));
+    for (const slotId of slotIds)
+      db.prepare('UPDATE consumption_slots SET off=? WHERE id=? AND trip_id=?').run(
+        Number(!input.on),
+        slotId,
         tripId
       );
   })();

@@ -21,34 +21,22 @@
   aria-haspopup="dialog"
   onclick={() => (open = true)}><CircleQuestionMark size={20} /></button
 >
-<!-- Escape closes only this, not the window it opened from. -->
-<span
-  role="presentation"
-  onkeydown={(event) => {
-    if (event.key === 'Escape') event.stopPropagation();
-  }}
->
-  <Modal bind:open title="One portion" width="min(calc(100vw - 24px), 440px)">
-    <ul>
-      {#each sizes as { size, title, weight, dishes } (size)}
-        {@const names = dishes.slice(0, SHOWN).map((item) => item.title)}
-        <li>
-          <FoodPlate {size} />
-          <div><b>{title}</b><span>{weight} {grams}</span></div>
-          <p lang={lang(names.join())}>
-            {names.join(', ')}{#if dishes.length > SHOWN}&nbsp;+{dishes.length - SHOWN}{/if}
-          </p>
-        </li>
-      {/each}
-    </ul>
-  </Modal>
-</span>
+<Modal bind:open title="One portion" width="min(calc(100vw - 24px), 440px)">
+  <ul>
+    {#each sizes as { size, title, weight, dishes } (size)}
+      {@const names = dishes.slice(0, SHOWN).map((item) => item.title)}
+      <li>
+        <FoodPlate {size} />
+        <div><b>{title}</b><span>{weight} {grams}</span></div>
+        <p lang={lang(names.join())}>
+          {names.join(', ')}{#if dishes.length > SHOWN}&nbsp;+{dishes.length - SHOWN}{/if}
+        </p>
+      </li>
+    {/each}
+  </ul>
+</Modal>
 
 <style>
-  span[role='presentation'] {
-    display: contents;
-  }
-
   ul {
     margin: 0;
     padding: 0;

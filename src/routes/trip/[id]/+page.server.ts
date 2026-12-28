@@ -597,11 +597,12 @@ export const actions: Actions = {
   }),
   setMeal: wrap((event, f) => {
     const s = requireSession(event);
+    // A page from before may still ask for another number of portions.
+    if (!f.has('on')) throw new Error('Refresh the page.');
     setMeal(db, s.trip_id, {
       day: parseSlotDay(f.get('day')),
       meal: parseMeal(f.get('meal')),
-      ...(f.has('on') ? { on: f.get('on') === 'true' } : {}),
-      ...(f.has('needs') ? { needs: parsePortionCount(f.get('needs')) } : {})
+      on: f.get('on') === 'true'
     });
   }),
   crossOff: wrap((event, f) => {

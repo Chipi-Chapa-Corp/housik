@@ -127,8 +127,6 @@ export type ConsumptionSlot = {
   day: string;
   title: string;
   time: string;
-  /** Portions each person eats in this meal, or null for the usual amount. */
-  needs: number | null;
   /** Turned off for everyone. Its food waits for another meal. */
   off: boolean;
   entries: ConsumptionEntry[];

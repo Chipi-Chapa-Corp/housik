@@ -128,12 +128,20 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     // Turning a meal off for everyone changes what people need.
     await expect(page.locator('.scale')).toContainText('16');
     await page.getByRole('button', { name: /^Mon 23 Nov: change/ }).click();
+    await expect(page.locator('dialog[open]').getByRole('spinbutton')).toHaveCount(0);
+    await expect(page.locator('dialog[open]')).not.toContainText('ortion');
     await Promise.all([
       saved(page, 'setMeal'),
       page.locator('dialog[open]').getByRole('switch', { name: 'Dinner' }).click()
     ]);
     await done(page);
     await expect(page.locator('.scale')).toContainText('14');
+    await meal(page, '2026-11-22', 'lunch').click();
+    await Promise.all([
+      saved(page, 'setMeal'),
+      page.getByRole('button', { name: 'Remove this meal for everyone' }).click()
+    ]);
+    await expect(page.locator('.scale')).toContainText('13');
 
     // Someone else sees that it is their turn, and nobody's food counts as theirs.
     await guest.goto('/');
@@ -474,15 +482,6 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await expect(page.locator('dialog[open]')).not.toContainText('Juice');
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
-
-    // It opens on top of the window for a day, and closes alone.
-    await page.getByRole('button', { name: /^Fri 20 Nov: change/ }).click();
-    const day = page.locator('dialog[open]');
-    await day.getByRole('button', { name: 'What is a portion?' }).click();
-    await expect(page.getByRole('heading', { name: 'One portion', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('heading', { name: 'One portion', exact: true })).toBeHidden();
-    await expect(day.getByRole('switch', { name: 'Dinner' })).toBeVisible();
     expect(await fits(page)).toBe(true);
   } finally {
     await context.close();
