@@ -6,13 +6,7 @@
   import PortionsOf from '#lib/PortionsOf.svelte';
   import ShoppingHint from '#lib/ShoppingHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import {
-    formatCount,
-    isEaten,
-    KIND_TITLES,
-    type ShoppingRow,
-    type ShoppingUse
-  } from '#lib/food.ts';
+  import { formatCount, isEaten, KIND_TITLES, type ShoppingUse } from '#lib/food.ts';
 
   let {
     plan,
@@ -26,18 +20,10 @@
     onBack: () => void;
   } = $props();
 
-  const SOURCES = 2;
   let open = $state('');
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
   const isPicked = (use: ShoppingUse) => isEaten(plan.items.get(use.itemId)?.kind ?? 'other');
 
-  /** The dishes a row is for, unless it is only bought as it is. */
-  function sourcesOf(row: ShoppingRow): string[] {
-    const sources = new Set(
-      row.uses.map((use) => (isPicked(use) || use.subId ? use.title : KIND_TITLES.other))
-    );
-    return sources.size === 1 && sources.has(row.name) ? [] : [...sources];
-  }
   /** Their amounts are for whole batches, which may be far too much. */
   const batches = $derived(
     [...plan.items.values()].filter((item) => item.batch && (plan.totals.get(item.id) ?? 0) > 0)
@@ -76,7 +62,6 @@
     <div class="lines">
       {#each plan.rows as row (row.key)}
         {@const by = plan.member(row.by[0] ?? null)}
-        {@const sources = sourcesOf(row)}
         <div class="line {row.state}">
           <button
             type="button"
@@ -101,11 +86,6 @@
             <span class="name"
               ><b lang={lang(row.name)}>{row.name}</b>{#if row.state === 'skipped'}<small
                   >Not needed</small
-                >{:else if sources.length}<small lang={lang(sources[0])}
-                  >{sources
-                    .slice(0, SOURCES)
-                    .join(', ')}{#if sources.length > SOURCES}&nbsp;+{sources.length -
-                      SOURCES}{/if}</small
                 >{/if}</span
             >
             {#if by}<MemberAvatar member={by} />{/if}
@@ -131,7 +111,7 @@
                     <small
                       >{#if isPicked(use)}<PortionsOf
                           {use}
-                        />{:else if use.each !== use.amount}{formatCount(
+                        />{:else if !use.subId}{KIND_TITLES.other}{:else if use.each !== use.amount}{formatCount(
                           use.portions
                         )}&nbsp;×&nbsp;{use.each}{/if}</small
                     ></span
