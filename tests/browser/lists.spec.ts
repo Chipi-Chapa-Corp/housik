@@ -676,7 +676,20 @@ test('a dish says how big its portion is', async ({ browser }) => {
       page.locator('dialog[open]').getByRole('listitem').filter({ hasText: name });
     await expect(size('Normal')).toContainText('Stew');
     await expect(size('Big')).toContainText('Pie');
+    await expect(size('No size yet')).toHaveCount(0);
     await expect(page.locator('dialog[open]')).not.toContainText('Juice');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    // What people picked weighs as much as its sizes say, until one of them is missing.
+    const weight = page.locator('.weight');
+    await expect(weight).toHaveText(/^≈ [\d.]+ k?g · [\d,]+–[\d,]+ kcal$/);
+    await addFood(page, 'Hot food', 'Risotto');
+    await done(page);
+    await expect(weight).toHaveText(/^≈ [\d.]+ k?g\+ · [\d,]+–[\d,]+\+ kcal$/);
+    await page.getByRole('button', { name: 'What is a portion?' }).click();
+    await expect(size('No size yet')).toContainText('Risotto');
+    await expect(page.locator('dialog[open]')).toContainText('only a rough guide');
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
 

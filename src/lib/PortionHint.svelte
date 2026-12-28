@@ -2,12 +2,13 @@
   import FoodPlate from '#lib/FoodPlate.svelte';
   import HintButton from '#lib/HintButton.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { gramUnit, portionSizes } from '#lib/food.ts';
+  import { gramUnit, MEAL_KCAL, mealsWithoutSize, portionSizes } from '#lib/food.ts';
 
   let { plan }: { plan: FoodPlan } = $props();
 
   const SHOWN = 4;
   const sizes = $derived(portionSizes(plan.lists, plan.totals));
+  const unknown = $derived(mealsWithoutSize(plan.lists, plan.totals));
   const grams = $derived(gramUnit(plan.names));
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
 </script>
@@ -24,7 +25,21 @@
         </p>
       </li>
     {/each}
+    {#if unknown.length}
+      {@const names = unknown.slice(0, SHOWN).map((item) => item.title)}
+      <li>
+        <i aria-hidden="true">+</i>
+        <div><b>No size yet</b></div>
+        <p lang={lang(names.join())}>
+          {names.join(', ')}{#if unknown.length > SHOWN}&nbsp;+{unknown.length - SHOWN}{/if}
+        </p>
+      </li>
+    {/if}
   </ul>
+  <p class="kcal">
+    Calories are inaccurate and only a rough guide: {MEAL_KCAL.low}–{MEAL_KCAL.high} kcal for every 100&nbsp;{grams}
+    of a meal.
+  </p>
 </HintButton>
 
 <style>
@@ -55,6 +70,18 @@
   li span {
     font-size: 0.875rem;
     color: var(--ink-3);
+  }
+
+  li i {
+    justify-self: center;
+    font-size: 1.5rem;
+    font-style: normal;
+    color: var(--ink-3);
+  }
+
+  .kcal {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
   }
 
   p {

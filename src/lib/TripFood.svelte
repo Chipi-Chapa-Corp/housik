@@ -17,6 +17,8 @@
     formatCount,
     isEaten,
     barScale,
+    describeMeals,
+    mealGrams,
     mealPortions,
     roundPortions,
     type MealSpot
@@ -102,7 +104,11 @@
         : look
           ? `${name} hasn't picked yet`
           : 'Nobody has picked yet';
-    return { title, scale, fill: (count / scale[scale.length - 1]) * 100 };
+    const portions = look
+      ? plan.food.find((food) => food.memberId === look)?.portions
+      : plan.totals;
+    const weight = describeMeals(mealGrams(portions ?? new Map(), plan.items));
+    return { title, weight, scale, fill: (count / scale[scale.length - 1]) * 100 };
   });
 
   // ---- Lists ---
@@ -292,6 +298,7 @@
           <div class="title-row">
             {#if looked}<MemberAvatar member={looked} />{:else}<Users size={20} />{/if}
             <b>{status.title}</b>
+            {#if status.weight}<span class="weight">{status.weight}</span>{/if}
             <PortionHint {plan} />
           </div>
           <div class="amount" aria-hidden="true">
@@ -606,6 +613,14 @@
     font-size: 1rem;
     font-weight: 650;
     letter-spacing: -0.01em;
+  }
+
+  .weight {
+    order: 1;
+    width: 100%;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--ink-2);
   }
 
   .title-row > :global(.icon-btn) {
@@ -985,6 +1000,12 @@
       font-size: 1.1875rem;
     }
 
+    .weight {
+      order: 0;
+      width: auto;
+      font-size: 1.0625rem;
+    }
+
     .tiles {
       grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
       gap: 12px;
@@ -1005,6 +1026,11 @@
   }
 
   @media (max-width: 380px) {
+    .weight {
+      order: 0;
+      width: auto;
+    }
+
     .pictures {
       gap: 3px;
       font-size: 1.0625rem;
