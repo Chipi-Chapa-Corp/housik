@@ -109,45 +109,62 @@
 
   const hasFood = $derived([...plan.items.values()].some((item) => isEaten(item.kind)));
 
-  /** Only what people pick is on the page, without what is just bought. */
-  let foodOnly = $state(false);
-  const canFilter = $derived(
-    hasFood && [...plan.items.values()].some((item) => !isEaten(item.kind))
-  );
   /** What the chosen person wants, or anyone when the page is about everyone. */
-  function isLiked(itemId: string): boolean {
+  function isWanted(itemId: string): boolean {
     const wantedBy = plan.wantedBy(itemId);
     return look ? wantedBy.has(look) : wantedBy.size > 0;
   }
-  type Likes = 'all' | 'liked' | 'not-liked';
-  let likes = $state<Likes>('all');
-  /** Shown since the filter was chosen. A tap on a thumb doesn't take it away under the finger. */
+  /** Food is picked in portions, and what is just bought is liked with a thumb. */
+  type Group = 'picked' | 'not-picked' | 'liked' | 'not-liked';
+  function groupOf(item: ShoppingItem): Group {
+    if (isEaten(item.kind)) return isWanted(item.id) ? 'picked' : 'not-picked';
+    return isWanted(item.id) ? 'liked' : 'not-liked';
+  }
+  /** As many pictures as fit in a row of a card. */
+  const PICTURES = 5;
+  const cards = $derived.by(() => {
+    const items = [...plan.items.values()];
+    const card = (group: Group, name: string) => {
+      const own = items.filter((item) => groupOf(item) === group);
+      const drawn = own.filter((item) => item.emoji);
+      const pictures = drawn.slice(0, own.length > PICTURES ? PICTURES - 1 : PICTURES);
+      return {
+        group,
+        name,
+        count: own.length,
+        pictures,
+        more: pictures.length ? own.length - pictures.length : 0
+      };
+    };
+    return [
+      ...(hasFood ? [card('picked', 'Picked'), card('not-picked', 'Not picked')] : []),
+      ...(items.some((item) => !isEaten(item.kind))
+        ? [card('liked', 'Liked'), card('not-liked', 'Not liked')]
+        : [])
+    ];
+  });
+
+  let chosen = $state<Group | null>(null);
+  /** The only group on the page, or null for all food. */
+  const only = $derived(cards.some((card) => card.group === chosen) ? chosen : null);
+  /** Shown since the card was chosen. A tap on a thumb doesn't take it away under the finger. */
   let kept = $state.raw(new Set<string>());
-  const likesMatch = (itemId: string, which = likes) =>
-    which === 'all' || isLiked(itemId) === (which === 'liked');
 
   function keepMatches() {
-    kept = new Set([...plan.items.keys()].filter((id) => likesMatch(id)));
+    kept = new Set(
+      [...plan.items.values()].filter((item) => groupOf(item) === chosen).map((item) => item.id)
+    );
   }
-  function filterLikes(next: Likes) {
-    likes = next;
+  function showOnly(group: Group | null) {
+    chosen = group;
     keepMatches();
   }
   function lookAt(memberId: string | null) {
     look = memberId;
     keepMatches();
   }
-  function showAll() {
-    foodOnly = false;
-    likes = 'all';
-  }
 
-  const kindMatches = (item: ShoppingItem) => !foodOnly || !canFilter || isEaten(item.kind);
-  const shows = (item: ShoppingItem) =>
-    kindMatches(item) && (kept.has(item.id) || likesMatch(item.id));
-  const countOf = (which: Likes) =>
-    [...plan.items.values()].filter((item) => kindMatches(item) && likesMatch(item.id, which))
-      .length;
+  const shows = (item: ShoppingItem) => !only || kept.has(item.id) || groupOf(item) === only;
   /** A list with nothing in it stays, so that food can be added to it. */
   const lists = $derived(
     plan.lists
@@ -196,7 +213,6 @@
     const spot = panel?.kind === 'add' ? panel.spot : null;
     const id = await plan.addItem(input, look, spot ?? undefined);
     if (!id) return false;
-    if (!isEaten(input.kind)) foodOnly = false;
     kept = new Set([...kept, id]);
     showItem(id);
     return true;
@@ -212,7 +228,7 @@
     if (listId === handledList) return;
     handledList = listId;
     if (!listId || route.item) return;
-    if (untrack(() => !lists.some((list) => list.id === listId))) showAll();
+    if (untrack(() => !lists.some((list) => list.id === listId))) showOnly(null);
     highlighted = listId;
     setTimeout(() => (highlighted = ''), 2400);
     void tick().then(() =>
@@ -298,20 +314,26 @@
   {/if}
 
   {#if plan.items.size}
-    <div class="show">
-      <div class="likes" role="group" aria-label="Show">
-        {#each [['all', 'All'], ['liked', 'Liked'], ['not-liked', 'Not liked']] as const as [which, label] (which)}
-          <button type="button" aria-pressed={likes === which} onclick={() => filterLikes(which)}
-            >{label}
-            <span>{countOf(which)}</span></button
-          >
-        {/each}
-      </div>
-      {#if canFilter}
-        <label class="only"
-          ><input type="checkbox" bind:checked={foodOnly} />Only food to pick</label
+    <div class="cards" role="group" aria-label="Show only">
+      {#each cards as card (card.group)}
+        <button
+          type="button"
+          class="card"
+          aria-pressed={only === card.group}
+          onclick={() => showOnly(only === card.group ? null : card.group)}
         >
-      {/if}
+          <b
+            >{#if card.group === 'liked' || card.group === 'not-liked'}<span
+                class="thumb"
+                class:up={card.group === 'liked'}><ThumbsUp size={16} /></span
+              >{/if}{card.name} <small>{card.count}</small></b
+          >
+          <span class="pictures" aria-hidden="true">
+            {#each card.pictures as item (item.id)}<span>{item.emoji}</span>{/each}
+            {#if card.more}<small>+{card.more}</small>{/if}
+          </span>
+        </button>
+      {/each}
     </div>
     {#if !lists.some((list) => list.items.length)}<p>Nothing here</p>{/if}
   {/if}
@@ -615,64 +637,80 @@
     color: var(--ink-3);
   }
 
-  .show {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 18px;
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
   }
 
-  .likes {
+  .card {
     display: flex;
-    flex: 1 1 320px;
-    max-width: 420px;
-    padding: 4px;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    min-height: 78px;
+    padding: 11px 12px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: 20px;
     background: var(--surface);
     box-shadow: var(--shadow-sm);
-  }
-
-  .likes button {
-    flex: 1 1 auto;
-    min-height: 44px;
-    padding: 0 8px;
-    border-radius: 99px;
-    font-weight: 650;
-    color: var(--ink-2);
+    text-align: left;
     white-space: nowrap;
   }
 
-  .likes button span {
+  .card:hover {
+    border-color: var(--line-strong);
+  }
+
+  .card b {
+    font-weight: 650;
+  }
+
+  .card b small {
     margin-left: 2px;
-    font-weight: 500;
-  }
-
-  .likes button:hover {
-    color: var(--ink);
-  }
-
-  .likes button[aria-pressed='true'] {
-    background: var(--link);
-    color: var(--surface);
-  }
-
-  .only {
-    display: inline-flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    min-height: 44px;
-    padding: 0 4px;
     font-size: 1rem;
-    font-weight: 600;
-    color: var(--ink);
-    cursor: pointer;
+    font-weight: 500;
+    color: var(--ink-3);
   }
 
-  .only input:not(:checked) {
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  .thumb {
+    display: inline-block;
+    margin-right: 6px;
+    vertical-align: -2px;
+    color: var(--ink-3);
+  }
+
+  .thumb.up {
+    color: var(--link);
+  }
+
+  .thumb.up :global(svg) {
+    fill: color-mix(in srgb, currentColor 25%, transparent);
+  }
+
+  .pictures {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 26px;
+    font-size: 1.25rem;
+    line-height: 26px;
+  }
+
+  .pictures small {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .card[aria-pressed='true'] {
+    border-color: var(--link);
+    background: var(--link);
+  }
+
+  .card[aria-pressed='true'],
+  .card[aria-pressed='true'] :is(small, .thumb) {
+    color: var(--surface);
   }
 
   .lists {
@@ -921,6 +959,10 @@
   }
 
   @media (min-width: 821px) {
+    .cards {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
     .plan {
       padding: 14px 20px 18px;
     }
@@ -963,6 +1005,11 @@
   }
 
   @media (max-width: 380px) {
+    .pictures {
+      gap: 3px;
+      font-size: 1.0625rem;
+    }
+
     .scale {
       font-size: 0.75rem;
     }
