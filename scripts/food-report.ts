@@ -91,7 +91,11 @@ function amountsNow(db: Database.Database, tripId: string): Map<string, number> 
       )
       .all(tripId) as { id: string; total: number }[])
       picked.set(row.id, row.total);
-  const isFood = columnsOf(db, 'shopping_lists').includes('is_food') ? 'l.is_food' : '0';
+  const isFood = columnsOf(db, 'shopping_items').includes('kind')
+    ? "i.kind!='other'"
+    : columnsOf(db, 'shopping_lists').includes('is_food')
+      ? 'l.is_food'
+      : '0';
   const items = db
     .prepare(
       `SELECT i.id, i.portions, i.portion_size, ${isFood} AS food
@@ -213,10 +217,10 @@ function tripReport(
     return `${found.length} (${found.map(({ item, place }) => `${place}${item.unit ? `: ${item.unit}` : ''}`).join('; ')})`;
   };
 
-  const count = (kind: string) => shoppingLists.filter((list) => list.kind === kind).length;
+  const count = (kind: string) => items.filter(({ item }) => item.kind === kind).length;
   lines.push(
     `${days.length} days, ${memberIds.length} people, ${shoppingLists.length} lists, ${items.length} items, ${items.reduce((sum, { item }) => sum + item.sub_items.length, 0)} ingredients.`,
-    `Lists: ${count('meal')} meals, ${count('snack')} snacks, ${count('drink')} drinks, ${count('other')} just buy.`
+    `Items: ${count('meal')} meals, ${count('snack')} snacks, ${count('drink')} drinks, ${count('other')} just buy.`
   );
 
   // Meals and portions

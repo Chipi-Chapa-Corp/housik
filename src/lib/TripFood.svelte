@@ -1,16 +1,14 @@
 <script lang="ts">
-  import { Check, Plus, TriangleAlert, Users } from '@lucide/svelte';
+  import { Check, GripVertical, Pencil, Plus, TriangleAlert, Users } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import FoodAdd from '#lib/FoodAdd.svelte';
   import FoodDay from '#lib/FoodDay.svelte';
   import FoodDish from '#lib/FoodDish.svelte';
-  import FoodKinds from '#lib/FoodKinds.svelte';
   import FoodListPanel from '#lib/FoodListPanel.svelte';
   import FoodMeal from '#lib/FoodMeal.svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import FoodShopping from '#lib/FoodShopping.svelte';
   import FoodTable from '#lib/FoodTable.svelte';
-  import KindIcon from '#lib/KindIcon.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import PortionHint from '#lib/PortionHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
@@ -18,15 +16,15 @@
     formatAmount,
     formatCount,
     isEaten,
-    isPlaceable,
     judge,
     mealPortions,
     TOO_MUCH,
     type MealSpot,
     type Verdict
   } from '#lib/food.ts';
+  import { ListDrag } from '#lib/list-drag.svelte.ts';
   import { buildTripUrl, type TripRouteState } from '#lib/trip-url.ts';
-  import type { ShoppingItem, ShoppingList } from '#lib/types.ts';
+  import type { FoodKind, ShoppingItem } from '#lib/types.ts';
 
   let {
     tripId,
@@ -134,8 +132,6 @@
 
   // ---- Lists ---
 
-  /** The kinds of all lists are open to change at once. */
-  let sorting = $state(false);
   const hasFood = $derived([...plan.items.values()].some((item) => isEaten(item.kind)));
 
   function tile(item: ShoppingItem) {
@@ -161,38 +157,29 @@
     };
   }
 
-  const KIND_NAMES = { meal: 'meals', snack: 'snacks', drink: 'drinks', other: 'just buy' };
-
   /** The list someone most likely wants when they add something new. */
-  function likelyList(spot: MealSpot): string {
-    const usual = (
-      {
-        breakfast: 'meal',
-        lunch: 'meal',
-        dinner: 'meal',
-        snacks: 'snack',
-        drinks: 'drink'
-      } as const
-    )[spot.meal];
+  function likelyList({ meal }: MealSpot): string {
+    const usual = meal === 'snacks' ? 'snack' : meal === 'drinks' ? 'drink' : 'meal';
     const named =
-      spot.meal === 'breakfast'
-        ? plan.lists.find((list) => isPlaceable(list.kind) && /завтрак|breakfast/i.test(list.name))
+      meal === 'breakfast'
+        ? plan.lists.find((list) => /завтрак|breakfast/i.test(list.name))
         : undefined;
-    return (
+    const list =
       named ??
-      plan.lists.find((list) => list.kind === usual) ??
-      plan.lists.find((list) => isPlaceable(list.kind)) ??
-      ({ id: '' } as ShoppingList)
-    ).id;
+      plan.lists.find((entry) => entry.items.some((item) => item.kind === usual)) ??
+      plan.lists[0];
+    return list?.id ?? '';
   }
 
-  async function addItem(input: { title: string; list_id: string; emoji: string }) {
+  async function addItem(input: { title: string; list_id: string; kind: FoodKind; emoji: string }) {
     const spot = panel?.kind === 'add' ? panel.spot : null;
     const id = await plan.addItem(input, look, spot ?? undefined);
     if (!id) return false;
     showItem(id);
     return true;
   }
+
+  const drag = new ListDrag((listId, to) => plan.moveList(listId, to));
 
   // A link to a list scrolls to it once.
   let handledList = '';
@@ -211,6 +198,15 @@
     );
   });
 </script>
+
+<svelte:window
+  onpointermove={drag.move}
+  onpointerup={drag.drop}
+  onpointercancel={drag.cancel}
+  onkeydown={(event) => {
+    if (event.key === 'Escape') drag.cancel();
+  }}
+/>
 
 {#snippet face(
   memberId: string | null,
@@ -247,10 +243,6 @@
     <p class="form-error" role="alert">{plan.error}</p>
   {/if}
 
-  {#if sorting}
-    <FoodKinds {plan} onSaved={() => (sorting = false)} />
-  {/if}
-
   {#if plan.members.length}
     <section class="plan" aria-label="Who eats what">
       <div class="people" role="group" aria-label="Whose food">
@@ -266,14 +258,7 @@
       </div>
 
       {#if !hasFood}
-        <p class="no-food">
-          <b>No food to pick yet</b>
-          {#if plan.lists.length && !sorting}
-            <button type="button" class="btn soft compact" onclick={() => (sorting = true)}
-              >Choose the lists with food</button
-            >
-          {/if}
-        </p>
+        <p class="no-food"><b>No food to pick yet</b></p>
       {:else if status.need > 0}
         <div class="status {status.state}">
           <div class="title-row">
@@ -313,71 +298,90 @@
     </section>
   {/if}
 
-  {#each plan.lists as list (list.id)}
-    <section
-      class="list"
-      class:link-target={highlighted === list.id}
-      data-food-list={list.id}
-      aria-label={list.name}
-    >
-      <div class="list-name">
-        <h3>{list.name}</h3>
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label={`${list.name}: ${KIND_NAMES[list.kind]}. Change`}
-          onclick={() => (panel = { kind: 'list', listId: list.id })}
-          ><KindIcon kind={list.kind} /></button
+  {#if plan.lists.length}
+    <div class="lists" class:closed={drag.closed} style={drag.boxStyle} bind:this={drag.box}>
+      {#each plan.lists as list, index (list.id)}
+        <section
+          class="list"
+          class:link-target={highlighted === list.id}
+          class:held={drag.held(list.id)}
+          style={drag.rowStyle(list.id)}
+          data-food-list={list.id}
+          aria-label={list.name}
         >
-      </div>
-      <div class="tiles">
-        {#each list.items as item (item.id)}
-          {@const info = tile(item)}
-          <button
-            type="button"
-            class="tile"
-            class:zero={isEaten(item.kind) && info.count <= 0}
-            data-food-id={item.id}
-            onclick={() => showItem(item.id)}
-          >
-            <span class="picture"
-              ><span><FoodPicture emoji={item.emoji} title={item.title} /></span
-              >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
+          <div class="list-name">
+            <h3>{list.name}</h3>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label={`Edit ${list.name}`}
+              onclick={() => (panel = { kind: 'list', listId: list.id })}
+              ><Pencil size={15} /></button
             >
-            <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}>{item.title}</b>
-            {#if info.owner || info.votes || info.amount}
-              <span class="foot">
-                {#if info.owner}
-                  <span
-                    class="owner color-{info.owner.color % 6}"
-                    title={`Owner: ${info.owner.name}`}
-                    ><MemberAvatar member={info.owner} /><span
-                      >{info.owner.id === plan.me ? 'You' : shortNames.get(info.owner.id)}</span
-                    ></span
-                  >
-                {/if}
-                {#if info.votes}
-                  <span
-                    class="votes"
-                    title={`${info.votes} ${info.votes === 1 ? 'person wants' : 'people want'} it`}
-                    ><Users size={15} />{info.votes}</span
-                  >
-                {/if}
-                {#if info.amount}<span class="votes">{info.amount}</span>{/if}
-              </span>
+            {#if plan.lists.length > 1}
+              <button
+                type="button"
+                class="icon-btn grip"
+                aria-label={`Move ${list.name}`}
+                title="Drag to move"
+                onpointerdown={(event) => drag.grab(event, list.id)}
+                onkeydown={(event) => void drag.nudge(event, list.id, index)}
+                ><GripVertical size={18} /></button
+              >
             {/if}
-          </button>
-        {/each}
-        <button
-          type="button"
-          class="tile new"
-          aria-label={`Add to ${list.name}`}
-          onclick={() => (panel = { kind: 'add', listId: list.id, spot: null })}
-          ><Plus size={24} /></button
-        >
-      </div>
-    </section>
-  {/each}
+          </div>
+          <div class="tiles">
+            {#each list.items as item (item.id)}
+              {@const info = tile(item)}
+              <button
+                type="button"
+                class="tile"
+                class:zero={isEaten(item.kind) && info.count <= 0}
+                data-food-id={item.id}
+                onclick={() => showItem(item.id)}
+              >
+                <span class="picture"
+                  ><span><FoodPicture emoji={item.emoji} title={item.title} /></span
+                  >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
+                >
+                <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
+                  >{item.title}</b
+                >
+                {#if info.owner || info.votes || info.amount}
+                  <span class="foot">
+                    {#if info.owner}
+                      <span
+                        class="owner color-{info.owner.color % 6}"
+                        title={`Owner: ${info.owner.name}`}
+                        ><MemberAvatar member={info.owner} /><span
+                          >{info.owner.id === plan.me ? 'You' : shortNames.get(info.owner.id)}</span
+                        ></span
+                      >
+                    {/if}
+                    {#if info.votes}
+                      <span
+                        class="votes"
+                        title={`${info.votes} ${info.votes === 1 ? 'person wants' : 'people want'} it`}
+                        ><Users size={15} />{info.votes}</span
+                      >
+                    {/if}
+                    {#if info.amount}<span class="votes">{info.amount}</span>{/if}
+                  </span>
+                {/if}
+              </button>
+            {/each}
+            <button
+              type="button"
+              class="tile new"
+              aria-label={`Add to ${list.name}`}
+              onclick={() => (panel = { kind: 'add', listId: list.id, spot: null })}
+              ><Plus size={24} /></button
+            >
+          </div>
+        </section>
+      {/each}
+    </div>
+  {/if}
 
   <button
     type="button"
@@ -420,7 +424,7 @@
   <FoodAdd
     {plan}
     {listId}
-    forMeal={Boolean(spot)}
+    meal={spot?.meal ?? null}
     onNewList={() => {
       pendingSpot = spot;
       panel = { kind: 'list', listId: '' };
@@ -452,10 +456,7 @@
 
   .no-food {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
     min-height: 44px;
     margin: 14px 2px 8px;
   }
@@ -656,8 +657,41 @@
     color: var(--ink);
   }
 
+  .lists {
+    display: flex;
+    flex-direction: column;
+    gap: inherit;
+  }
+
   .list {
     border-radius: 20px;
+  }
+
+  .closed {
+    gap: 8px;
+    user-select: none;
+  }
+
+  .closed .list {
+    margin-inline: -12px;
+    padding-inline: 12px;
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line);
+    transition: transform 0.16s var(--ease);
+  }
+
+  .closed .held {
+    position: relative;
+    z-index: 2;
+    box-shadow:
+      0 0 0 1px var(--line-strong),
+      var(--shadow-md);
+    transition: none;
+  }
+
+  .closed .tiles {
+    display: none;
   }
 
   .list-name {
@@ -674,6 +708,16 @@
 
   .list-name .icon-btn {
     color: var(--ink-3);
+  }
+
+  .list-name .grip {
+    margin-left: auto;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .closed .grip {
+    cursor: grabbing;
   }
 
   .tiles {

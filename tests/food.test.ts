@@ -8,7 +8,6 @@ import {
   EMOJI_CHOICES,
   emojisIn,
   foodLetters,
-  guessFoodKind,
   judge,
   mealFor,
   mealPortions,
@@ -40,6 +39,7 @@ import {
   tripPicks,
   type MealRef
 } from '../src/lib/server/consumption.ts';
+import type { FoodKind } from '../src/lib/types.ts';
 import { oldEntry, oldMeal } from './old-meals.ts';
 
 const DAYS = tripDays('2026-12-29', 5);
@@ -115,8 +115,8 @@ test('meals removed before this version stay removed, and snacks come with the r
 
 test('the table never holds more than someone picked', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   setFoodPick(db, 't1', { item_id: soup, member_id: 'm1', portions: 2 });
   assert.deepEqual(trip(db).where('m1'), { placed: [], unplaced: { [soup]: 2 } });
 
@@ -151,8 +151,8 @@ test('the table never holds more than someone picked', () => {
 
 test('food of a meal that is off waits for another one, and comes back with the meal', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   const mine = { item_id: soup, member_id: 'm1' };
   placeFood(db, 't1', { ...mine, to: at(WED, 'dinner'), pick: true });
   setMeal(db, 't1', { ...at(WED, 'dinner'), on: false });
@@ -183,8 +183,8 @@ test('meals with their own names show in the closest meal without being changed'
   for (const [name, meal] of Object.entries(names)) assert.equal(mealFor(name), meal, name);
 
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   setMeal(db, 't1', { ...at(TUE, 'lunch'), on: true });
   const party = oldMeal(db, 't1', { day: THU, title: 'Новогодний стол', time: '23:00' });
   const road = oldMeal(db, 't1', { day: SUN, title: 'Дорога' });
@@ -224,8 +224,8 @@ test('meals with their own names show in the closest meal without being changed'
 
 test('portions set in meals before become picks once', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   for (const day of [WED, THU])
     oldEntry(db, 't1', {
       meal: oldMeal(db, 't1', { day, title: 'Dinner' }),
@@ -243,8 +243,8 @@ test('portions set in meals before become picks once', () => {
 
 test('several portions can be placed at once, and picks leave with the person', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   const mine = { item_id: soup, member_id: 'm1' };
   const lunch = at(WED, 'lunch');
   const place = (move: Omit<Parameters<typeof placeFood>[2], 'item_id' | 'member_id'>) => () =>
@@ -284,11 +284,13 @@ test('picking for one person changes nobody else', () => {
     member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
     PRIMARY KEY(item_id, member_id)
   )`);
-  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const home = saveShoppingList(db, 't1', { name: 'Home', kind: 'other' });
-  const add = (list_id: string, title: string) =>
-    saveShoppingItem(db, 't1', { list_id, title, unit: '' });
-  const [soup, salad, bags] = [add(main, 'Soup'), add(main, 'Salad'), add(home, 'Bags')];
+  const main = saveShoppingList(db, 't1', { name: 'Main' });
+  const home = saveShoppingList(db, 't1', { name: 'Home' });
+  const add = (list_id: string, title: string, kind: FoodKind) =>
+    saveShoppingItem(db, 't1', { list_id, title, unit: '', kind });
+  const soup = add(main, 'Soup', 'meal');
+  const salad = add(main, 'Salad', 'meal');
+  const bags = add(home, 'Bags', 'other');
   db.prepare('INSERT INTO food_refusals VALUES(?,?)').run(soup, 'm2');
   migrateLists(db);
   const set = (member_id: string, item_id: string, portions: number) => {
@@ -316,37 +318,87 @@ test('picking for one person changes nobody else', () => {
   assert.equal(db.prepare('SELECT COUNT(*) FROM food_refusals').pluck().get(), 0);
 });
 
-test('a list says what its food counts as', () => {
-  assert.deepEqual(
-    ['Горячее', 'Салаты', 'Закуски', 'Сладкое', 'Напитки', 'Алкоголь', 'Завтрак'].map(
-      guessFoodKind
-    ),
-    ['meal', 'meal', 'snack', 'snack', 'drink', 'drink', 'meal']
-  );
+test('an item says what it counts as, whatever list it is in', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Напитки', kind: 'other' });
-  const kind = () => {
-    const { kind, is_food } = tripLists(db, 't1').shoppingLists[0];
-    return [kind, is_food];
-  };
-  // As it was before lists had a kind.
-  db.exec("UPDATE shopping_lists SET kind='', is_food=1");
-  assert.deepEqual(kind(), ['drink', true]);
-  db.exec('UPDATE shopping_lists SET is_food=0');
-  assert.deepEqual(kind(), ['other', false]);
-  saveShoppingList(db, 't1', { id: list, name: 'Супы', kind: 'snack' });
-  assert.deepEqual(kind(), ['snack', true]);
-  saveShoppingList(db, 't1', { id: list, name: 'Напитки' });
-  assert.deepEqual(kind(), ['snack', true]);
+  const list = saveShoppingList(db, 't1', { name: 'Напитки' });
+  const other = saveShoppingList(db, 't1', { name: 'Разное' });
+  assert.throws(
+    () => saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' }),
+    /Choose what it is/
+  );
+  const same = { title: 'Soup', unit: '' };
+  const soup = saveShoppingItem(db, 't1', { ...same, list_id: list, kind: 'meal' });
+  const napkins = saveShoppingItem(db, 't1', {
+    list_id: list,
+    title: 'Napkins',
+    unit: 'pack',
+    kind: 'other',
+    portions: 3
+  });
+  setFoodPick(db, 't1', { item_id: soup, member_id: 'm1', portions: 2 });
+  const items = () =>
+    new Map(
+      tripLists(db, 't1')
+        .shoppingLists.flatMap((entry) => entry.items)
+        .map(({ id, list_id, kind, portions }) => [id, [list_id, kind, portions]])
+    );
+  assert.deepEqual(items().get(soup), [list, 'meal', 2]);
+  assert.deepEqual(items().get(napkins), [list, 'other', 3]);
+
+  saveShoppingItem(db, 't1', { ...same, id: soup, list_id: other });
+  assert.deepEqual(items().get(soup), [other, 'meal', 2]);
+  // What people picked comes back when it's food again.
+  saveShoppingItem(db, 't1', { ...same, id: soup, list_id: other, kind: 'other' });
+  assert.deepEqual(items().get(soup), [other, 'other', 1]);
+  saveShoppingItem(db, 't1', { ...same, id: soup, list_id: other, kind: 'snack' });
+  assert.deepEqual(items().get(soup), [other, 'snack', 2]);
   assert.throws(() => saveShoppingList(db, 't2', { id: list, name: 'Супы' }), /List not found/);
+});
+
+test('items get the kind their list had', () => {
+  const db = createDb();
+  const kinds: [name: string, isFood: number, kind: string, expected: string][] = [
+    ['Салаты', 1, 'meal', 'meal'],
+    ['Сладкое', 1, 'drink', 'drink'],
+    ['Для дома', 0, 'other', 'other'],
+    // Nobody had said what is in these.
+    ['Горячее', 1, '', 'meal'],
+    ['Закуски', 1, '', 'snack'],
+    ['Алкоголь', 1, '', 'drink'],
+    ['Напитки', 0, '', 'other']
+  ];
+  const items = kinds.map(([name]) =>
+    saveShoppingItem(db, 't1', {
+      list_id: saveShoppingList(db, 't1', { name }),
+      kind: 'other',
+      title: name,
+      unit: ''
+    })
+  );
+  db.exec('ALTER TABLE shopping_items DROP COLUMN kind');
+  for (const [name, isFood, kind] of kinds)
+    db.prepare('UPDATE shopping_lists SET is_food=?,kind=? WHERE name=?').run(isFood, kind, name);
+  migrateLists(db);
+  const saved = () =>
+    tripLists(db, 't1').shoppingLists.flatMap((list) => list.items.map((item) => item.kind));
+  const expected = kinds.map(([, , , kind]) => kind);
+  assert.deepEqual(saved(), expected);
+
+  // Only once: what someone chooses later stays.
+  const [name] = kinds[0];
+  const list_id = tripLists(db, 't1').shoppingLists[0].id;
+  saveShoppingItem(db, 't1', { id: items[0], list_id, title: name, unit: '', kind: 'snack' });
+  migrateLists(db);
+  assert.deepEqual(saved(), ['snack', ...expected.slice(1)]);
 });
 
 test('the shopping list has one row per ingredient', () => {
   const db = createDb();
-  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const home = saveShoppingList(db, 't1', { name: 'Home', kind: 'other' });
+  const main = saveShoppingList(db, 't1', { name: 'Main' });
+  const home = saveShoppingList(db, 't1', { name: 'Home' });
   const pancakes = saveShoppingItem(db, 't1', {
     list_id: main,
+    kind: 'meal',
     title: 'Блины',
     unit: '',
     serves: 4
@@ -355,18 +407,30 @@ test('the shopping list has one row per ingredient', () => {
     { title: 'Молоко', amount: 500, unit: 'мл' },
     { title: 'Яйца', amount: 2, unit: 'шт' }
   ]);
-  const porridge = saveShoppingItem(db, 't1', { list_id: main, title: 'Каша', unit: '' });
+  const porridge = saveShoppingItem(db, 't1', {
+    list_id: main,
+    kind: 'meal',
+    title: 'Каша',
+    unit: ''
+  });
   const [milk2] = saveShoppingSubItems(db, 't1', porridge, [
     { title: 'молоко ', amount: 0.2, unit: 'л' }
   ]);
   const bread = saveShoppingItem(db, 't1', {
     list_id: main,
+    kind: 'meal',
     title: 'Хлеб',
     unit: 'г',
     portion_size: 100
   });
-  saveShoppingItem(db, 't1', { list_id: main, title: 'Nobody wants it', unit: '' });
-  saveShoppingItem(db, 't1', { list_id: home, title: 'Bags', unit: 'rolls', portions: 2 });
+  saveShoppingItem(db, 't1', { list_id: main, kind: 'meal', title: 'Nobody wants it', unit: '' });
+  saveShoppingItem(db, 't1', {
+    list_id: home,
+    kind: 'other',
+    title: 'Bags',
+    unit: 'rolls',
+    portions: 2
+  });
   setFoodPick(db, 't1', { item_id: pancakes, member_id: 'm1', portions: 6 });
   setFoodPick(db, 't1', { item_id: porridge, member_id: 'm1', portions: 2 });
   setFoodPick(db, 't1', { item_id: bread, member_id: 'm1', portions: 3 });
@@ -413,14 +477,14 @@ test('the shopping list has one row per ingredient', () => {
 
 test('a row shows the exact sum it is rounded up from', () => {
   const db = createDb();
-  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const main = saveShoppingList(db, 't1', { name: 'Main' });
   const dish = (
     title: string,
     serves: number,
     portions: number,
     subs: [string, number, string][]
   ) => {
-    const id = saveShoppingItem(db, 't1', { list_id: main, title, unit: '', serves });
+    const id = saveShoppingItem(db, 't1', { list_id: main, kind: 'meal', title, unit: '', serves });
     const rows = subs.map(([title, amount, unit]) => ({ title, amount, unit }));
     saveShoppingSubItems(db, 't1', id, rows);
     setFoodPick(db, 't1', { item_id: id, member_id: 'm1', portions });
@@ -470,9 +534,9 @@ test('a row shows the exact sum it is rounded up from', () => {
 
 test('spellings of one unit add up and the text people wrote stays', () => {
   const db = createDb();
-  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
+  const main = saveShoppingList(db, 't1', { name: 'Main' });
   const dish = (title: string, unit: string, subs: [string, number, string][], serves?: number) => {
-    const id = saveShoppingItem(db, 't1', { list_id: main, title, unit, serves });
+    const id = saveShoppingItem(db, 't1', { list_id: main, kind: 'meal', title, unit, serves });
     saveShoppingSubItems(
       db,
       't1',
@@ -525,10 +589,15 @@ test('spellings of one unit add up and the text people wrote stays', () => {
 
 test('a portion is as big as someone said, or as its recipe adds up to', () => {
   const db = createDb();
-  const main = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const drinks = saveShoppingList(db, 't1', { name: 'Drinks', kind: 'drink' });
+  const main = saveShoppingList(db, 't1', { name: 'Main' });
   const title = 'Soup';
-  const item = saveShoppingItem(db, 't1', { list_id: main, title, unit: '', serves: 2 });
+  const item = saveShoppingItem(db, 't1', {
+    list_id: main,
+    kind: 'meal',
+    title,
+    unit: '',
+    serves: 2
+  });
   const size = () =>
     plateOf(
       trip(db)
@@ -540,7 +609,7 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
     saveShoppingSubItems(db, 't1', item, rows);
     return size();
   };
-  const save = (patch: { plate?: string; list_id?: string; unit?: string }) =>
+  const save = (patch: { plate?: string; kind?: FoodKind; unit?: string }) =>
     saveShoppingItem(db, 't1', { id: item, list_id: main, title, unit: '', ...patch });
 
   assert.equal(size(), '');
@@ -560,9 +629,9 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
   assert.throws(() => save({ plate: 'huge' }), /how big/);
   save({ plate: 'none' });
   assert.equal(size(), 'none');
-  save({ list_id: drinks });
+  save({ kind: 'drink' });
   assert.equal(size(), '');
-  save({ plate: '' });
+  save({ kind: 'meal', plate: '' });
   assert.equal(size(), 'big');
   // The unit of the dish itself only counts when it has no ingredients.
   save({ unit: 'замес' });
@@ -571,20 +640,43 @@ test('a portion is as big as someone said, or as its recipe adds up to', () => {
   assert.equal(size(), '');
 });
 
+test('an emoji in the name of an item becomes its picture', () => {
+  const db = createDb();
+  const list = saveShoppingList(db, 't1', { name: 'Home' });
+  const add = (title: string, emoji = '') =>
+    saveShoppingItem(db, 't1', { list_id: list, title, unit: '', kind: 'meal', emoji });
+  for (const title of ['🍬 Конфеты S-Märke', 'Coffee ☕️', 'Tea', '🍕', '🍎 or 🍐', 'Big 🧀 wheel'])
+    add(title);
+  add('🍞 Bread', '🥖');
+  migrateLists(db);
+  migrateLists(db);
+  assert.deepEqual(
+    trip(db).lists[0].items.map(({ emoji, title }) => [emoji, title]),
+    [
+      ['🍬', 'Конфеты S-Märke'],
+      ['☕️', 'Coffee'],
+      ['', 'Tea'],
+      ['', '🍕'],
+      ['', '🍎 or 🍐'],
+      ['', 'Big 🧀 wheel'],
+      ['🥖', '🍞 Bread']
+    ]
+  );
+});
+
 test('a portion is explained with the meals of the trip', () => {
   const db = createDb();
-  const mains = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const snacks = saveShoppingList(db, 't1', { name: 'Snacks', kind: 'snack' });
-  const dish = (list_id: string, title: string, plate: string, portions: number) => {
-    const item = saveShoppingItem(db, 't1', { list_id, title, unit: '', plate });
+  const list_id = saveShoppingList(db, 't1', { name: 'Main' });
+  const dish = (kind: FoodKind, title: string, plate: string, portions: number) => {
+    const item = saveShoppingItem(db, 't1', { list_id, title, unit: '', kind, plate });
     if (portions) setFoodPick(db, 't1', { item_id: item, member_id: 'm1', portions });
   };
-  dish(snacks, 'Sandwich', 'bite', 9);
-  dish(mains, 'Salad', 'normal', 1);
-  dish(mains, 'Olivier', 'normal', 3);
-  dish(mains, 'Lasagne', 'big', 0);
-  dish(mains, 'Soup', 'none', 5);
-  dish(mains, 'Pie', '', 5);
+  dish('snack', 'Sandwich', 'bite', 9);
+  dish('meal', 'Salad', 'normal', 1);
+  dish('meal', 'Olivier', 'normal', 3);
+  dish('meal', 'Lasagne', 'big', 0);
+  dish('meal', 'Soup', 'none', 5);
+  dish('meal', 'Pie', '', 5);
   const { lists, food } = trip(db);
   assert.deepEqual(
     portionSizes(lists, portionTotals(food)).map(({ size, dishes }) => [
@@ -617,8 +709,13 @@ test('food shows the emoji someone chose, or letters of its name', () => {
   );
 
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Сладкое 🍬', kind: 'snack' });
-  const candy = saveShoppingItem(db, 't1', { list_id: list, title: 'Конфеты', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Сладкое 🍬' });
+  const candy = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'snack',
+    title: 'Конфеты',
+    unit: ''
+  });
   const shown = () => tripLists(db, 't1').shoppingLists[0].items[0].emoji;
   assert.equal(shown(), '');
   saveShoppingItem(db, 't1', { id: candy, list_id: list, title: 'Конфеты', unit: '', emoji: '🍭' });
@@ -627,9 +724,9 @@ test('food shows the emoji someone chose, or letters of its name', () => {
 
 test('the shopping list goes from A to Z, whatever was crossed off', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'To buy', kind: 'other' });
+  const list = saveShoppingList(db, 't1', { name: 'To buy' });
   const ids = ['хлеб', 'Milk', 'Ёлка', 'Арбуз', 'eggs', 'жир'].map((title) =>
-    saveShoppingItem(db, 't1', { list_id: list, title, unit: '' })
+    saveShoppingItem(db, 't1', { list_id: list, kind: 'other', title, unit: '' })
   );
   const names = () =>
     shoppingRows(tripLists(db, 't1').shoppingLists, new Map()).map((row) => row.name);
@@ -641,8 +738,8 @@ test('the shopping list goes from A to Z, whatever was crossed off', () => {
 
 test('nobody is stopped from picking many portions', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   const mine = { item_id: soup, member_id: 'm1' };
   assert.equal(setFoodPick(db, 't1', { ...mine, portions: 1250 }).portions, 1250);
   placeFood(db, 't1', { ...mine, to: at(THU, 'dinner'), pick: true });
@@ -655,12 +752,13 @@ test('nobody is stopped from picking many portions', () => {
 
 test('only capitals are ignored when names are compared', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Home', kind: 'other' });
+  const list = saveShoppingList(db, 't1', { name: 'Home' });
   const names = [
     ...['Coca-Cola Zero', 'coca-cola zero', 'Coca Cola Zero', 'Кока-кола зеро', 'Zero Coca-Cola'],
     ...['Coca-Cola', 'Яйца', 'Яйцо', 'Мёд', 'Мед']
   ];
-  for (const title of names) saveShoppingItem(db, 't1', { list_id: list, title, unit: '' });
+  for (const title of names)
+    saveShoppingItem(db, 't1', { list_id: list, kind: 'other', title, unit: '' });
   const rows = shoppingRows(tripLists(db, 't1').shoppingLists, new Map());
   assert.deepEqual(rows.map((row) => row.uses.length).sort(), [1, 1, 1, 1, 1, 1, 1, 1, 2]);
   assert.deepEqual(
@@ -671,8 +769,8 @@ test('only capitals are ignored when names are compared', () => {
 
 test('picked food waits to be placed, and fewer portions take the unplaced and latest ones', () => {
   const db = createDb();
-  const list = saveShoppingList(db, 't1', { name: 'Main', kind: 'meal' });
-  const soup = saveShoppingItem(db, 't1', { list_id: list, title: 'Soup', unit: '' });
+  const list = saveShoppingList(db, 't1', { name: 'Main' });
+  const soup = saveShoppingItem(db, 't1', { list_id: list, kind: 'meal', title: 'Soup', unit: '' });
   const mine = { item_id: soup, member_id: 'm1' };
   // A breakfast that was made last is still the first meal of its day.
   setMeal(db, 't1', { ...at(THU, 'lunch'), on: true });

@@ -16,9 +16,9 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { departureDate, tripDays, tripNights, validDate } from '#lib/dates.ts';
 import {
+  emojisIn,
   everyonesFood,
   FOOD_KINDS,
-  guessNewListKind,
   isEaten,
   isPlaceable,
   judge,
@@ -236,9 +236,15 @@ function schema(
 
 /** What can be said about an item when adding it and later. */
 const ITEM_PROPERTIES = {
+  kind: {
+    type: 'string',
+    enum: [...FOOD_KINDS],
+    description:
+      'What the item is. meal, snack and drink are eaten: people pick portions with set_food_portions, and only meals count towards how much food someone needs. other is just bought, such as napkins or cherry tomatoes for everyone, and has one amount.'
+  },
   portions: {
     type: 'number',
-    description: 'How much to buy, only for lists of kind other (ignored on the rest).'
+    description: 'How much to buy, only for items of kind other (ignored on the rest).'
   },
   portionSize: {
     type: 'number',
@@ -247,7 +253,7 @@ const ITEM_PROPERTIES = {
   },
   amount: {
     type: 'number',
-    description: 'Shortcut for the total to buy, only for lists of kind other.'
+    description: 'Shortcut for the total to buy, only for items of kind other.'
   },
   unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
   ownerId: {
@@ -358,7 +364,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_lists',
     description:
-      'Get the lists of food and other things (with their kind, items, portions, owner, ingredients and bought state) and bring items. For what to buy in total, with the same ingredient of several dishes added up, use get_shopping_list instead. Supports filtering by listId, listIds, listName, section, query, bought state, or summaryOnly. Large unfiltered responses automatically return a summary of lists so you can fetch specific lists or sections without truncation.',
+      'Get the lists of food and other things (with their items, and the kind, portions, owner, ingredients and bought state) and bring items. For what to buy in total, with the same ingredient of several dishes added up, use get_shopping_list instead. Supports filtering by listId, listIds, listName, section, query, bought state, or summaryOnly. Large unfiltered responses automatically return a summary of lists so you can fetch specific lists or sections without truncation.',
     inputSchema: schema({
       section: {
         type: 'string',
@@ -414,18 +420,11 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'save_shopping_list',
-    description:
-      'Create a new shopping list or update an existing shopping list (rename it or change its kind).',
+    description: 'Create a new shopping list or update an existing shopping list (rename it).',
     inputSchema: schema(
       {
         listId: { type: 'string', description: 'Existing list ID to edit; omit to create.' },
-        name: { type: 'string', description: 'Shopping list name (1-40 chars).' },
-        kind: {
-          type: 'string',
-          enum: [...FOOD_KINDS],
-          description:
-            'What the list holds. meal, snack and drink are eaten: people pick portions of their items with set_food_portions, and only meals count towards how much food someone needs. other is just bought, such as napkins or cherry tomatoes for everyone: its items have one amount. When omitted for a new list, it is guessed from the name.'
-        }
+        name: { type: 'string', description: 'Shopping list name (1-40 chars).' }
       },
       ['name']
     )
@@ -443,19 +442,22 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'add_shopping_item',
     description:
-      'Add an item to a list. In lists of kind meal, snack or drink the portions come from what people picked (set_food_portions), and new food has none. In lists of kind other, portions/amount say how much to buy.',
+      'Add an item to a list. The portions of a meal, snack or drink come from what people picked (set_food_portions), and new food has none. For kind other, portions/amount say how much to buy.',
     inputSchema: schema(
       {
         listId: { type: 'string', description: 'Shopping list ID.' },
-        title: { type: 'string', description: 'Item name (1-100 chars).' },
+        title: {
+          type: 'string',
+          description: 'Item name (1-100 chars), without an emoji: that goes in emoji.'
+        },
         emoji: {
           type: 'string',
           description:
-            'One emoji shown for the item. Pass the one the person chose, and ask them when they have not said.'
+            'One emoji, shown as the picture of the item next to its name. Pass the one the person chose, and ask them when they have not said.'
         },
         ...ITEM_PROPERTIES
       },
-      ['listId', 'title', 'emoji']
+      ['listId', 'title', 'emoji', 'kind']
     )
   },
   {
@@ -466,11 +468,14 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       {
         itemId: { type: 'string', description: 'Shopping item ID.' },
         listId: { type: 'string', description: 'Shopping list ID to move the item to.' },
-        title: { type: 'string', description: 'New item name (1-100 chars).' },
+        title: {
+          type: 'string',
+          description: 'New item name (1-100 chars), without an emoji: that goes in emoji.'
+        },
         emoji: {
           type: 'string',
           description:
-            'New emoji for the item. Pass only one that the person chose, or "" to clear it.'
+            'New emoji, shown as the picture of the item next to its name. Pass only one that the person chose, or "" to clear it.'
         },
         ...ITEM_PROPERTIES
       },
@@ -480,7 +485,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'update_shopping_item_quantity',
     description:
-      'Update how much to buy (only in lists of kind other), the size of one portion and/or the unit of an item, or the amount and/or unit of one ingredient.',
+      'Update how much to buy (only for items of kind other), the size of one portion and/or the unit of an item, or the amount and/or unit of one ingredient.',
     inputSchema: schema({
       itemId: { type: 'string', description: 'Shopping item ID (provide itemId or subItemId).' },
       subItemId: {
@@ -489,7 +494,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       },
       portions: {
         type: 'number',
-        description: 'New positive quantity (only allowed in lists of kind other).'
+        description: 'New positive quantity (only allowed for items of kind other).'
       },
       portionSize: {
         type: 'number',
@@ -498,7 +503,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       amount: {
         type: 'number',
         description:
-          'New positive quantity: of the ingredient for all portions it is meant for (see serves in get_lists), or of an item in a list of kind other.'
+          'New positive quantity: of the ingredient for all portions it is meant for (see serves in get_lists), or of an item of kind other.'
       },
       unit: { type: 'string', description: 'Optional new unit (preserves existing if omitted).' }
     })
@@ -524,7 +529,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       {
         itemId: {
           type: 'string',
-          description: 'Item ID from a list of kind meal, snack or drink.'
+          description: 'ID of an item of kind meal, snack or drink.'
         },
         portions: {
           type: 'number',
@@ -541,7 +546,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       'Put portions someone picked into a meal of a day, move them to another meal, or take them out of the table. Only move what the user asked to move. Taking food out of the table keeps it picked.',
     inputSchema: schema(
       {
-        itemId: { type: 'string', description: 'Item ID from a list of kind meal or snack.' },
+        itemId: { type: 'string', description: 'ID of an item of kind meal or snack.' },
         memberId: MEMBER_ID_PROPERTY,
         portions: { type: 'number', description: 'How many portions (default 1).' },
         fromDay: {
@@ -1428,7 +1433,6 @@ function formatShoppingListSummary(list: ShoppingList) {
   return {
     id: list.id,
     name: list.name,
-    kind: list.kind,
     items_count: list.items.length,
     unbought_count: list.items.filter(isOpen).length
   };
@@ -1445,7 +1449,7 @@ function isOpen(item: ShoppingItem): boolean {
 function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSnapshot>) {
   const { trip, members } = snapshot;
   const kinds = new Map(
-    snapshot.shoppingLists.flatMap((list) => list.items.map((item) => [item.id, list.kind]))
+    snapshot.shoppingLists.flatMap((list) => list.items.map((item) => [item.id, item.kind]))
   );
   const slots = tripConsumption(db, trip.id);
   const table = mealTable(tripDays(trip.start, trip.nights), slots);
@@ -1529,6 +1533,7 @@ function formatShoppingItem(
   return {
     id: item.id,
     title: item.title,
+    kind: item.kind,
     amount: item.amount,
     portions: item.portions,
     ...(item.unit ? { unit: item.unit } : {}),
@@ -2129,9 +2134,7 @@ async function executeTripTool(
             fits,
             (slice, meta) => ({
               trip_id: tripId,
-              shopping_lists: [
-                { id: target.id, name: target.name, kind: target.kind, items: slice }
-              ],
+              shopping_lists: [{ id: target.id, name: target.name, items: slice }],
               ...(meta ?? {})
             }),
             'Shopping list output exceeded size budget. Pass offset/limit, query, bought, or set includeSubItems: false.'
@@ -2144,7 +2147,6 @@ async function executeTripTool(
         shopping_lists: filteredLists.map((list) => ({
           id: list.id,
           name: list.name,
-          kind: list.kind,
           items: list.items.map((item) => formatShoppingItem(item, memberNames, includeSubItems))
         })),
         ...(section === 'all'
@@ -2170,15 +2172,7 @@ async function executeTripTool(
           ? rawArgs.listId.trim()
           : undefined;
       const name = requireString(rawArgs.name, 'name', 40);
-      const kind =
-        rawArgs.kind !== undefined
-          ? parseFoodKind(rawArgs.kind)
-          : listId
-            ? undefined
-            : guessNewListKind(name);
-      const savedId = saveShoppingList(db, tripId, { id: listId, name, kind });
-      const saved = tripLists(db, tripId).shoppingLists.find((list) => list.id === savedId)!;
-      return jsonResult({ id: savedId, name, kind: saved.kind });
+      return jsonResult({ id: saveShoppingList(db, tripId, { id: listId, name }), name });
     }
 
     case 'delete_shopping_list': {
@@ -2224,10 +2218,16 @@ async function executeTripTool(
       const title =
         rawArgs.title !== undefined ? requireString(rawArgs.title, 'title', 100) : existing?.title;
       if (!title) throw new Error('title is required.');
+      if (title !== existing?.title && emojisIn(title).length)
+        throw new Error(
+          'title must be only the name: leave the emoji out of it and pass it as emoji.'
+        );
       if (!existing && !String(rawArgs.emoji ?? '').trim())
         throw new Error(
           'emoji is required for a new item: ask the person which emoji to show for it, then pass it as emoji.'
         );
+      if (!existing && rawArgs.kind === undefined)
+        throw new Error('kind is required for a new item: meal, snack, drink or other.');
 
       const portions =
         rawArgs.portions !== undefined ? parseItemAmount(rawArgs.portions) : undefined;
@@ -2257,6 +2257,7 @@ async function executeTripTool(
           amount,
           unit,
           owner_id: ownerId,
+          ...(rawArgs.kind !== undefined ? { kind: parseFoodKind(rawArgs.kind) } : {}),
           ...(rawArgs.emoji !== undefined ? { emoji: String(rawArgs.emoji) } : {}),
           ...(rawArgs.plate !== undefined ? { plate: String(rawArgs.plate) } : {}),
           ...(rawArgs.serves !== undefined ? { serves: parseItemAmount(rawArgs.serves) } : {})

@@ -137,11 +137,6 @@ export type ShoppingList = {
   id: string;
   trip_id: string;
   name: string;
-  is_food: boolean;
-  /** What everything in the list counts as. */
-  kind: FoodKind;
-  /** Someone said so. Lists from before kinds existed only have a stand-in. */
-  kind_set: boolean;
   items: ShoppingItem[];
 };
 export type BringItem = {

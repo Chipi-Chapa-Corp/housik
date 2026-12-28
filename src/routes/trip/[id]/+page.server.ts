@@ -42,6 +42,7 @@ import {
   parseReorderIds,
   parseShoppingSubItems,
   reorderBringItems,
+  reorderShoppingLists,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
@@ -506,14 +507,17 @@ export const actions: Actions = {
     const s = requireSession(event);
     const listId = saveShoppingList(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
-      name: text(f, 'name', 40),
-      ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {})
+      name: text(f, 'name', 40)
     });
     return { success: true, id: listId };
   }),
   deleteShoppingList: wrap((event, f) => {
     const s = requireSession(event);
     deleteShoppingList(db, s.trip_id, text(f, 'id'));
+  }),
+  reorderShoppingLists: wrap((event, f) => {
+    const s = requireSession(event);
+    reorderShoppingLists(db, s.trip_id, parseReorderIds(f.get('ids')));
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);
@@ -548,6 +552,7 @@ export const actions: Actions = {
           .trim()
           .slice(0, 20),
         owner_id: ownerId,
+        ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {}),
         ...(f.has('emoji') ? { emoji: String(f.get('emoji') || '') } : {}),
         ...(f.has('plate') ? { plate: String(f.get('plate') || '') } : {}),
         ...(f.has('serves') ? { serves: parseItemAmount(f.get('serves')) } : {})

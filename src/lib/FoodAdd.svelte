@@ -2,24 +2,31 @@
   import { Plus } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
+  import KindPicker from '#lib/KindPicker.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { isPlaceable } from '#lib/food.ts';
+  import { FOOD_KINDS, isPlaceable, type MealKey } from '#lib/food.ts';
+  import type { FoodKind } from '#lib/types.ts';
 
   let {
     plan,
     listId,
-    forMeal,
+    meal,
     onNewList,
     onAdd,
     onClose
   }: {
     plan: FoodPlan;
     listId: string;
-    /** Something for a meal can only go to a list of food that has meals. */
-    forMeal: boolean;
+    /** The meal it's for, or null when it's only for a list. */
+    meal: MealKey | null;
     onNewList: () => void;
-    onAdd: (input: { title: string; list_id: string; emoji: string }) => Promise<boolean>;
+    onAdd: (input: {
+      title: string;
+      list_id: string;
+      kind: FoodKind;
+      emoji: string;
+    }) => Promise<boolean>;
     onClose: () => void;
   } = $props();
 
@@ -29,8 +36,17 @@
   let missing = $state(false);
   let chosen = $state(untrack(() => listId));
   let saving = $state(false);
-  const lists = $derived(plan.lists.filter((list) => !forMeal || isPlaceable(list.kind)));
-  const list = $derived(lists.find((entry) => entry.id === chosen) ?? lists[0]);
+  const list = $derived(plan.lists.find((entry) => entry.id === chosen) ?? plan.lists[0]);
+  const kinds = $derived(meal ? FOOD_KINDS.filter(isPlaceable) : FOOD_KINDS);
+  /** Until someone chooses, the same as what was added to the list last. */
+  let chosenKind = $state<FoodKind | null>(null);
+  const kind = $derived(
+    chosenKind ??
+      (meal
+        ? ({ snacks: 'snack', drinks: 'drink' } as Partial<Record<MealKey, FoodKind>>)[meal]
+        : list?.items.at(-1)?.kind) ??
+      'meal'
+  );
 
   async function add(event: SubmitEvent) {
     event.preventDefault();
@@ -41,7 +57,7 @@
       return;
     }
     saving = true;
-    await onAdd({ title: title.trim(), list_id: list.id, emoji });
+    await onAdd({ title: title.trim(), list_id: list.id, kind, emoji });
     saving = false;
   }
 </script>
@@ -72,8 +88,9 @@
       </div>
     </div>
     {#if missing}<p class="form-error" role="alert">Choose an emoji</p>{/if}
+    <KindPicker {kind} {kinds} onChange={(next) => (chosenKind = next)} />
     <div class="lists" role="group" aria-label="List">
-      {#each lists as entry (entry.id)}
+      {#each plan.lists as entry (entry.id)}
         <button
           type="button"
           aria-pressed={entry.id === list?.id}

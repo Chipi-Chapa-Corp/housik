@@ -1,12 +1,8 @@
 <script lang="ts">
-  import { Check } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
-  import KindIcon from '#lib/KindIcon.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { DRINKS_IN_TABLE, FOOD_KINDS, guessNewListKind, KIND_TITLES } from '#lib/food.ts';
-  import type { FoodKind } from '#lib/types.ts';
 
   let {
     plan,
@@ -25,19 +21,10 @@
     onClose: () => void;
   } = $props();
 
-  const NOTES: Record<FoodKind, string> = {
-    meal: 'Counts as portions',
-    snack: 'In the table, but not counted',
-    drink: DRINKS_IN_TABLE ? 'In the table, but not counted' : 'Only picked, not in the table',
-    other: 'Only on the shopping list'
-  };
-
   const list = $derived(plan.lists.find((entry) => entry.id === listId));
   let name = $state(untrack(() => list?.name ?? ''));
-  let chosen = $state<FoodKind | null>(untrack(() => list?.kind ?? null));
   let confirming = $state(false);
   let saving = $state(false);
-  const kind = $derived(chosen ?? guessNewListKind(name));
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
@@ -45,10 +32,10 @@
     if (!title || saving) return;
     saving = true;
     if (list) {
-      const result = await plan.saveList(list.id, { name: title, kind });
+      const result = await plan.renameList(list.id, title);
       if (result.ok) onClose();
     } else {
-      const id = await plan.addList(title, kind);
+      const id = await plan.addList(title);
       if (id) onAdded(id);
     }
     saving = false;
@@ -69,20 +56,6 @@
       required
       autofocus={!list}
     />
-    <div class="kinds" role="radiogroup" aria-label="What is in it">
-      {#each FOOD_KINDS as option (option)}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={option === kind}
-          onclick={() => (chosen = option)}
-        >
-          <KindIcon kind={option} size={19} />
-          <span><b>{KIND_TITLES[option]}</b><small>{NOTES[option]}</small></span>
-          {#if option === kind}<Check size={18} />{/if}
-        </button>
-      {/each}
-    </div>
     {#if plan.error}<p class="form-error" role="alert">{plan.error}</p>{/if}
     <div class="actions">
       {#if list}
@@ -105,42 +78,6 @@
 </Modal>
 
 <style>
-  .kinds {
-    display: grid;
-    gap: 8px;
-  }
-
-  .kinds button {
-    display: grid;
-    grid-template-columns: 24px minmax(0, 1fr) 20px;
-    align-items: center;
-    gap: 12px;
-    min-height: 62px;
-    padding: 8px 14px;
-    border-radius: 16px;
-    border: 1.5px solid var(--line-strong);
-    text-align: left;
-  }
-
-  .kinds [aria-checked='true'] {
-    border-color: var(--ink);
-    background: var(--surface-sub);
-  }
-
-  b,
-  small {
-    display: block;
-  }
-
-  b {
-    font-weight: 650;
-  }
-
-  small {
-    font-size: 0.875rem;
-    color: var(--ink-2);
-  }
-
   .actions {
     display: flex;
     align-items: center;

@@ -49,6 +49,7 @@ export type ItemPatch = Partial<
     | 'unit'
     | 'portions'
     | 'portion_size'
+    | 'kind'
     | 'emoji'
     | 'plate'
     | 'serves'
@@ -253,7 +254,7 @@ export class FoodPlan {
 
   /** Adds food and, unless nobody eats it, a portion for the person who added it. */
   async addItem(
-    input: { title: string; list_id: string; emoji: string },
+    input: { title: string; list_id: string; kind: FoodKind; emoji: string },
     forMember: string | null,
     to?: MealSpot
   ): Promise<string | null> {
@@ -262,7 +263,7 @@ export class FoodPlan {
     const result = await this.#save('shoppingItem', { ...input, unit: '' });
     const id = result.ok ? result.data?.id : undefined;
     if (typeof id !== 'string') return null;
-    const eaten = isEaten(list.kind);
+    const eaten = isEaten(input.kind);
     const item: ShoppingItem = {
       id,
       list_id: list.id,
@@ -272,7 +273,7 @@ export class FoodPlan {
       portions: eaten ? 0 : 1,
       portion_size: 1,
       owner_id: null,
-      kind: list.kind,
+      kind: input.kind,
       emoji: input.emoji,
       plate: '',
       serves: 1,
@@ -314,12 +315,11 @@ export class FoodPlan {
     item.amount = roundPortions(item.portions * item.portion_size);
     if (item.list_id === before.list_id) this.#setItem(itemId, () => item);
     else {
-      const kind = this.lists.find((list) => list.id === item.list_id)?.kind ?? item.kind;
       this.lists = this.lists.map((list) => ({
         ...list,
         items: [
           ...list.items.filter((entry) => entry.id !== itemId),
-          ...(list.id === item.list_id ? [{ ...item, kind }] : [])
+          ...(list.id === item.list_id ? [item] : [])
         ]
       }));
     }
@@ -342,36 +342,32 @@ export class FoodPlan {
     void this.#save('deleteShoppingItem', { id: itemId });
   }
 
-  async addList(name: string, kind: FoodKind): Promise<string | null> {
-    const result = await this.#save('shoppingList', { name, kind });
+  async addList(name: string): Promise<string | null> {
+    const result = await this.#save('shoppingList', { name });
     const id = result.ok ? result.data?.id : undefined;
     if (typeof id !== 'string') return null;
-    this.lists = [
-      ...this.lists,
-      { id, trip_id: '', name, kind, kind_set: true, is_food: isEaten(kind), items: [] }
-    ];
+    this.lists = [...this.lists, { id, trip_id: '', name, items: [] }];
     return id;
   }
 
-  saveList(listId: string, { name, kind }: { name: string; kind: FoodKind }) {
-    this.lists = this.lists.map((list) =>
-      list.id === listId
-        ? {
-            ...list,
-            name,
-            kind,
-            kind_set: true,
-            is_food: isEaten(kind),
-            items: list.items.map((item) => ({ ...item, kind }))
-          }
-        : list
-    );
-    return this.#save('shoppingList', { id: listId, name, kind });
+  renameList(listId: string, name: string) {
+    this.lists = this.lists.map((list) => (list.id === listId ? { ...list, name } : list));
+    return this.#save('shoppingList', { id: listId, name });
   }
 
   removeList(listId: string) {
     this.lists = this.lists.filter((list) => list.id !== listId);
     void this.#save('deleteShoppingList', { id: listId });
+  }
+
+  /** Puts a list at another place among the lists. */
+  moveList(listId: string, to: number) {
+    const from = this.lists.findIndex((list) => list.id === listId);
+    if (from < 0 || to < 0 || to >= this.lists.length || to === from) return;
+    const lists = [...this.lists];
+    lists.splice(to, 0, ...lists.splice(from, 1));
+    this.lists = lists;
+    void this.#save('reorderShoppingLists', { ids: JSON.stringify(lists.map((list) => list.id)) });
   }
 
   crossOff(row: ShoppingRow, state: ShoppingRow['state']) {

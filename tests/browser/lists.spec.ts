@@ -1,6 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import Database from 'better-sqlite3';
-import { join } from 'node:path';
 import { createFixtureTrip, loginWithTelegram, selectTripTab } from './fixtures';
 
 const fits = (page: Page) =>
@@ -8,11 +6,10 @@ const fits = (page: Page) =>
 const saved = (page: Page, action: string) =>
   page.waitForResponse((response) => response.url().includes(`?/${action}`) && response.ok());
 
-async function addList(page: Page, name: string, kind: string) {
+async function addList(page: Page, name: string) {
   await page.getByRole('button', { name: 'New list', exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill(name);
-  await dialog.getByRole('radio', { name: new RegExp(`^${kind}`) }).click();
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Add', exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -26,11 +23,12 @@ async function pickEmoji(page: Page, button: string, emoji: string) {
 }
 
 /** Adds something to a list and leaves its panel open. */
-async function addFood(page: Page, list: string, title: string) {
+async function addFood(page: Page, list: string, title: string, kind = 'Meal') {
   await page.getByRole('button', { name: `Add to ${list}`, exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill(title);
   await pickEmoji(page, 'Choose an emoji', '🍲');
+  await dialog.getByRole('radio', { name: kind, exact: true }).click();
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();
   return dialog;
@@ -55,9 +53,9 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
 
     await page.reload();
     await selectTripTab(page, 'Lists');
-    await addList(page, 'Hot food', 'Meals');
-    await addList(page, 'Drinks', 'Drinks');
-    await addList(page, 'Fridge', 'Just buy');
+    await addList(page, 'Hot food');
+    await addList(page, 'Drinks');
+    await addList(page, 'Fridge');
 
     // One recipe for two portions.
     const dish = await addFood(page, 'Hot food', 'Pancakes');
@@ -85,14 +83,14 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await done(page);
 
     // Drinks are picked, but have no day.
-    const cola = await addFood(page, 'Drinks', 'Cola');
+    const cola = await addFood(page, 'Drinks', 'Cola', 'Drink');
     await done(page);
     await expect(page.locator('.tray')).toContainText('Still to place');
     await expect(page.locator('.tray .chip')).toHaveCount(1);
     await expect(page.locator('.row.head')).not.toContainText('Drinks');
 
     // What is just bought has one amount for everyone and joins the milk of the recipe.
-    const milk = await addFood(page, 'Fridge', 'milk');
+    const milk = await addFood(page, 'Fridge', 'milk', 'Just buy');
     await expect(milk.getByText('Who wants it')).toHaveCount(0);
     await done(page);
 
@@ -212,8 +210,8 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     await loginWithTelegram(page, 'Mika', { telegramId: '710000019' });
     await createFixtureTrip(page, { people: true });
     await selectTripTab(page, 'Lists');
-    await addList(page, 'Hot food', 'Meals');
-    await addList(page, 'Sweets', 'Snacks');
+    await addList(page, 'Hot food');
+    await addList(page, 'Sweets');
     const soup = await addFood(page, 'Hot food', 'Soup');
     await soup.getByRole('button', { name: 'You: one more' }).click();
     await done(page);
@@ -258,21 +256,26 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     // Snacks don't count as meals, and what is just bought leaves the table.
     await expect(page.getByText('You picked 2 meal portions')).toBeVisible();
     await tile(page, 'Soup').click();
+    const sheet = page.locator('dialog[open]');
     await Promise.all([
       saved(page, 'shoppingItem'),
-      page.locator('dialog[open]').getByRole('combobox', { name: /^List/ }).selectOption('Sweets')
+      sheet.getByRole('combobox', { name: /^List/ }).selectOption('Sweets')
+    ]);
+    await Promise.all([
+      saved(page, 'shoppingItem'),
+      sheet.getByRole('radio', { name: 'Snack' }).click()
     ]);
     await done(page);
     await expect(page.getByText('You picked 0 meal portions')).toBeVisible();
     await expect(meal(page, '2026-11-21', 'dinner').locator('.chip')).toHaveCount(1);
-    await page.getByRole('button', { name: /^Sweets: snacks/ }).click();
-    const sheet = page.locator('dialog[open]');
-    await sheet.getByRole('radio', { name: /^Just buy/ }).click();
-    await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+    await tile(page, 'Soup').click();
+    await Promise.all([
+      saved(page, 'shoppingItem'),
+      sheet.getByRole('radio', { name: 'Just buy' }).click()
+    ]);
     await expect(page.locator('.chip')).toHaveCount(0);
 
     // Its amount is for everyone, with the unit right next to it.
-    await tile(page, 'Soup').click();
     const amount = sheet.getByRole('textbox', { name: 'How much to buy: how many' });
     await amount.fill('2,5');
     await Promise.all([saved(page, 'shoppingItem'), amount.press('Enter')]);
@@ -280,13 +283,20 @@ test('food can be moved by touch and by tapping, and lists can change', async ({
     await Promise.all([saved(page, 'shoppingItem'), unit.selectOption('pack')]);
     await done(page);
     await expect(tile(page, 'Soup')).toContainText('2.5 pack');
+    await page.getByRole('button', { name: 'Edit Sweets', exact: true }).click();
+    await sheet.getByLabel('Name', { exact: true }).fill('Party');
+    await Promise.all([
+      saved(page, 'shoppingList'),
+      sheet.getByRole('button', { name: 'Save', exact: true }).click()
+    ]);
+    await expect(page.getByRole('heading', { name: 'Party', exact: true })).toBeVisible();
     expect(await fits(page)).toBe(true);
   } finally {
     await context.close();
   }
 });
 
-test('lists without food can all get their kind at once', async ({ page }) => {
+test('an item says what it is, whatever list it is in', async ({ page }) => {
   await loginWithTelegram(page, 'Mika', { telegramId: '710000025' });
   await createFixtureTrip(page, { people: true });
   await selectTripTab(page, 'Lists');
@@ -294,51 +304,48 @@ test('lists without food can all get their kind at once', async ({ page }) => {
   await expect(page.locator('.table .row')).not.toHaveCount(0);
   await expect(page.getByText('No food to pick yet')).toBeVisible();
 
-  const tripId = new URL(page.url()).pathname.split('/')[2];
-  const db = new Database(join(process.env.HOUSIK_TEST_DIR!, 'housik.sqlite'));
-  for (const [id, name, title, portions, unit] of [
-    ['old1', 'Салаты', 'Оливье', 27, 'порций'],
-    ['old2', 'Закуски', 'Бутеры', 90, 'штук'],
-    ['old3', 'Для дома', 'Салфетки', 2, 'пачки']
-  ]) {
-    db.prepare('INSERT INTO shopping_lists(id,trip_id,name) VALUES(?,?,?)').run(id, tripId, name);
-    db.prepare(
-      'INSERT INTO shopping_items(id,trip_id,list_id,title,amount,portions,unit) VALUES(?,?,?,?,?,?,?)'
-    ).run(`item-${id}`, tripId, id, title, portions, portions, unit);
-  }
-  await page.reload();
-  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
-  await expect(tile(page, 'Бутеры')).toContainText('90 штук');
-  await expect(page.locator('.table .row')).not.toHaveCount(0);
-
-  await page.getByRole('button', { name: 'Choose the lists with food', exact: true }).click();
-  const choose = (list: string, kind: string) =>
-    page.getByRole('radiogroup', { name: list }).getByRole('radio', { name: kind }).click();
-  const save = page.getByRole('button', { name: 'Save', exact: true });
-  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
-  await expect(save).toBeDisabled();
-  await choose('Салаты', 'Meals');
-  await choose('Закуски', 'Snacks');
-  await save.click();
-  await expect(page.getByRole('radiogroup')).toHaveCount(0);
-  await expect(page.getByText('Pick your food')).toBeVisible();
-  await expect(tile(page, 'Салфетки')).toContainText('2 пачки');
-
-  // Going back shows the old amount again.
-  await page.getByRole('button', { name: /^Закуски: snacks/ }).click();
+  await addList(page, 'Party');
   const dialog = page.locator('dialog[open]');
-  await dialog.getByRole('radio', { name: /^Just buy/ }).click();
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  const kind = (name: string) => dialog.getByRole('radio', { name, exact: true });
+  await addFood(page, 'Party', 'Napkins', 'Just buy');
+  const amount = dialog.getByRole('textbox', { name: 'How much to buy: how many' });
+  await amount.fill('90');
+  await Promise.all([saved(page, 'shoppingItem'), amount.press('Enter')]);
+  await done(page);
+  await expect(page.getByText('No food to pick yet')).toBeVisible();
+  // The next thing starts as the last one was.
+  await page.getByRole('button', { name: 'Add to Party', exact: true }).click();
+  await expect(kind('Just buy')).toBeChecked();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await addFood(page, 'Party', 'Cola', 'Drink');
+  await done(page);
+  await expect(tile(page, 'Cola')).toContainText('×1');
+  await expect(tile(page, 'Napkins')).toContainText('90');
+
+  await tile(page, 'Napkins').click();
+  await Promise.all([saved(page, 'shoppingItem'), kind('Snack').click()]);
+  await expect(dialog.getByText('Who wants it')).toBeVisible();
   await page.reload();
-  await expect(tile(page, 'Бутеры')).toContainText('90 штук');
-  db.close();
+  await expect(kind('Snack')).toBeChecked();
+  // Going back shows the old amount again.
+  await Promise.all([saved(page, 'shoppingItem'), kind('Just buy').click()]);
+  await page.reload();
+  await expect(amount).toHaveValue('90');
+  await done(page);
+
+  // Only something to eat can be added to a meal.
+  await meal(page, '2026-11-20', 'snacks').click();
+  await dialog.getByRole('button', { name: 'Something new', exact: true }).click();
+  await expect(kind('Snack')).toBeChecked();
+  await expect(kind('Meal')).toBeVisible();
+  await expect(kind('Just buy')).toHaveCount(0);
 });
 
 test('picking for one person changes nobody else', async ({ page }) => {
   await loginWithTelegram(page, 'Mika', { telegramId: '710000026' });
   await createFixtureTrip(page, { people: true });
   await selectTripTab(page, 'Lists');
-  await addList(page, 'Salads', 'Meals');
+  await addList(page, 'Salads');
   const dish = await addFood(page, 'Salads', 'Olivier');
   await expect(dish.getByRole('region', { name: 'Who wants it' })).toContainText('Portions');
   const fields = dish.locator('.person .stepper input');
@@ -390,7 +397,7 @@ test('people choose the emoji of food, any emoji they like', async ({ page, cont
   await loginWithTelegram(page, 'Mika', { telegramId: '710000024' });
   await createFixtureTrip(page, { people: true });
   await selectTripTab(page, 'Lists');
-  await addList(page, 'Sweets', 'Snacks');
+  await addList(page, 'Sweets');
   await page.getByRole('button', { name: 'Add to Sweets', exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill('Конфеты');
@@ -431,8 +438,8 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await createFixtureTrip(page, { people: false });
     await page.reload();
     await selectTripTab(page, 'Lists');
-    await addList(page, 'Hot food', 'Meals');
-    await addList(page, 'Drinks', 'Drinks');
+    await addList(page, 'Hot food');
+    await addList(page, 'Drinks');
 
     const dish = await addFood(page, 'Hot food', 'Stew');
     const plate = (name: string) => dish.getByRole('button', { name: new RegExp(`^${name}`) });
@@ -464,7 +471,7 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await expect(plate('Normal')).toHaveAttribute('aria-pressed', 'false');
     await done(page);
 
-    await addFood(page, 'Drinks', 'Juice');
+    await addFood(page, 'Drinks', 'Juice', 'Drink');
     await expect(dish.getByText('One portion is')).toHaveCount(0);
     await done(page);
 
@@ -513,7 +520,7 @@ test('dragging food scrolls the page only at the edge of the window', async ({ b
     await loginWithTelegram(page, 'Mika', { telegramId: '710000023' });
     await createFixtureTrip(page, { people: true });
     await selectTripTab(page, 'Lists');
-    await addList(page, 'Hot food', 'Meals');
+    await addList(page, 'Hot food');
     for (const title of ['Soup', 'Pasta', 'Pizza']) {
       const dialog = await addFood(page, 'Hot food', title);
       await dialog.getByRole('button', { name: 'You: one more' }).click();
@@ -583,6 +590,90 @@ test('dragging food scrolls the page only at the edge of the window', async ({ b
     await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
     await expect(page.locator(chip)).toHaveCount(1);
     expect(await scrolled()).toBe(bottom);
+  } finally {
+    await context.close();
+  }
+});
+
+test('lists can be moved with the mouse, by touch and with arrow keys', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true
+  });
+  const page = await context.newPage();
+  const order = () =>
+    page
+      .locator('[data-food-list]')
+      .evaluateAll((lists) => lists.map((list) => list.getAttribute('aria-label')));
+  const handle = (name: string) => page.getByRole('button', { name: `Move ${name}`, exact: true });
+  /** Away from the bars at the top and bottom of the window. */
+  const center = (name: string) =>
+    handle(name).evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const middle = async (name: string) => {
+    const box = (await handle(name).boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  try {
+    await loginWithTelegram(page, 'Mika', { telegramId: '710000024' });
+    await createFixtureTrip(page, { people: true });
+    await selectTripTab(page, 'Lists');
+    await addList(page, 'Salads');
+    await expect(handle('Salads')).toHaveCount(0);
+    await addList(page, 'Hot food');
+    await addList(page, 'Sweets');
+    for (const title of ['Greek', 'Caesar', 'Olivier']) {
+      await addFood(page, 'Salads', title);
+      await done(page);
+    }
+    expect(await order()).toEqual(['Salads', 'Hot food', 'Sweets']);
+
+    // While one is held, the lists close to their names and it stays under the pointer.
+    await center('Hot food');
+    const [x, y] = await middle('Hot food');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 8);
+    await expect(tile(page, 'Greek')).toBeHidden();
+    expect(Math.abs((await middle('Hot food'))[1] - (y - 8))).toBeLessThan(2);
+    await page.mouse.move(x, (await middle('Salads'))[1] - 4, { steps: 6 });
+    await Promise.all([saved(page, 'reorderShoppingLists'), page.mouse.up()]);
+    await expect(tile(page, 'Greek')).toBeVisible();
+    expect(await order()).toEqual(['Hot food', 'Salads', 'Sweets']);
+    await expect(handle('Hot food')).toBeInViewport();
+
+    // Escape leaves them as they were.
+    await center('Sweets');
+    const [sweetsX, sweetsY] = await middle('Sweets');
+    await page.mouse.move(sweetsX, sweetsY);
+    await page.mouse.down();
+    await page.mouse.move(sweetsX, sweetsY - 110, { steps: 6 });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(tile(page, 'Greek')).toBeVisible();
+    expect(await order()).toEqual(['Hot food', 'Salads', 'Sweets']);
+
+    const touch = await context.newCDPSession(page);
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', atY = 0) =>
+      touch.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y: atY }]
+      });
+    const [, from] = await middle('Hot food');
+    await send('touchStart', from);
+    for (let step = 1; step <= 12; step++) await send('touchMove', from + step * 12);
+    await Promise.all([saved(page, 'reorderShoppingLists'), send('touchEnd')]);
+    expect(await order()).toEqual(['Salads', 'Sweets', 'Hot food']);
+
+    await handle('Hot food').focus();
+    await Promise.all([saved(page, 'reorderShoppingLists'), page.keyboard.press('ArrowUp')]);
+    await expect(handle('Hot food')).toBeFocused();
+    expect(await order()).toEqual(['Salads', 'Hot food', 'Sweets']);
+    expect(await fits(page)).toBe(true);
+
+    await page.reload();
+    await selectTripTab(page, 'Lists');
+    await expect(handle('Sweets')).toBeVisible();
+    expect(await order()).toEqual(['Salads', 'Hot food', 'Sweets']);
   } finally {
     await context.close();
   }

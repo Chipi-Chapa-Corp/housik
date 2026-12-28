@@ -4,6 +4,7 @@
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
   import FoodPlate from '#lib/FoodPlate.svelte';
+  import KindPicker from '#lib/KindPicker.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import Modal from '#lib/Modal.svelte';
   import Stepper from '#lib/Stepper.svelte';
@@ -159,6 +160,10 @@
         {/each}
       </select></label
     >
+  </div>
+
+  <div class="kind">
+    <KindPicker kind={item.kind} onChange={(kind) => plan.saveItem(itemId, { kind })} />
   </div>
 
   {#if hasPlate(item.kind)}
@@ -364,6 +369,10 @@
 
   .top label:nth-of-type(2) {
     grid-column: 1 / 3;
+  }
+
+  .kind {
+    margin-top: 16px;
   }
 
   .plates {
