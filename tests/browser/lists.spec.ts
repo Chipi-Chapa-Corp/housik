@@ -599,14 +599,11 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
 
-    // It opens on top of the window for a day, and closes alone.
+    // The window for a day only turns meals on and off.
     await page.getByRole('button', { name: /^Fri 20 Nov: change/ }).click();
     const day = page.locator('dialog[open]');
-    await day.getByRole('button', { name: 'What is a portion?' }).click();
-    await expect(page.getByRole('heading', { name: 'One portion', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('heading', { name: 'One portion', exact: true })).toBeHidden();
     await expect(day.getByRole('switch', { name: 'Dinner' })).toBeVisible();
+    await expect(day.getByText(/portion/i)).toHaveCount(0);
     expect(await fits(page)).toBe(true);
   } finally {
     await context.close();
