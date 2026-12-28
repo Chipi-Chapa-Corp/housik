@@ -116,13 +116,9 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
   await selectTripTab(page, 'Lists');
   await expect(page).toHaveURL(`${origin}/trip/${tripId}?tab=lists`);
   const dialog = page.locator('dialog[open]');
-  for (const [list, kind] of [
-    ['Groceries', /^Meals/],
-    ['Household', /^Just buy/]
-  ] as const) {
+  for (const list of ['Groceries', 'Household']) {
     await page.getByRole('button', { name: 'New list', exact: true }).click();
     await dialog.getByLabel('Name', { exact: true }).fill(list);
-    await dialog.getByRole('radio', { name: kind }).click();
     await dialog.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(dialog.getByRole('heading', { name: 'Add', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -142,7 +138,7 @@ test('deep links and copy-link buttons work across sections, lists, recipes, rec
   const saladItemUrl = await lastCopied(page);
   expect(saladItemUrl).toMatch(new RegExp(`^${origin}/trip/${tripId}\\?tab=lists&item=[^&]+$`));
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByRole('button', { name: /^Groceries: meals/ }).click();
+  await page.getByRole('button', { name: 'Edit Groceries', exact: true }).click();
   await dialog.getByRole('button', { name: 'Copy link to Groceries', exact: true }).click();
   const groceriesListUrl = await lastCopied(page);
   expect(groceriesListUrl).toMatch(new RegExp(`^${origin}/trip/${tripId}\\?tab=lists&list=[^&]+$`));

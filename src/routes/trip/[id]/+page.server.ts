@@ -507,8 +507,7 @@ export const actions: Actions = {
     const s = requireSession(event);
     const listId = saveShoppingList(db, s.trip_id, {
       id: String(f.get('id') || '') || undefined,
-      name: text(f, 'name', 40),
-      ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {})
+      name: text(f, 'name', 40)
     });
     return { success: true, id: listId };
   }),
@@ -553,6 +552,7 @@ export const actions: Actions = {
           .trim()
           .slice(0, 20),
         owner_id: ownerId,
+        ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {}),
         ...(f.has('emoji') ? { emoji: String(f.get('emoji') || '') } : {}),
         ...(f.has('plate') ? { plate: String(f.get('plate') || '') } : {}),
         ...(f.has('serves') ? { serves: parseItemAmount(f.get('serves')) } : {})

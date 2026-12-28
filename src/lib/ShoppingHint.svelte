@@ -46,7 +46,7 @@
     <span lang={lang(twoNames[0])}>{twoNames[0]}</span> and
     <span lang={lang(twoNames[1])}>{twoNames[1]}</span>.
   </p>
-  <p>Things from “{KIND_TITLES.other}” lists are added with the amount set there.</p>
+  <p>“{KIND_TITLES.other}” things are added with the amount set there.</p>
 </HintButton>
 
 <style>

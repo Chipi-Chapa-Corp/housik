@@ -9,9 +9,9 @@ import type {
 
 export const FOOD_KINDS = ['meal', 'snack', 'drink', 'other'] as const satisfies FoodKind[];
 export const KIND_TITLES: Record<FoodKind, string> = {
-  meal: 'Meals',
-  snack: 'Snacks',
-  drink: 'Drinks',
+  meal: 'Meal',
+  snack: 'Snack',
+  drink: 'Drink',
   other: 'Just buy'
 };
 
@@ -36,24 +36,16 @@ const SNACK_WORDS = wordStart(
   /закус|снек|снэк|перекус|сладк|сладос|десерт|печень|snack|sweet|dessert|cand(y|ies)|crisps/
 );
 
-/** What a list of food holds when nobody has said so, judged by its name. */
-export function guessFoodKind(name: string): FoodKind {
+/**
+ * What everything in a list was before items had a kind of their own. Older lists of food only
+ * have a name to go by.
+ */
+export function listKind(stored: string, isFood: boolean, name: string): FoodKind {
+  if ((FOOD_KINDS as readonly string[]).includes(stored)) return stored as FoodKind;
+  if (!isFood) return 'other';
   if (DRINK_WORDS.test(name)) return 'drink';
   if (SNACK_WORDS.test(name)) return 'snack';
   return 'meal';
-}
-
-const HOME_WORDS = wordStart(
-  /для дома|хоз|быт|убор|посуд|аптеч|уголь|игр|друго|разное|home|house|clean|supplies|pharm|game|charcoal|other|misc/
-);
-
-/** A list someone is adding now may also be for things nobody eats. */
-export const guessNewListKind = (name: string): FoodKind =>
-  !DRINK_WORDS.test(name) && HOME_WORDS.test(name) ? 'other' : guessFoodKind(name);
-
-export function listKind(stored: string, isFood: boolean, name: string): FoodKind {
-  if ((FOOD_KINDS as readonly string[]).includes(stored)) return stored as FoodKind;
-  return isFood ? guessFoodKind(name) : 'other';
 }
 
 export function parseFoodKind(value: unknown): FoodKind {
@@ -249,7 +241,7 @@ export function waitsForPick(
   picks: FoodPick[]
 ): boolean {
   const eaten = new Set(
-    lists.flatMap((list) => (isEaten(list.kind) ? list.items.map((item) => item.id) : []))
+    lists.flatMap((list) => list.items.filter((item) => isEaten(item.kind)).map(({ id }) => id))
   );
   return (
     Boolean(memberId) &&

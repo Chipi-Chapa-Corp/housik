@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { portionTotals, everyonesFood, shoppingRows } from '../src/lib/food.ts';
 import { setFoodPick, tripConsumption, tripPicks } from '../src/lib/server/consumption.ts';
-import { migrateLists, saveShoppingList, tripLists } from '../src/lib/server/lists.ts';
+import { migrateLists, saveShoppingItem, tripLists } from '../src/lib/server/lists.ts';
 import { foodReport } from '../scripts/food-report.ts';
 import { NEW_YEAR_LISTS, saveOldLists } from './new-year-lists.ts';
 import { oldEntry, oldMeal } from './old-meals.ts';
@@ -52,9 +52,8 @@ test('lists that nobody marked as food keep every amount', () => {
   migrateLists(db);
 
   const { shoppingLists } = tripLists(db, 't1');
-  assert.deepEqual([...new Set(shoppingLists.map((list) => list.kind))], ['other']);
-  assert.ok(shoppingLists.every((list) => !list.kind_set));
   const items = shoppingLists.flatMap((list) => list.items);
+  assert.ok(items.every((item) => item.kind === 'other'));
   const old = NEW_YEAR_LISTS.flatMap((list) => list.items);
   assert.deepEqual(
     items.map(({ title, amount, unit, sub_items }) => [title, amount, unit, sub_items.length]),
@@ -163,15 +162,14 @@ test('one strange item does not break the page', () => {
   for (const amount of rows.values()) assert.doesNotMatch(amount, /NaN|Infinity|undefined|null/);
 });
 
-test('a list changed from things to buy to food asks people for portions', () => {
+test('an item changed from something to buy to food asks people for portions', () => {
   const db = oldDb();
   saveOldLists(db, 't1', notFood);
   migrateLists(db);
-  const [salads] = tripLists(db, 't1').shoppingLists;
-  saveShoppingList(db, 't1', { id: salads.id, name: salads.name, kind: 'meal' });
-  const changed = tripLists(db, 't1').shoppingLists[0];
-  assert.ok(changed.kind_set);
-  assert.ok(changed.items.every((item) => item.amount === 0));
-  saveShoppingList(db, 't1', { id: salads.id, name: salads.name, kind: 'other' });
-  assert.equal(tripLists(db, 't1').shoppingLists[0].items[0].amount, 54);
+  const salad = () => tripLists(db, 't1').shoppingLists[0].items[0];
+  const { id, list_id, title, unit } = salad();
+  saveShoppingItem(db, 't1', { id, list_id, title, unit, kind: 'meal' });
+  assert.equal(salad().amount, 0);
+  saveShoppingItem(db, 't1', { id, list_id, title, unit, kind: 'other' });
+  assert.equal(salad().amount, 54);
 });

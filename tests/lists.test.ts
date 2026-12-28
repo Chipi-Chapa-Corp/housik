@@ -42,8 +42,8 @@ INSERT INTO members VALUES ('m1','t1','Mika','mika',0),('m2','t1','Anna','anna',
 
 test('shopping lists, numeric quantities, units, and bought sorting work end to end', () => {
   const db = createDb();
-  const groceries = saveShoppingList(db, 't1', { name: 'Groceries', kind: 'meal' });
-  const drinks = saveShoppingList(db, 't1', { name: 'Drinks', kind: 'meal' });
+  const groceries = saveShoppingList(db, 't1', { name: 'Groceries' });
+  const drinks = saveShoppingList(db, 't1', { name: 'Drinks' });
   const household = saveShoppingList(db, 't1', { name: 'Household' });
 
   assert.throws(() => saveShoppingList(db, 't1', { name: 'groceries' }), /already used/);
@@ -52,17 +52,20 @@ test('shopping lists, numeric quantities, units, and bought sorting work end to 
   saveShoppingList(db, 't1', { id: groceries, name: 'Food' });
   const milk = saveShoppingItem(db, 't1', {
     list_id: groceries,
+    kind: 'meal',
     title: 'Oat milk',
     portion_size: 0.5,
     unit: 'L'
   });
   const bread = saveShoppingItem(db, 't1', {
     list_id: groceries,
+    kind: 'meal',
     title: 'Bread',
     unit: ''
   });
   const tabs = saveShoppingItem(db, 't1', {
     list_id: household,
+    kind: 'other',
     title: 'Dishwasher tabs',
     portions: 6,
     unit: 'pcs'
@@ -70,10 +73,8 @@ test('shopping lists, numeric quantities, units, and bought sorting work end to 
 
   // Food nobody picked has 0 portions; what is just bought keeps its own amount.
   let loaded = tripLists(db, 't1');
-  assert.equal(loaded.shoppingLists[0].is_food, true);
   assert.equal(loaded.shoppingLists[0].items[0].portions, 0);
   assert.equal(loaded.shoppingLists[0].items[0].amount, 0);
-  assert.equal(loaded.shoppingLists[2].is_food, false);
   assert.equal(loaded.shoppingLists[2].items[0].portions, 6);
   assert.equal(loaded.shoppingLists[2].items[0].amount, 6);
 
@@ -192,6 +193,7 @@ test('bring items support claiming, toggling, sorting done last, and member dele
   const food = saveShoppingList(db, 't1', { name: 'Food' });
   saveShoppingItem(db, 't1', {
     list_id: food,
+    kind: 'other',
     title: 'Tofu',
     portion_size: 400,
     unit: 'g'
@@ -246,6 +248,7 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
   const food = saveShoppingList(db, 't1', { name: 'Food' });
   const salad = saveShoppingItem(db, 't1', {
     list_id: food,
+    kind: 'other',
     title: 'Caesar salad',
     unit: ''
   });
@@ -319,9 +322,10 @@ test('compound shopping items sync sub-items, bought status, per-unit quantities
 
 test('shopping item per-portion size, portions people picked, and dish owner work and cascade on member deletion', () => {
   const db = createDb();
-  const food = saveShoppingList(db, 't1', { name: 'Food', kind: 'meal' });
+  const food = saveShoppingList(db, 't1', { name: 'Food' });
   const lasagna = saveShoppingItem(db, 't1', {
     list_id: food,
+    kind: 'meal',
     title: 'Lasagna',
     portion_size: 2,
     unit: 'portions',
@@ -487,7 +491,8 @@ INSERT INTO shopping_sub_items VALUES ('s1','t1','i2','Pasta',50,'g',0);
   );
   assert.equal(items[1].sub_items.length, 1);
 
-  saveShoppingList(db, 't1', { id: 'l1', name: 'Food', kind: 'meal' });
+  const { title, unit } = tripLists(db, 't1').shoppingLists[0].items[1];
+  saveShoppingItem(db, 't1', { id: 'i2', list_id: 'l1', title, unit, kind: 'meal' });
   setFoodPick(db, 't1', { item_id: 'i2', member_id: 'm1', portions: 2 });
   updateShoppingItemSpec(db, 't1', 'i2', { portion_size: 250, unit: 'g' });
   const updated = tripLists(db, 't1').shoppingLists[0].items[1];
