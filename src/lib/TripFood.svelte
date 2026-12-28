@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { GripVertical, Pencil, Plus, Users } from '@lucide/svelte';
+  import { GripVertical, Pencil, Plus, ThumbsUp, Users } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import FoodAdd from '#lib/FoodAdd.svelte';
   import FoodDay from '#lib/FoodDay.svelte';
@@ -80,7 +80,7 @@
     );
   });
   const picking = $derived(
-    new Set(plan.picks.filter((pick) => pick.portions > 0).map((pick) => pick.member_id))
+    new Set(plan.food.filter((food) => food.portions.size > 0).map((food) => food.memberId))
   );
   const counts = $derived(
     new Map(plan.food.map((food) => [food.memberId, mealPortions(food, plan.kinds)]))
@@ -124,6 +124,9 @@
       : plan.lists
   );
 
+  /** Who the thumbs on the page are for. */
+  const wisher = $derived(look ?? plan.me);
+
   function tile(item: ShoppingItem) {
     const eaten = isEaten(item.kind);
     const count = !eaten
@@ -134,9 +137,8 @@
     return {
       count,
       owner: item.owner_id ? plan.member(item.owner_id) : undefined,
-      votes: eaten
-        ? plan.picks.filter((pick) => pick.item_id === item.id && pick.portions > 0).length
-        : 0,
+      wantedBy: plan.wantedBy(item.id),
+      votes: eaten ? plan.wantedBy(item.id).size : 0,
       amount: eaten
         ? ''
         : item.sub_items.length
@@ -311,42 +313,58 @@
           <div class="tiles">
             {#each list.items as item (item.id)}
               {@const info = tile(item)}
-              <button
-                type="button"
-                class="tile"
-                class:zero={isEaten(item.kind) && info.count <= 0}
-                data-food-id={item.id}
-                onclick={() => showItem(item.id)}
-              >
-                <span class="picture"
-                  ><span><FoodPicture emoji={item.emoji} title={item.title} /></span
-                  >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
+              <div class="cell">
+                <button
+                  type="button"
+                  class="tile"
+                  class:zero={isEaten(item.kind) && info.count <= 0}
+                  data-food-id={item.id}
+                  onclick={() => showItem(item.id)}
                 >
-                <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
-                  >{item.title}</b
-                >
-                {#if info.owner || info.votes || info.amount}
-                  <span class="foot">
-                    {#if info.owner}
-                      <span
-                        class="owner color-{info.owner.color % 6}"
-                        title={`Owner: ${info.owner.name}`}
-                        ><MemberAvatar member={info.owner} /><span
-                          >{info.owner.id === plan.me ? 'You' : shortNames.get(info.owner.id)}</span
-                        ></span
-                      >
-                    {/if}
-                    {#if info.votes}
-                      <span
-                        class="votes"
-                        title={`${info.votes} ${info.votes === 1 ? 'person wants' : 'people want'} it`}
-                        ><Users size={15} />{info.votes}</span
-                      >
-                    {/if}
-                    {#if info.amount}<span class="votes">{info.amount}</span>{/if}
-                  </span>
+                  <span class="picture"
+                    ><span><FoodPicture emoji={item.emoji} title={item.title} /></span
+                    >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
+                  >
+                  <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
+                    >{item.title}</b
+                  >
+                  {#if info.owner || info.votes || info.amount}
+                    <span class="foot">
+                      {#if info.owner}
+                        <span
+                          class="owner color-{info.owner.color % 6}"
+                          title={`Owner: ${info.owner.name}`}
+                          ><MemberAvatar member={info.owner} /><span
+                            >{info.owner.id === plan.me
+                              ? 'You'
+                              : shortNames.get(info.owner.id)}</span
+                          ></span
+                        >
+                      {/if}
+                      {#if info.votes}
+                        <span
+                          class="votes"
+                          title={`${info.votes} ${info.votes === 1 ? 'person wants' : 'people want'} it`}
+                          ><Users size={15} />{info.votes}</span
+                        >
+                      {/if}
+                      {#if info.amount}<span class="votes">{info.amount}</span>{/if}
+                    </span>
+                  {/if}
+                </button>
+                {#if !isEaten(item.kind) && wisher}
+                  {@const wants = info.wantedBy.has(wisher)}
+                  <button
+                    type="button"
+                    class="want"
+                    aria-pressed={wants}
+                    aria-label={`${plan.nameOf(wisher)}: want ${item.title}`}
+                    title={[...info.wantedBy].map((id) => plan.nameOf(id)).join(', ') || undefined}
+                    onclick={() => plan.setPick(wisher, item.id, wants ? 0 : 1)}
+                    ><ThumbsUp size={17} />{info.wantedBy.size || ''}</button
+                  >
                 {/if}
-              </button>
+              </div>
             {/each}
             <button
               type="button"
@@ -633,6 +651,41 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 9px;
+  }
+
+  .cell {
+    position: relative;
+    display: grid;
+    min-width: 0;
+  }
+
+  .want {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 3px;
+    min-width: 44px;
+    height: 40px;
+    padding: 0 9px;
+    border-radius: 0 18px 0 18px;
+    font-size: 0.8125rem;
+    font-weight: 650;
+    color: var(--ink-3);
+  }
+
+  .want:hover {
+    color: var(--ink);
+  }
+
+  .want[aria-pressed='true'] {
+    color: var(--link);
+  }
+
+  .want[aria-pressed='true'] :global(svg) {
+    fill: color-mix(in srgb, var(--link) 25%, transparent);
   }
 
   .tile {

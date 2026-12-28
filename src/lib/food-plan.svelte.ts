@@ -140,6 +140,15 @@ export class FoodPlan {
     return this.person(memberId)?.portions.get(itemId) ?? 0;
   }
 
+  /** Who said they want something, also when it is just bought and has no portions. */
+  wantedBy(itemId: string): Set<string> {
+    return new Set(
+      this.picks
+        .filter((pick) => pick.item_id === itemId && pick.portions > 0)
+        .map((pick) => pick.member_id)
+    );
+  }
+
   /** Someone who still has to pick. Nothing is bought for them until then. */
   waits(memberId: string): boolean {
     return waitsForPick(memberId, this.lists, this.picks);

@@ -98,7 +98,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
 
     // What is just bought has one amount for everyone and joins the milk of the recipe.
     const milk = await addFood(page, 'Fridge', 'milk', 'Just buy');
-    await expect(milk.getByText('Who wants it')).toHaveCount(0);
+    await expect(milk.getByText('Portions', { exact: true })).toHaveCount(0);
     await done(page);
 
     // Tap a meal to add what still has no place, then drag it to another one.
@@ -321,7 +321,6 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   await red.fill('20');
   await Promise.all([saved(page, 'shoppingItem'), red.press('Tab')]);
   await expect(dialog.getByRole('button', { name: /one more$/ })).toHaveCount(0);
-  await expect(dialog.getByText('Who wants it')).toHaveCount(0);
   await dialog.getByRole('combobox', { name: 'Red ones: unit' }).selectOption('');
   await done(page);
   await expect(tile(page, 'Napkins')).not.toContainText('90');
@@ -344,7 +343,7 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
 
   await tile(page, 'Napkins').click();
   await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Snack')]);
-  await expect(dialog.getByText('Who wants it')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'You: one more' })).toBeVisible();
   await page.reload();
   await expect(type).toHaveAccessibleName('Type: Snack');
   // Going back shows the old amount again.
@@ -367,6 +366,49 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await expect(type).toHaveAccessibleName('Type: Meal');
+});
+
+test('people say that they want something that is just bought', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000026' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+  await addList(page, 'Snacks');
+  const dialog = page.locator('dialog[open]');
+  await addFood(page, 'Snacks', 'Pickles', 'Just buy');
+  const amount = dialog.getByRole('textbox', { name: 'How much to buy: how many' });
+  await amount.fill('2');
+  await Promise.all([saved(page, 'shoppingItem'), amount.press('Enter')]);
+  const wants = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await Promise.all([saved(page, 'foodPick'), wants('Jamie').click()]);
+  await expect(wants('Jamie')).toHaveAttribute('aria-pressed', 'true');
+  await expect(wants('Sam')).toHaveAttribute('aria-pressed', 'false');
+  await expect(amount).toHaveValue('2');
+  await done(page);
+
+  // One tap on the page is enough, and it is only for one person.
+  const thumb = page.getByRole('button', { name: 'You: want Pickles' });
+  await expect(thumb).toHaveText('1');
+  await Promise.all([saved(page, 'foodPick'), thumb.click()]);
+  await expect(dialog).toHaveCount(0);
+  await expect(thumb).toHaveText('2');
+  await expect(thumb).toHaveAttribute('aria-pressed', 'true');
+  await expect(tile(page, 'Pickles')).toContainText('2');
+  await expect(page.getByText('No food to pick yet')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(thumb).toHaveText('2');
+  await Promise.all([saved(page, 'foodPick'), thumb.click()]);
+  await expect(thumb).toHaveText('1');
+  await page
+    .getByRole('group', { name: 'Whose food' })
+    .getByRole('button', { name: 'Jamie' })
+    .click();
+  await expect(page.getByRole('button', { name: 'Jamie: want Pickles' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  expect(await fits(page)).toBe(true);
 });
 
 test('what is just bought can be hidden, and the shopping list is searched', async ({ page }) => {
