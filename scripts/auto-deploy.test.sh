@@ -158,7 +158,11 @@ case "$cmd" in
   load)
     payload=$(cat)
     echo "load:$payload" >>"$STATE/events.log"
-    touch "$STATE/bases/${payload#base:}"
+    if [[ "$payload" == base:* ]]; then
+      touch "$STATE/bases/${payload#base:}"
+    else
+      printf '%s' "$payload" >"$STATE/tag_production"
+    fi
     ;;
   build)
     context="${args[$((${#args[@]} - 1))]}"
@@ -308,6 +312,20 @@ assert_file_contains "$STATE/events.log" "build:image:$COMMIT_4:$BASE_2" "builds
 assert_file_contains "$STATE/events.log" "rmi:localhost/housik-base:$BASE_1" "removes the old base image"
 assert_file_not_contains "$STATE/events.log" "rmi:localhost/housik-base:$BASE_2" "keeps the current base image"
 pass "happy path, no-op, targeted cleanup, and FD 9 isolation"
+
+setup_fixture whole_image
+sum2=$(make_release_asset "$COMMIT_2")
+publish_manifest "$COMMIT_2" "$sum2"
+run_once
+asset="housik-image-${COMMIT_3}.tar.zst"
+printf 'image:%s' "$COMMIT_3" | zstd -q -o "$STATE/assets/$asset"
+jq -n --arg sha "$COMMIT_3" --arg asset "$asset" \
+  --arg sha256 "$(sha256sum "$STATE/assets/$asset" | awk '{print $1}')" \
+  '{sha: $sha, asset: $asset, sha256: $sha256}' >"$STATE/release.json"
+run_once
+assert_file_contains "$STATE/events.log" "load:image:$COMMIT_3" "loads the whole image"
+assert_eq "$(cat "$APP/.deploy-sha")" "$COMMIT_3" "deploys a release without a base image"
+pass "release with a whole image, as before a revert"
 
 setup_fixture supersede_mid_download
 sum2=$(make_release_asset "$COMMIT_2")

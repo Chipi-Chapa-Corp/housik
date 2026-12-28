@@ -62,9 +62,11 @@ fetch_manifest() {
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || return 1
   [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
-  [[ "$base_key" =~ ^[0-9a-f]{64}$ ]] || return 1
-  [[ "$base_asset" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
-  [[ "$base_sha256" =~ ^[0-9a-f]{64}$ ]] || return 1
+  if [[ -n "$base_key" ]]; then
+    [[ "$base_key" =~ ^[0-9a-f]{64}$ ]] || return 1
+    [[ "$base_asset" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+    [[ "$base_sha256" =~ ^[0-9a-f]{64}$ ]] || return 1
+  fi
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$sha" "$asset" "$sha256" "$base_key" "$base_asset" "$base_sha256"
@@ -174,11 +176,13 @@ sync_git_revision() {
 
 # Downloads what the release needs. The base image (Node, ffmpeg and
 # node_modules) is large but rarely changes, so it is skipped when present.
+# Without a base, the asset is a whole image. Releases were like that before, so
+# this keeps a revert to them deployable.
 download_release() {
   local target_sha="$1" asset="$2" sha256="$3"
   local base_key="$4" base_asset="$5" base_sha256="$6"
 
-  if ! podman image exists "$BASE_IMAGE:$base_key"; then
+  if [[ -n "$base_key" ]] && ! podman image exists "$BASE_IMAGE:$base_key"; then
     download_with_supersede "$target_sha" "$base_asset" "$base_sha256" || return $?
     zstd -dc "$DOWNLOADED_ARCHIVE" | podman load >/dev/null || return 1
     rm -f "$DOWNLOADED_ARCHIVE"
@@ -189,6 +193,11 @@ download_release() {
 build_image() {
   local revision="$1" base_key="$2" archive="$3"
   local context="$WORK_DIR/context"
+  if [[ -z "$base_key" ]]; then
+    zstd -dc "$archive" | podman load >/dev/null
+    rm -f "$archive"
+    return 0
+  fi
   rm -rf "$context"
   mkdir "$context"
   tar -C "$context" --use-compress-program=zstd -xf "$archive"
@@ -204,6 +213,7 @@ CONTAINERFILE
 
 remove_old_bases() {
   local current="$BASE_IMAGE:$1" image
+  [[ -n "$1" ]] || return 0
   while read -r image; do
     [[ "$image" == "$current" ]] || podman rmi "$image" >/dev/null 2>&1 || true
   done < <(podman images --filter "reference=$BASE_IMAGE" --format '{{.Repository}}:{{.Tag}}')
