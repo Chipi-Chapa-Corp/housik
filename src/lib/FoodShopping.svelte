@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { ArrowLeft, Check, ChevronDown, X } from '@lucide/svelte';
+  import { ArrowLeft, Check, ChevronDown, Search, X } from '@lucide/svelte';
+  import { flip } from 'svelte/animate';
+  import { cubicOut } from 'svelte/easing';
+  import { prefersReducedMotion } from 'svelte/motion';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import PortionsOf from '#lib/PortionsOf.svelte';
   import ShoppingHint from '#lib/ShoppingHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isEaten, KIND_TITLES, type ShoppingUse } from '#lib/food.ts';
+  import { isEaten, KIND_TITLES, searchRows, type ShoppingUse } from '#lib/food.ts';
 
   let {
     plan,
@@ -21,6 +24,9 @@
   } = $props();
 
   let open = $state('');
+  let search = $state('');
+  let searchField = $state<HTMLInputElement>();
+  const rows = $derived(searchRows(plan.rows, search));
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
   const isPicked = (use: ShoppingUse) => isEaten(plan.items.get(use.itemId)?.kind ?? 'other');
 
@@ -43,6 +49,32 @@
       onCopy={onCopyUrl}
     />
     <span class="left">{plan.openRows} left</span>
+    {#if plan.rows.length}
+      <label class="search-box"
+        ><Search size={18} /><input
+          type="text"
+          inputmode="search"
+          enterkeyhint="search"
+          autocomplete="off"
+          aria-label="Search the shopping list"
+          placeholder="Search"
+          bind:value={search}
+          bind:this={searchField}
+          onkeydown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+            else if (event.key === 'Escape') search = '';
+          }}
+        />{#if search}<button
+            type="button"
+            class="icon-btn"
+            aria-label="Clear the search"
+            onclick={() => {
+              search = '';
+              searchField?.focus();
+            }}><X size={17} /></button
+          >{/if}</label
+      >
+    {/if}
   </header>
 
   {#if plan.error}<p class="form-error" role="alert">{plan.error}</p>{/if}
@@ -58,11 +90,14 @@
     </section>
   {/if}
 
-  {#if plan.rows.length}
+  {#if rows.length}
     <div class="lines">
-      {#each plan.rows as row (row.key)}
+      {#each rows as row (row.key)}
         {@const by = plan.member(row.by[0] ?? null)}
-        <div class="line {row.state}">
+        <div
+          class="line {row.state}"
+          animate:flip={{ duration: prefersReducedMotion.current ? 0 : 260, easing: cubicOut }}
+        >
           <button
             type="button"
             class="tick"
@@ -130,7 +165,7 @@
       {/each}
     </div>
   {:else}
-    <p class="nothing">Nothing to buy yet</p>
+    <p class="nothing" role="status">{plan.rows.length ? 'Nothing found' : 'Nothing to buy yet'}</p>
   {/if}
 </div>
 
@@ -149,6 +184,7 @@
     top: 0;
     z-index: 3;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     margin: 0 -8px;
@@ -169,7 +205,31 @@
     white-space: nowrap;
   }
 
+  /* As wide as the list below it. */
+  .search-box {
+    flex: 1 0 calc(100% - 8px);
+    min-height: 48px;
+    margin-left: 8px;
+    padding-right: 4px;
+  }
+
+  .search-box input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    font-size: 1rem;
+    color: var(--ink);
+  }
+
+  .search-box .icon-btn {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  /* The page stays where it is when a line goes to the bottom. */
   .lines {
+    overflow-anchor: none;
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 22px;
