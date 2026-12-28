@@ -6,6 +6,7 @@
     value,
     label,
     min = 0,
+    boxed = false,
     onChange
   }: {
     value: number;
@@ -13,6 +14,8 @@
     label: string;
     /** Where "one less" stops. Any smaller part above zero can still be typed. */
     min?: number;
+    /** Looks like a field, for amounts that are typed more often than counted. */
+    boxed?: boolean;
     onChange: (value: number) => void;
   } = $props();
 
@@ -36,10 +39,11 @@
   >
   <input
     value={shown}
+    class:boxed
     inputmode="decimal"
     autocomplete="off"
     aria-label={`${label}: how many`}
-    style:width={`${Math.max(shown.length, 2) + 1.6}ch`}
+    style:width={boxed ? undefined : `${Math.max(shown.length, 2) + 1.6}ch`}
     onfocus={(event) => event.currentTarget.select()}
     onchange={(event) => type(event.currentTarget)}
     onkeydown={(event) => {
@@ -92,6 +96,14 @@
 
   input:hover {
     background: var(--surface-quiet);
+  }
+
+  .boxed {
+    width: 84px;
+    height: 44px;
+    margin: 0 6px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 12px;
   }
 
   @media (min-width: 821px) {

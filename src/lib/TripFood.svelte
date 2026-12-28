@@ -150,9 +150,7 @@
       amount: eaten
         ? ''
         : item.sub_items.length
-          ? item.portions === 1
-            ? ''
-            : `×${formatCount(item.portions)}`
+          ? ''
           : formatAmount(item.portions * item.portion_size, item.unit)
     };
   }

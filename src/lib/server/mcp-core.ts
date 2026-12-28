@@ -244,7 +244,8 @@ const ITEM_PROPERTIES = {
   },
   portions: {
     type: 'number',
-    description: 'How much to buy, only for items of kind other (ignored on the rest).'
+    description:
+      'How much to buy, only for items of kind other without subItems (ignored on the rest).'
   },
   portionSize: {
     type: 'number',
@@ -253,7 +254,7 @@ const ITEM_PROPERTIES = {
   },
   amount: {
     type: 'number',
-    description: 'Shortcut for the total to buy, only for items of kind other.'
+    description: 'Shortcut for the total to buy, only for items of kind other without subItems.'
   },
   unit: { type: 'string', description: 'Unit label, e.g. kg, L, pcs (max 20 chars).' },
   ownerId: {
@@ -269,7 +270,8 @@ const ITEM_PROPERTIES = {
   },
   serves: {
     type: 'number',
-    description: 'How many portions the amounts in subItems are for (default 1).'
+    description:
+      'How many portions the amounts in subItems are for (default 1). Not for kind other, where they are what to buy in total.'
   },
   subItems: {
     type: 'array',

@@ -312,6 +312,11 @@ export class FoodPlan {
           ...sub
         })) ?? before.sub_items
     };
+    // What is just bought has the ingredients as they are written, like on the server.
+    if (!isEaten(item.kind) && item.sub_items.length) {
+      if (before.sub_items.length) item.portions = item.serves;
+      else item.serves = item.portions;
+    }
     item.amount = roundPortions(item.portions * item.portion_size);
     if (item.list_id === before.list_id) this.#setItem(itemId, () => item);
     else {

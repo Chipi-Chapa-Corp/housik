@@ -310,10 +310,31 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   const type = dialog.getByRole('button', { name: /^Type: / });
   await addFood(page, 'Party', 'Napkins', 'Just buy');
   const amount = dialog.getByRole('textbox', { name: 'How much to buy: how many' });
-  await amount.fill('90');
-  await Promise.all([saved(page, 'shoppingItem'), amount.press('Enter')]);
-  await done(page);
+  // A typed amount is saved without Enter too.
+  await amount.click();
+  await page.keyboard.type('90');
+  await Promise.all([saved(page, 'shoppingItem'), done(page)]);
   await expect(page.getByText('No food to pick yet')).toBeVisible();
+  // With ingredients only they are bought, as they are written. Without them it's the same again.
+  await tile(page, 'Napkins').click();
+  await dialog.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await dialog.getByLabel('Ingredient', { exact: true }).fill('Red ones');
+  const red = dialog.getByLabel('Red ones: amount');
+  await red.fill('20');
+  await Promise.all([saved(page, 'shoppingItem'), red.press('Tab')]);
+  await expect(dialog.getByRole('button', { name: /one more$/ })).toHaveCount(0);
+  await expect(dialog.getByText('Who wants it')).toHaveCount(0);
+  await dialog.getByRole('combobox', { name: 'Red ones: unit' }).selectOption('');
+  await done(page);
+  await expect(tile(page, 'Napkins')).not.toContainText('90');
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await expect(page.locator('.line', { hasText: 'Red ones' }).locator('.amount')).toHaveText('20');
+  await expect(page.locator('.line', { hasText: 'Napkins' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to Lists' }).click();
+  await tile(page, 'Napkins').click();
+  await dialog.getByRole('button', { name: 'Remove Red ones' }).click();
+  await expect(amount).toHaveValue('90');
+  await done(page);
   // The next thing starts as the last one was.
   await page.getByRole('button', { name: 'Add to Party', exact: true }).click();
   await expect(type).toHaveAccessibleName('Type: Just buy');
