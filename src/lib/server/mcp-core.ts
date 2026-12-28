@@ -35,6 +35,7 @@ import {
 } from '#lib/food.ts';
 import { allocate, balances, settlementProgress } from '#lib/money.ts';
 import type {
+  FoodPick,
   BringItem,
   Expense,
   FoodKind,
@@ -538,6 +539,19 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         memberId: MEMBER_ID_PROPERTY
       },
       ['itemId', 'portions']
+    )
+  },
+  {
+    name: 'set_item_wanted',
+    description:
+      'Mark whether someone wants an item of kind other, which is just bought and has no portions. Does not change how much to buy; get_lists shows who wants it as wanted_by.',
+    inputSchema: schema(
+      {
+        itemId: { type: 'string', description: 'ID of an item of kind other.' },
+        wanted: { type: 'boolean', description: 'false takes the mark away.' },
+        memberId: MEMBER_ID_PROPERTY
+      },
+      ['itemId', 'wanted']
     )
   },
   {
@@ -1517,8 +1531,12 @@ function formatBringSummary(items: BringItem[]) {
 function formatShoppingItem(
   item: ShoppingItem,
   memberNames: Map<string, string>,
+  picks: FoodPick[],
   includeSubItems: boolean
 ) {
+  const wantedBy = isEaten(item.kind)
+    ? []
+    : picks.filter((pick) => pick.item_id === item.id && pick.portions > 0);
   return {
     id: item.id,
     title: item.title,
@@ -1532,6 +1550,9 @@ function formatShoppingItem(
           owner_id: item.owner_id,
           owner_name: memberNames.get(item.owner_id) ?? item.owner_id
         }
+      : {}),
+    ...(wantedBy.length
+      ? { wanted_by: wantedBy.map((pick) => memberNames.get(pick.member_id) ?? pick.member_id) }
       : {}),
     bought: item.bought,
     ...(item.skipped ? { not_needed: true } : {}),
@@ -2001,6 +2022,7 @@ async function executeTripTool(
 
     case 'get_lists': {
       const snapshot = loadTripSnapshot(db, tripId);
+      const picks = tripPicks(db, tripId);
       const memberNames = new Map(snapshot.members.map((member) => [member.id, member.name]));
       const singleListId = typeof rawArgs.listId === 'string' ? rawArgs.listId.trim() : '';
       const multiListIds = parseOptionalStringArray(rawArgs.listIds, 'listIds');
@@ -2112,7 +2134,7 @@ async function executeTripTool(
       if (section === 'shopping' && filteredLists.length === 1) {
         const target = filteredLists[0];
         const formattedItems = target.items.map((item) =>
-          formatShoppingItem(item, memberNames, includeSubItems)
+          formatShoppingItem(item, memberNames, picks, includeSubItems)
         );
         return jsonResult(
           paginateToBudget(
@@ -2134,7 +2156,9 @@ async function executeTripTool(
         shopping_lists: filteredLists.map((list) => ({
           id: list.id,
           name: list.name,
-          items: list.items.map((item) => formatShoppingItem(item, memberNames, includeSubItems))
+          items: list.items.map((item) =>
+            formatShoppingItem(item, memberNames, picks, includeSubItems)
+          )
         })),
         ...(section === 'all'
           ? { bring_items: filteredBring.map((item) => formatBringItem(item, memberNames)) }
@@ -2257,7 +2281,12 @@ async function executeTripTool(
 
       return jsonResult({
         list_id: listId,
-        ...formatShoppingItem(foodPlan(db, snapshot).items.get(savedId)!, memberNames, true)
+        ...formatShoppingItem(
+          foodPlan(db, snapshot).items.get(savedId)!,
+          memberNames,
+          tripPicks(db, tripId),
+          true
+        )
       });
     }
 
@@ -2394,9 +2423,34 @@ async function executeTripTool(
       const memberId = mealMember(rawArgs, ctx);
       if (rawArgs.portions === undefined) throw new Error('Choose how many portions.');
       const portions = parsePortionCount(rawArgs.portions);
-      requireFood(db, tripId, itemId, isEaten, 'Nobody picks portions of this. It is just bought.');
+      requireFood(
+        db,
+        tripId,
+        itemId,
+        isEaten,
+        'Nobody picks portions of this. It is just bought. Use set_item_wanted.'
+      );
       setFoodPick(db, tripId, { item_id: itemId, member_id: memberId, portions });
       return jsonResult(personResult(db, tripId, memberId, itemId, ctx.memberId));
+    }
+
+    case 'set_item_wanted': {
+      const itemId = requireString(rawArgs.itemId, 'itemId', 100);
+      const memberId = mealMember(rawArgs, ctx);
+      if (typeof rawArgs.wanted !== 'boolean') throw new Error('Pass wanted: true or false.');
+      requireFood(
+        db,
+        tripId,
+        itemId,
+        (kind) => !isEaten(kind),
+        'People pick portions of this with set_food_portions.'
+      );
+      setFoodPick(db, tripId, {
+        item_id: itemId,
+        member_id: memberId,
+        portions: Number(rawArgs.wanted)
+      });
+      return jsonResult({ item_id: itemId, member_id: memberId, wanted: rawArgs.wanted });
     }
 
     case 'place_food': {

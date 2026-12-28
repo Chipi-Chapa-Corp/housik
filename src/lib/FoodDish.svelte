@@ -41,6 +41,7 @@
 
   const itemId = untrack(() => item.id);
   const eaten = $derived(isEaten(item.kind));
+  const wantedBy = $derived(plan.wantedBy(item.id));
   const plate = $derived(plateOf(item));
   const grams = $derived(gramUnit(plan.names));
   let ingredients = $state<Ingredient[]>(
@@ -204,6 +205,22 @@
             />
           </div>
         {/each}
+      </section>
+    {:else}
+      <section aria-label="Who wants it">
+        <h3>Who wants it</h3>
+        <div class="wants">
+          {#each plan.members as member (member.id)}
+            {@const wants = wantedBy.has(member.id)}
+            <button
+              type="button"
+              aria-pressed={wants}
+              aria-label={plan.nameOf(member.id)}
+              onclick={() => plan.setPick(member.id, item.id, wants ? 0 : 1)}
+              ><MemberAvatar {member} /><span>{plan.nameOf(member.id)}</span></button
+            >
+          {/each}
+        </div>
       </section>
     {/if}
 
@@ -461,6 +478,40 @@
   .none > span:nth-of-type(2) {
     font-weight: 500;
     color: var(--ink-3);
+  }
+
+  .wants {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    --avatar-ring: transparent;
+  }
+
+  .wants button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 0 14px 0 8px;
+    border-radius: 99px;
+    background: var(--surface-sub);
+    font-weight: 500;
+    color: var(--ink-2);
+  }
+
+  .wants button > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wants button[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--link) 12%, var(--surface));
+    box-shadow: inset 0 0 0 2px var(--link);
+    font-weight: 650;
+    color: var(--ink);
   }
 
   .heading {

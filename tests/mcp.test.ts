@@ -793,6 +793,16 @@ test('food tools follow the rules of the Food page', async () => {
       (await call('set_food_portions', { itemId: napkins.id, portions: 1 })).error,
       /just bought/
     );
+    // People only say that they want what is just bought. The amount stays.
+    const want = (args: object) => call('set_item_wanted', { itemId: napkins.id, ...args });
+    await want({ wanted: true, memberId: 'm3' });
+    const listed = async () =>
+      (await call('get_lists', { listId: home.id })).shopping_lists[0].items[0];
+    assert.deepEqual([(await listed()).wanted_by, (await listed()).amount], [['Vadim'], 2]);
+    await want({ wanted: false, memberId: 'm3' });
+    assert.equal((await listed()).wanted_by, undefined);
+    assert.match((await want({})).error, /true or false/);
+    assert.match((await want({ itemId: milk.id, wanted: true })).error, /set_food_portions/);
     assert.match(
       (await call('update_shopping_item_quantity', { itemId: milk.id, portions: 3 })).error,
       /pick the portions/

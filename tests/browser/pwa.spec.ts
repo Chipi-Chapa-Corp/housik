@@ -209,3 +209,38 @@ test('offline launch recovers without caching private pages or queuing writes', 
     page.getByRole('heading', { name: `Sign in · ${fixture.name}`, exact: true })
   ).toBeVisible();
 });
+
+test('a page left open after a deploy loads the new version, but not while someone is busy', async ({
+  page
+}) => {
+  await page.clock.install();
+  await loginWithTelegram(page, 'Update tester');
+  await createFixtureTrip(page, { people: false });
+  let loads = 0;
+  page.on('load', () => (loads += 1));
+  await page.route('**/_app/version.json', (route) =>
+    route.fulfill({ json: { version: 'a newer one' } })
+  );
+  const comeBack = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+  // Someone is filling in a window, so the page waits.
+  await page.getByRole('button', { name: 'Trip settings' }).click();
+  await expect(page.locator('dialog[open]')).toBeVisible();
+  await page.clock.runFor(120_000);
+  await Promise.all([page.waitForResponse('**/_app/version.json'), comeBack()]);
+  await page.clock.runFor(10_000);
+  expect(loads).toBe(0);
+
+  await page.unroute('**/_app/version.json');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Close' }).click();
+  await page.clock.runFor(1000);
+  expect(loads).toBe(0);
+  await Promise.all([page.waitForEvent('load'), page.clock.runFor(5000)]);
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+
+  // The new page has the version of the server, so it stays.
+  await page.clock.runFor(120_000);
+  await comeBack();
+  await page.clock.runFor(10_000);
+  expect(loads).toBe(1);
+});
