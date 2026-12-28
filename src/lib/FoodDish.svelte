@@ -11,6 +11,7 @@
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
     formatCount,
+    gramUnit,
     hasPlate,
     isEaten,
     isVagueUnit,
@@ -40,7 +41,7 @@
   const itemId = untrack(() => item.id);
   const eaten = $derived(isEaten(item.kind));
   const plate = $derived(plateOf(item));
-  const grams = $derived(plan.names.match(/[а-яё]/i) ? 'г' : 'g');
+  const grams = $derived(gramUnit(plan.names));
   let ingredients = $state<Ingredient[]>(
     untrack(() => item.sub_items.map((sub) => ({ ...sub, amount: formatCount(sub.amount) })))
   );

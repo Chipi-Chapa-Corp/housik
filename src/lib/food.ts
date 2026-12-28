@@ -490,6 +490,9 @@ const UNIT_CHOICES = {
 export const unitChoices = (names: string) =>
   /[а-яё]/i.test(names) ? UNIT_CHOICES.ru : UNIT_CHOICES.en;
 
+/** Grams, in the language of the names. */
+export const gramUnit = (names: string) => unitChoices(names)[0];
+
 /** Whether amounts in this unit can be added to other spellings of it. */
 export const isKnownUnit = (unit: string) => KNOWN_UNITS.has(plainUnit(unit));
 
@@ -618,6 +621,18 @@ export function plateOf(item: ShoppingItem): PlateSize | '' {
   if (grams <= 0) return '';
   const { size } = PLATES.find(({ upTo }) => Math.round(grams) <= upTo)!;
   return sure || size === 'big' ? size : '';
+}
+
+/** The sizes with the meals that have them, those people want most first. */
+export function portionSizes(lists: ShoppingList[], totals: Map<string, number>) {
+  const meals = lists
+    .flatMap((list) => list.items)
+    .filter((item) => item.kind === 'meal')
+    .sort((a, b) => (totals.get(b.id) ?? 0) - (totals.get(a.id) ?? 0));
+  return PLATES.filter(({ size }) => size !== 'none').map((plate) => ({
+    ...plate,
+    dishes: meals.filter((item) => plateOf(item) === plate.size)
+  }));
 }
 
 // ---- Rows of the shopping list -----------------------------------------------------------------

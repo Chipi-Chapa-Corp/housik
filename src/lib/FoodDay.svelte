@@ -1,5 +1,6 @@
 <script lang="ts">
   import Modal from '#lib/Modal.svelte';
+  import PortionHint from '#lib/PortionHint.svelte';
   import Stepper from '#lib/Stepper.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import { MEALS, type Meal, type MealKey } from '#lib/food.ts';
@@ -23,7 +24,9 @@
 </script>
 
 <Modal open={Boolean(day)} {title} {onClose} width="min(calc(100vw - 24px), 440px)">
-  {#if meals.some(counted)}<p>Portions<br />per person</p>{/if}
+  {#if meals.some(counted)}
+    <div class="label"><PortionHint {plan} /><span>Portions<br />per person</span></div>
+  {/if}
   {#each meals as meal (meal.key)}
     {@const name = usual(meal.key).title}
     <div class="meal">
@@ -51,10 +54,17 @@
 </Modal>
 
 <style>
+  .label {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin: -14px 0 4px;
+  }
+
   /* As wide as the buttons and the number below it. */
-  p:not(.form-error) {
+  .label > span:last-child {
     width: 124px;
-    margin: -14px 0 4px auto;
+    margin-left: -18px;
     font-size: 0.9375rem;
     font-weight: 650;
     line-height: 1.25;
@@ -118,8 +128,9 @@
   }
 
   @media (min-width: 821px) {
-    p:not(.form-error) {
+    .label > span:last-child {
       width: 112px;
+      margin-left: -12px;
     }
   }
 </style>

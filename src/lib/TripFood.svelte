@@ -12,6 +12,7 @@
   import FoodTable from '#lib/FoodTable.svelte';
   import KindIcon from '#lib/KindIcon.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
+  import PortionHint from '#lib/PortionHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
     formatAmount,
@@ -275,9 +276,10 @@
         </p>
       {:else if status.need > 0}
         <div class="status {status.state}">
-          <p>
+          <div class="title-row">
             {#if looked}<MemberAvatar member={looked} />{:else}<Users size={20} />{/if}
             <b>{status.title}</b>
+            <PortionHint {plan} />
             {#if status.word}
               <em
                 >{#if status.state === 'ok'}<Check size={17} strokeWidth={3} />{:else}<TriangleAlert
@@ -285,7 +287,7 @@
                   />{/if}{status.word}</em
               >
             {/if}
-          </p>
+          </div>
           <div class="gauge" aria-hidden="true">
             <span style:left="50%" style:right={`${100 - status.maxAt}%`}></span>
             <i style:width={`${status.fill}%`}></i>
@@ -560,17 +562,21 @@
     --avatar-ring: transparent;
   }
 
-  .status p {
+  .title-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 8px;
   }
 
-  .status p > b {
+  .title-row > b {
     font-size: 1rem;
     font-weight: 650;
     letter-spacing: -0.01em;
+  }
+
+  .title-row > :global(.icon-btn) {
+    margin: -8px 0 -8px -8px;
   }
 
   .status em {
@@ -832,7 +838,7 @@
       --avatar-size: 30px;
     }
 
-    .status p > b {
+    .title-row > b {
       font-size: 1.1875rem;
     }
 

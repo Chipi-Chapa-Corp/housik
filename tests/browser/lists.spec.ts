@@ -454,6 +454,36 @@ test('a dish says how big its portion is', async ({ browser }) => {
 
     await addFood(page, 'Drinks', 'Juice');
     await expect(dish.getByText('One portion is')).toHaveCount(0);
+    await done(page);
+
+    // The ? explains it with the dishes of the trip.
+    await tile(page, 'Stew').click();
+    await Promise.all([saved(page, 'shoppingItem'), plate('Normal').click()]);
+    await done(page);
+    const pie = await addFood(page, 'Hot food', 'Pie');
+    await Promise.all([
+      saved(page, 'shoppingItem'),
+      pie.getByRole('button', { name: /^Big/ }).click()
+    ]);
+    await done(page);
+    await page.getByRole('button', { name: 'What is a portion?' }).click();
+    const size = (name: string) =>
+      page.locator('dialog[open]').getByRole('listitem').filter({ hasText: name });
+    await expect(size('Normal')).toContainText('Stew');
+    await expect(size('Big')).toContainText('Pie');
+    await expect(page.locator('dialog[open]')).not.toContainText('Juice');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    // It opens on top of the window for a day, and closes alone.
+    await page.getByRole('button', { name: /^Fri 20 Nov: change/ }).click();
+    const day = page.locator('dialog[open]');
+    await day.getByRole('button', { name: 'What is a portion?' }).click();
+    await expect(page.getByRole('heading', { name: 'One portion', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: 'One portion', exact: true })).toBeHidden();
+    await expect(day.getByRole('switch', { name: 'Dinner' })).toBeVisible();
+    expect(await fits(page)).toBe(true);
   } finally {
     await context.close();
   }
