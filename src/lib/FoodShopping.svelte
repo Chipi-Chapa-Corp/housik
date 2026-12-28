@@ -3,8 +3,16 @@
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import FoodPicture from '#lib/FoodPicture.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
+  import PortionsOf from '#lib/PortionsOf.svelte';
+  import ShoppingHint from '#lib/ShoppingHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isEaten } from '#lib/food.ts';
+  import {
+    formatCount,
+    isEaten,
+    KIND_TITLES,
+    type ShoppingRow,
+    type ShoppingUse
+  } from '#lib/food.ts';
 
   let {
     plan,
@@ -18,7 +26,18 @@
     onBack: () => void;
   } = $props();
 
+  const SOURCES = 2;
   let open = $state('');
+  const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
+  const isPicked = (use: ShoppingUse) => isEaten(plan.items.get(use.itemId)?.kind ?? 'other');
+
+  /** The dishes a row is for, unless it is only bought as it is. */
+  function sourcesOf(row: ShoppingRow): string[] {
+    const sources = new Set(
+      row.uses.map((use) => (isPicked(use) || use.subId ? use.title : KIND_TITLES.other))
+    );
+    return sources.size === 1 && sources.has(row.name) ? [] : [...sources];
+  }
   /** Their amounts are for whole batches, which may be far too much. */
   const batches = $derived(
     [...plan.items.values()].filter((item) => item.batch && (plan.totals.get(item.id) ?? 0) > 0)
@@ -31,6 +50,7 @@
       ><ArrowLeft size={20} /></button
     >
     <h2>Shopping list</h2>
+    {#if plan.rows.length}<ShoppingHint {plan} />{/if}
     <CopyLinkButton
       url={() => window.location.href}
       label="Copy link to the shopping list"
@@ -56,6 +76,7 @@
     <div class="lines">
       {#each plan.rows as row (row.key)}
         {@const by = plan.member(row.by[0] ?? null)}
+        {@const sources = sourcesOf(row)}
         <div class="line {row.state}">
           <button
             type="button"
@@ -78,8 +99,14 @@
             onclick={() => (open = open === row.key ? '' : row.key)}
           >
             <span class="name"
-              ><b lang={/[а-яё]/i.test(row.name) ? 'ru' : undefined}>{row.name}</b
-              >{#if row.state === 'skipped'}<small>Not needed</small>{/if}</span
+              ><b lang={lang(row.name)}>{row.name}</b>{#if row.state === 'skipped'}<small
+                  >Not needed</small
+                >{:else if sources.length}<small lang={lang(sources[0])}
+                  >{sources
+                    .slice(0, SOURCES)
+                    .join(', ')}{#if sources.length > SOURCES}&nbsp;+{sources.length -
+                      SOURCES}{/if}</small
+                >{/if}</span
             >
             {#if by}<MemberAvatar member={by} />{/if}
             <span class="amount">{row.amount}</span><ChevronDown size={15} />
@@ -99,14 +126,28 @@
                 {@const item = plan.items.get(use.itemId)}
                 <div>
                   <i><FoodPicture emoji={item?.emoji ?? ''} title={item?.title ?? use.title} /></i>
-                  <span>{use.title}</span>
-                  <small
-                    >{#if item && isEaten(item.kind)}{formatCount(use.portions)}
-                      {use.portions === 1 ? 'portion' : 'portions'}{/if}</small
+                  <span class="what"
+                    ><span lang={lang(use.title)}>{use.title}</span>
+                    <small
+                      >{#if isPicked(use)}<PortionsOf
+                          {use}
+                        />{:else if use.each !== use.amount}{formatCount(
+                          use.portions
+                        )}&nbsp;×&nbsp;{use.each}{/if}</small
+                    ></span
                   >
                   <b>{use.amount}</b>
                 </div>
               {/each}
+              {#if row.uses.length > 1 || row.sum !== row.amount}
+                <div class="sum">
+                  <span
+                    >{#if row.sum === row.amount}Together{:else if row.uses.length > 1}Together {row.sum},
+                      rounded up{:else}Rounded up{/if}</span
+                  >
+                  <b>{row.amount}</b>
+                </div>
+              {/if}
             </div>
           {/if}
         </div>
@@ -230,6 +271,9 @@
   }
 
   .name small {
+    display: block;
+    margin-top: 2px;
+    line-height: 1.3;
     font-size: 0.8125rem;
     color: var(--ink-3);
   }
@@ -284,14 +328,29 @@
 
   .uses div {
     display: grid;
-    grid-template-columns: 26px minmax(0, 1fr) auto minmax(56px, auto);
+    grid-template-columns: 26px minmax(0, 1fr) minmax(56px, auto);
     align-items: center;
     gap: 10px;
     width: 100%;
     min-height: 40px;
+    padding: 6px 0;
     border-top: 1px solid var(--line);
     font-size: 0.9375rem;
     text-align: left;
+  }
+
+  .uses .sum {
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-top: 2px solid var(--ink);
+  }
+
+  /* The portions go below a name that is too long for one line with them. */
+  .what {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 10px;
   }
 
   .uses span {
