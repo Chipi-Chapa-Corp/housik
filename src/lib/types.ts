@@ -144,6 +144,16 @@ export type ShoppingList = {
   name: string;
   items: ShoppingItem[];
 };
+export type ShoppingSection = {
+  id: string;
+  trip_id: string;
+  name: string;
+  position: number;
+};
+export type ShoppingRowSection = {
+  row_key: string;
+  section_id: string;
+};
 export type BringItem = {
   id: string;
   trip_id: string;

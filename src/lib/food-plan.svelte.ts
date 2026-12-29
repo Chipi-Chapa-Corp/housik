@@ -27,6 +27,8 @@ import type {
   Member,
   ShoppingItem,
   ShoppingList,
+  ShoppingRowSection,
+  ShoppingSection,
   ShoppingSubItem
 } from '#lib/types.ts';
 
@@ -36,6 +38,8 @@ export type FoodSource = {
   members: Member[];
   currentMemberId: string | null;
   shoppingLists: ShoppingList[];
+  shoppingSections?: ShoppingSection[];
+  shoppingRowSections?: ShoppingRowSection[];
   consumptionSlots: ConsumptionSlot[];
   foodPicks: FoodPick[];
 };
@@ -63,6 +67,8 @@ const EMPTY_MEMBERS = new Set<string>();
 /** Everything on the Food page. Changes show at once and are saved one by one, in order. */
 export class FoodPlan {
   lists = $state.raw<ShoppingList[]>([]);
+  sections = $state.raw<ShoppingSection[]>([]);
+  rowSections = $state.raw<ShoppingRowSection[]>([]);
   slots = $state.raw<ConsumptionSlot[]>([]);
   picks = $state.raw<FoodPick[]>([]);
   error = $state('');
@@ -124,6 +130,10 @@ export class FoodPlan {
 
   memberById = $derived(new Map(this.members.map((member) => [member.id, member])));
   personById = $derived(new Map(this.food.map((person) => [person.memberId, person])));
+  sectionIds = $derived(new Set(this.sections.map((section) => section.id)));
+  rowSectionByKey = $derived(
+    new Map(this.rowSections.map((entry) => [entry.row_key, entry.section_id]))
+  );
   wantedByItem = $derived.by(() => {
     const map = new Map<string, Set<string>>();
     for (const pick of this.picks) {
@@ -140,11 +150,19 @@ export class FoodPlan {
 
   /** Shows what the server has, unless something here is still being saved. */
   sync() {
-    const { shoppingLists, consumptionSlots, foodPicks } = this.#source();
+    const { shoppingLists, shoppingSections, shoppingRowSections, consumptionSlots, foodPicks } =
+      this.#source();
     if (this.#unsaved > 0 || this.#refresh !== undefined) return;
     this.lists = shoppingLists;
+    this.sections = shoppingSections ?? [];
+    this.rowSections = shoppingRowSections ?? [];
     this.slots = consumptionSlots;
     this.picks = foodPicks;
+  }
+
+  sectionOf(rowKey: string): string | null {
+    const sectionId = this.rowSectionByKey.get(rowKey);
+    return sectionId && this.sectionIds.has(sectionId) ? sectionId : null;
   }
 
   nameOf(memberId: string): string {
@@ -509,6 +527,47 @@ export class FoodPlan {
     lists.splice(to, 0, ...lists.splice(from, 1));
     this.lists = lists;
     void this.#save('reorderShoppingLists', { ids: JSON.stringify(lists.map((list) => list.id)) });
+  }
+
+  async addSection(name: string): Promise<string | null> {
+    const result = await this.#save('shoppingSection', { name });
+    const id = result.ok ? result.data?.id : undefined;
+    if (typeof id !== 'string') return null;
+    this.sections = [...this.sections, { id, trip_id: '', name, position: this.sections.length }];
+    return id;
+  }
+
+  renameSection(sectionId: string, name: string) {
+    this.sections = this.sections.map((section) =>
+      section.id === sectionId ? { ...section, name } : section
+    );
+    return this.#save('shoppingSection', { id: sectionId, name });
+  }
+
+  removeSection(sectionId: string) {
+    this.sections = this.sections.filter((section) => section.id !== sectionId);
+    this.rowSections = this.rowSections.filter((entry) => entry.section_id !== sectionId);
+    void this.#save('deleteShoppingSection', { id: sectionId });
+  }
+
+  moveSection(sectionId: string, to: number) {
+    const from = this.sections.findIndex((section) => section.id === sectionId);
+    if (from < 0 || to < 0 || to >= this.sections.length || to === from) return;
+    const sections = [...this.sections];
+    sections.splice(to, 0, ...sections.splice(from, 1));
+    this.sections = sections.map((section, position) => ({ ...section, position }));
+    void this.#save('reorderShoppingSections', {
+      ids: JSON.stringify(sections.map((section) => section.id))
+    });
+  }
+
+  setRowSection(rowKey: string, sectionId: string | null) {
+    const rest = this.rowSections.filter((entry) => entry.row_key !== rowKey);
+    this.rowSections = sectionId ? [...rest, { row_key: rowKey, section_id: sectionId }] : rest;
+    void this.#save('shoppingRowSection', {
+      row_key: rowKey,
+      section_id: sectionId ?? ''
+    });
   }
 
   crossOff(row: ShoppingRow, state: ShoppingRow['state']) {

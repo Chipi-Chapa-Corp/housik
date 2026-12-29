@@ -1156,3 +1156,99 @@ test('dragging reorders things to bring and moves them between people', async ({
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await fits(page)).toBe(true);
 });
+
+test('shopping list sections group items by store aisle and persist', async ({ page }) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000041' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+
+  await addList(page, 'Groceries');
+  await addFood(page, 'Groceries', 'Carrots', 'Fixed amount');
+  await done(page);
+  await addFood(page, 'Groceries', 'Milk', 'Fixed amount');
+  await done(page);
+  await addFood(page, 'Groceries', 'Napkins', 'Fixed amount');
+  await done(page);
+
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await expect(page.locator('.section-block')).toHaveCount(0);
+
+  const dialog = page.locator('dialog[open]');
+  await page.getByRole('button', { name: 'Section', exact: true }).click();
+  await dialog.getByLabel('Section name').fill('Dairy');
+  await Promise.all([
+    saved(page, 'shoppingSection'),
+    dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  ]);
+  await page.getByRole('button', { name: 'Section', exact: true }).click();
+  await dialog.getByLabel('Section name').fill('Produce');
+  await Promise.all([
+    saved(page, 'shoppingSection'),
+    dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  ]);
+
+  await expect(page.locator('.section-head h3')).toHaveText(['Dairy', 'Produce', 'Unsorted']);
+
+  // Assign Milk -> Dairy and Carrots -> Produce from the expanded row
+  await page.locator('.line', { hasText: 'Milk' }).locator('.about').click();
+  await Promise.all([
+    saved(page, 'shoppingRowSection'),
+    page.getByLabel('Section for Milk').selectOption({ label: 'Dairy' })
+  ]);
+  await page.locator('.line', { hasText: 'Carrots' }).locator('.about').click();
+  await Promise.all([
+    saved(page, 'shoppingRowSection'),
+    page.getByLabel('Section for Carrots').selectOption({ label: 'Produce' })
+  ]);
+
+  // Move Produce ahead of Dairy in aisle order
+  await page.getByRole('button', { name: 'Edit Produce', exact: true }).click();
+  await Promise.all([
+    saved(page, 'reorderShoppingSections'),
+    dialog.getByRole('button', { name: 'Move section up', exact: true }).click()
+  ]);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('.section-head h3')).toHaveText(['Produce', 'Dairy', 'Unsorted']);
+
+  const sectionBlock = (name: string) =>
+    page.locator('.section-block', { has: page.locator('h3', { hasText: name }) });
+  const produceSection = sectionBlock('Produce');
+  const dairySection = sectionBlock('Dairy');
+  const unsortedSection = sectionBlock('Unsorted');
+  await expect(produceSection.locator('.name b')).toHaveText(['Carrots']);
+  await expect(dairySection.locator('.name b')).toHaveText(['Milk']);
+  await expect(unsortedSection.locator('.name b')).toHaveText(['Napkins']);
+
+  // Crossing off the only item in Produce marks that section Done
+  await Promise.all([
+    saved(page, 'crossOff'),
+    produceSection.getByRole('button', { name: 'Carrots: bought' }).click()
+  ]);
+  await expect(produceSection.locator('.section-done')).toContainText('Done');
+
+  // Search hides sections with no matching items
+  const search = page.getByLabel('Search the shopping list');
+  await search.fill('milk');
+  await expect(page.locator('.section-head h3')).toHaveText(['Dairy']);
+  await search.fill('');
+  await expect(page.locator('.section-head h3')).toHaveText(['Produce', 'Dairy', 'Unsorted']);
+
+  // Reload preserves sections, order, and row assignments
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(page.locator('.section-head h3')).toHaveText(['Produce', 'Dairy', 'Unsorted']);
+  await expect(dairySection.locator('.name b')).toHaveText(['Milk']);
+
+  // Deleting Dairy moves Milk back to Unsorted
+  await page.getByRole('button', { name: 'Edit Dairy', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  await Promise.all([
+    saved(page, 'deleteShoppingSection'),
+    dialog.getByRole('button', { name: /Remove section/ }).click()
+  ]);
+  await expect(page.locator('.section-head h3')).toHaveText(['Produce', 'Unsorted']);
+  await expect(unsortedSection.locator('.name b')).toHaveText(['Milk', 'Napkins']);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await fits(page)).toBe(true);
+});

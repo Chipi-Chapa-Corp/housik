@@ -1285,3 +1285,123 @@ test('MCP sets and clears custom dish images via set_shopping_item_image', async
     db.close();
   }
 });
+
+test('MCP manages shopping list sections and groups get_shopping_list by store aisle', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
+  );
+  try {
+    const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+    const list = await callJson(client, 'save_shopping_list', { ...chat, name: 'Meals' });
+    const listId = String(list.data?.id);
+    const soup = await callJson(client, 'add_shopping_item', {
+      ...chat,
+      listId,
+      title: 'Soup',
+      emoji: '🍲',
+      kind: 'food',
+      subItems: [
+        { title: 'Carrots', amount: 200, unit: 'g' },
+        { title: 'Cream', amount: 100, unit: 'ml' }
+      ]
+    });
+    assert.equal(soup.isError, false);
+    const picked = await callJson(client, 'set_food_portions', {
+      ...chat,
+      itemId: soup.data?.id,
+      portions: 2
+    });
+    assert.equal(picked.isError, false);
+    const napkins = await callJson(client, 'add_shopping_item', {
+      ...chat,
+      listId,
+      title: 'Napkins',
+      emoji: '🧻',
+      kind: 'other',
+      portions: 1,
+      unit: 'pack'
+    });
+    assert.equal(napkins.isError, false);
+
+    const plain = await callJson(client, 'get_shopping_list', { ...chat });
+    assert.equal(plain.data?.sections, undefined);
+
+    const dairy = await callJson(client, 'save_shopping_section', { ...chat, name: 'Dairy' });
+    const produce = await callJson(client, 'save_shopping_section', { ...chat, name: 'Produce' });
+    const dairyId = String(dairy.data?.id);
+    const produceId = String(produce.data?.id);
+    assert.match(dairyId, /^sc\d+$/);
+
+    const reordered = await callJson(client, 'reorder_shopping_sections', {
+      ...chat,
+      sectionIds: [produceId, dairyId]
+    });
+    assert.deepEqual(
+      (reordered.data?.sections as Array<{ name: string }>).map((s) => s.name),
+      ['Produce', 'Dairy']
+    );
+
+    const assigned = await callJson(client, 'set_shopping_row_sections', {
+      ...chat,
+      assignments: [
+        { name: 'carrots', sectionId: produceId },
+        { name: 'Cream', sectionId: dairyId }
+      ]
+    });
+    assert.equal(assigned.isError, false);
+    assert.equal(assigned.data?.updated, 2);
+
+    const grouped = await callJson(client, 'get_shopping_list', { ...chat });
+    assert.deepEqual(
+      (grouped.data?.rows as Array<{ name: string; section_name?: string }>).map((r) => [
+        r.name,
+        r.section_name ?? null
+      ]),
+      [
+        ['Carrots', 'Produce'],
+        ['Cream', 'Dairy'],
+        ['Napkins', null]
+      ]
+    );
+
+    const onlyDairy = await callJson(client, 'get_shopping_list', {
+      ...chat,
+      sectionId: dairyId
+    });
+    assert.deepEqual(
+      (onlyDairy.data?.rows as Array<{ name: string }>).map((r) => r.name),
+      ['Cream']
+    );
+
+    const onlyUnsorted = await callJson(client, 'get_shopping_list', {
+      ...chat,
+      unsortedOnly: true
+    });
+    assert.deepEqual(
+      (onlyUnsorted.data?.rows as Array<{ name: string }>).map((r) => r.name),
+      ['Napkins']
+    );
+
+    const deleted = await callJson(client, 'delete_shopping_section', {
+      ...chat,
+      sectionId: produceId
+    });
+    assert.equal(deleted.isError, false);
+    const afterDelete = await callJson(client, 'get_shopping_list', {
+      ...chat,
+      unsortedOnly: true
+    });
+    assert.deepEqual(
+      (afterDelete.data?.rows as Array<{ name: string }>).map((r) => r.name),
+      ['Carrots', 'Napkins']
+    );
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});

@@ -7,7 +7,15 @@
   import { FoodPlan } from '#lib/food-plan.svelte.ts';
   import { slidePill } from '#lib/slide-pill.ts';
   import type { ListMode, TripRouteState } from '#lib/trip-url.ts';
-  import type { BringItem, ConsumptionSlot, FoodPick, Member, ShoppingList } from '#lib/types.ts';
+  import type {
+    BringItem,
+    ConsumptionSlot,
+    FoodPick,
+    Member,
+    ShoppingList,
+    ShoppingRowSection,
+    ShoppingSection
+  } from '#lib/types.ts';
 
   let {
     tripId,
@@ -16,6 +24,8 @@
     members,
     currentMemberId,
     shoppingLists,
+    shoppingSections = [],
+    shoppingRowSections = [],
     bringItems,
     consumptionSlots,
     foodPicks,
@@ -30,6 +40,8 @@
     members: Member[];
     currentMemberId: string | null;
     shoppingLists: ShoppingList[];
+    shoppingSections?: ShoppingSection[];
+    shoppingRowSections?: ShoppingRowSection[];
     bringItems: BringItem[];
     consumptionSlots: ConsumptionSlot[];
     foodPicks: FoodPick[];
@@ -45,6 +57,8 @@
     members,
     currentMemberId,
     shoppingLists,
+    shoppingSections,
+    shoppingRowSections,
     consumptionSlots,
     foodPicks
   }));

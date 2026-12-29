@@ -8,6 +8,7 @@ const TABLES = [
   'members',
   'tags',
   'shopping_lists',
+  'shopping_sections',
   'shopping_items',
   'shopping_sub_items',
   'bring_items',

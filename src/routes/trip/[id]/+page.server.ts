@@ -37,6 +37,7 @@ import {
   deleteBringItem,
   deleteShoppingItem,
   deleteShoppingList,
+  deleteShoppingSection,
   parseBringCount,
   parseCrossedState,
   parseItemAmount,
@@ -44,10 +45,13 @@ import {
   parseShoppingSubItems,
   reorderBringItems,
   reorderShoppingLists,
+  reorderShoppingSections,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
+  saveShoppingSection,
   saveShoppingSubItems,
+  setShoppingRowSection,
   toggleBringItem
 } from '#lib/server/lists.ts';
 import {
@@ -528,6 +532,27 @@ export const actions: Actions = {
   reorderShoppingLists: wrap((event, f) => {
     const s = requireSession(event);
     reorderShoppingLists(db, s.trip_id, parseReorderIds(f.get('ids')));
+  }),
+  shoppingSection: wrap((event, f) => {
+    const s = requireSession(event);
+    const sectionId = saveShoppingSection(db, s.trip_id, {
+      id: String(f.get('id') || '') || undefined,
+      name: text(f, 'name', 40)
+    });
+    return { success: true, id: sectionId };
+  }),
+  deleteShoppingSection: wrap((event, f) => {
+    const s = requireSession(event);
+    deleteShoppingSection(db, s.trip_id, text(f, 'id'));
+  }),
+  reorderShoppingSections: wrap((event, f) => {
+    const s = requireSession(event);
+    reorderShoppingSections(db, s.trip_id, parseReorderIds(f.get('ids')));
+  }),
+  shoppingRowSection: wrap((event, f) => {
+    const s = requireSession(event);
+    const sectionId = String(f.get('section_id') || '').trim() || null;
+    setShoppingRowSection(db, s.trip_id, text(f, 'row_key', 200), sectionId);
   }),
   shoppingItem: wrap((event, f) => {
     const s = requireSession(event);

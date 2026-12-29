@@ -33,11 +33,16 @@ import {
   crossOff,
   deleteShoppingItem,
   deleteShoppingList,
+  deleteShoppingSection,
   migrateLists,
+  reorderShoppingSections,
   saveShoppingItem,
   saveShoppingList,
+  saveShoppingSection,
   saveShoppingSubItems,
   setShoppingItemImage,
+  setShoppingRowSection,
+  setShoppingRowSections,
   tripLists,
   updateShoppingItemSpec
 } from '../src/lib/server/lists.ts';
@@ -1117,4 +1122,45 @@ test('food images normalize to transparent WebP, persist on items, and report cl
   });
   setShoppingItemImage(db, 't1', second, 'img-3');
   assert.deepEqual(deleteShoppingList(db, 't1', list), ['img-3']);
+});
+
+test('shopping sections can be created, renamed, reordered, assigned, and deleted', () => {
+  const db = createDb();
+  const produce = saveShoppingSection(db, 't1', { name: 'Produce' });
+  const dairy = saveShoppingSection(db, 't1', { name: 'Dairy' });
+  assert.throws(() => saveShoppingSection(db, 't1', { name: 'produce' }), /already used/);
+
+  saveShoppingSection(db, 't1', { id: dairy, name: 'Dairy & Cheese' });
+  reorderShoppingSections(db, 't1', [dairy, produce]);
+  assert.deepEqual(
+    tripLists(db, 't1').shoppingSections.map((section) => [section.id, section.name]),
+    [
+      [dairy, 'Dairy & Cheese'],
+      [produce, 'Produce']
+    ]
+  );
+
+  setShoppingRowSections(db, 't1', [
+    { name: 'Молоко ', section_id: dairy },
+    { name: 'Картофель', section_id: produce }
+  ]);
+  assert.deepEqual(
+    tripLists(db, 't1').shoppingRowSections.sort((a, b) => a.row_key.localeCompare(b.row_key)),
+    [
+      { row_key: 'картофель', section_id: produce },
+      { row_key: 'молоко', section_id: dairy }
+    ]
+  );
+
+  setShoppingRowSection(db, 't1', 'МОЛОКО', null);
+  assert.deepEqual(tripLists(db, 't1').shoppingRowSections, [
+    { row_key: 'картофель', section_id: produce }
+  ]);
+
+  deleteShoppingSection(db, 't1', produce);
+  assert.deepEqual(tripLists(db, 't1').shoppingRowSections, []);
+  assert.deepEqual(
+    tripLists(db, 't1').shoppingSections.map((section) => section.id),
+    [dairy]
+  );
 });

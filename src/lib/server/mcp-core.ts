@@ -53,13 +53,17 @@ import {
   deleteBringItem,
   deleteShoppingItem,
   deleteShoppingList,
+  deleteShoppingSection,
   parseBringCount,
   parseItemAmount,
   parseShoppingSubItems,
+  reorderShoppingSections,
   saveBringItem,
   saveShoppingItem,
   saveShoppingList,
+  saveShoppingSection,
   saveShoppingSubItems,
+  setShoppingRowSections,
   toggleBringItem,
   tripLists,
   updateShoppingItemSpec,
@@ -629,7 +633,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'get_shopping_list',
     description:
-      'Get what to buy: one row per thing in alphabetical order, what is still to buy first, with the amounts of every dish that uses it added up for the portions people picked. Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
+      'Get what to buy: one row per thing, grouped by store section when sections exist (otherwise alphabetical), what is still to buy first, with the amounts of every dish that uses it added up for the portions people picked. Things are the same when their names are equal apart from capitals. Each row says whether it is open, bought or not needed.',
     inputSchema: schema({
       state: {
         type: 'string',
@@ -637,6 +641,11 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         description: 'Filter by state (default "all").'
       },
       query: { type: 'string', description: 'Case-insensitive part of the name.' },
+      sectionId: { type: 'string', description: 'Filter to rows in one shopping list section.' },
+      unsortedOnly: {
+        type: 'boolean',
+        description: 'When true, return only rows not assigned to any section.'
+      },
       includeUses: {
         type: 'boolean',
         description: 'Include which dishes each thing is for and how much (default false).'
@@ -644,6 +653,74 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       offset: { type: 'integer', description: 'Optional pagination offset.' },
       limit: { type: 'integer', description: 'Optional max rows to return (1-200).' }
     })
+  },
+  {
+    name: 'save_shopping_section',
+    description:
+      'Create or rename a store section (aisle) on the final shopping list, without touching the food planning lists.',
+    inputSchema: schema(
+      {
+        sectionId: {
+          type: 'string',
+          description: 'Existing section ID to rename. Omit to create.'
+        },
+        name: { type: 'string', description: 'Section name (1-40 chars, unique per trip).' }
+      },
+      ['name']
+    )
+  },
+  {
+    name: 'delete_shopping_section',
+    description:
+      'Delete a shopping list section. Items assigned to it stay on the shopping list as unsorted.',
+    inputSchema: schema(
+      {
+        sectionId: { type: 'string', description: 'Shopping section ID to delete.' }
+      },
+      ['sectionId']
+    )
+  },
+  {
+    name: 'reorder_shopping_sections',
+    description: 'Set the store walk order of shopping list sections.',
+    inputSchema: schema(
+      {
+        sectionIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Section IDs in desired order.'
+        }
+      },
+      ['sectionIds']
+    )
+  },
+  {
+    name: 'set_shopping_row_sections',
+    description:
+      'Assign one or more shopping list rows (by name from get_shopping_list) to store sections, or pass sectionId: null to unassign.',
+    inputSchema: schema(
+      {
+        assignments: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                description: 'Row name from get_shopping_list (case-insensitive).'
+              },
+              sectionId: {
+                type: ['string', 'null'],
+                description: 'Target section ID, or null to move back to Unsorted.'
+              }
+            },
+            required: ['name', 'sectionId']
+          },
+          description: 'List of row-to-section assignments.'
+        }
+      },
+      ['assignments']
+    )
   },
   {
     name: 'cross_off_shopping',
@@ -1171,8 +1248,22 @@ function loadTripSnapshot(db: Database.Database, tripId: string) {
   const receipts = db
     .prepare('SELECT * FROM receipts WHERE trip_id=? ORDER BY rowid DESC')
     .all(tripId) as ReceiptRow[];
-  const { shoppingLists, bringItems } = tripLists(db, tripId);
-  return { trip, members, tags, expenses, payments, receipts, shoppingLists, bringItems };
+  const { shoppingLists, shoppingSections, shoppingRowSections, bringItems } = tripLists(
+    db,
+    tripId
+  );
+  return {
+    trip,
+    members,
+    tags,
+    expenses,
+    payments,
+    receipts,
+    shoppingLists,
+    shoppingSections,
+    shoppingRowSections,
+    bringItems
+  };
 }
 
 function assertAllocations(db: Database.Database, tripId: string) {
@@ -2550,24 +2641,66 @@ async function executeTripTool(
       const query = String(rawArgs.query ?? '')
         .trim()
         .toLowerCase();
-      const found = rows
-        .filter(
-          (row) =>
-            (state === 'all' || row.state === SHOPPING_STATES[state]) && row.key.includes(query)
-        )
-        .map((row) => ({
-          ...formatShoppingRow(row, memberNames),
-          ...(rawArgs.includeUses === true
-            ? {
-                uses: row.uses.map((use) => ({
-                  item_id: use.itemId,
-                  title: use.title,
-                  portions: use.portions,
-                  amount: use.amount
-                }))
-              }
-            : {})
-        }));
+      const filterSectionId =
+        typeof rawArgs.sectionId === 'string' && rawArgs.sectionId.trim()
+          ? rawArgs.sectionId.trim()
+          : null;
+      const unsortedOnly = rawArgs.unsortedOnly === true;
+      const sectionIndex = new Map(
+        snapshot.shoppingSections.map((section, index) => [section.id, { section, index }])
+      );
+      const rowSectionByKey = new Map(
+        snapshot.shoppingRowSections.map((entry) => [entry.row_key, entry.section_id])
+      );
+      const ordered = snapshot.shoppingSections.length
+        ? [...rows].sort((a, b) => {
+            const aSec = rowSectionByKey.get(a.key);
+            const bSec = rowSectionByKey.get(b.key);
+            const aOrder = aSec
+              ? (sectionIndex.get(aSec)?.index ?? Number.MAX_SAFE_INTEGER)
+              : Number.MAX_SAFE_INTEGER;
+            const bOrder = bSec
+              ? (sectionIndex.get(bSec)?.index ?? Number.MAX_SAFE_INTEGER)
+              : Number.MAX_SAFE_INTEGER;
+            return aOrder - bOrder;
+          })
+        : rows;
+      const found = ordered
+        .filter((row) => {
+          if (state !== 'all' && row.state !== SHOPPING_STATES[state]) return false;
+          if (!row.key.includes(query)) return false;
+          const assigned = rowSectionByKey.get(row.key) ?? null;
+          if (unsortedOnly && assigned !== null) return false;
+          if (filterSectionId && assigned !== filterSectionId) return false;
+          return true;
+        })
+        .map((row) => {
+          const sectionId = rowSectionByKey.get(row.key) ?? null;
+          const section = sectionId ? sectionIndex.get(sectionId)?.section : undefined;
+          return {
+            ...formatShoppingRow(row, memberNames),
+            ...(section ? { section_id: section.id, section_name: section.name } : {}),
+            ...(rawArgs.includeUses === true
+              ? {
+                  uses: row.uses.map((use) => ({
+                    item_id: use.itemId,
+                    title: use.title,
+                    portions: use.portions,
+                    amount: use.amount
+                  }))
+                }
+              : {})
+          };
+        });
+      const sectionsPayload = snapshot.shoppingSections.length
+        ? {
+            sections: snapshot.shoppingSections.map((section) => ({
+              id: section.id,
+              name: section.name,
+              position: section.position
+            }))
+          }
+        : {};
       return jsonResult(
         paginateToBudget(
           found,
@@ -2576,12 +2709,79 @@ async function executeTripTool(
           (slice, meta) => ({
             trip_id: tripId,
             open_count: rows.filter((row) => row.state === 'open').length,
+            ...sectionsPayload,
             rows: slice,
             ...(meta ?? {})
           }),
-          'Shopping list exceeded size budget. Pass offset/limit, state or query.'
+          'Shopping list exceeded size budget. Pass offset/limit, state, sectionId, unsortedOnly or query.'
         )
       );
+    }
+
+    case 'save_shopping_section': {
+      const sectionId =
+        typeof rawArgs.sectionId === 'string' && rawArgs.sectionId.trim()
+          ? rawArgs.sectionId.trim()
+          : undefined;
+      const name = requireString(rawArgs.name, 'name', 40);
+      const id = saveShoppingSection(db, tripId, { id: sectionId, name });
+      const { shoppingSections } = tripLists(db, tripId);
+      return jsonResult({
+        id,
+        name,
+        sections: shoppingSections.map((section) => ({
+          id: section.id,
+          name: section.name,
+          position: section.position
+        }))
+      });
+    }
+
+    case 'delete_shopping_section': {
+      const sectionId = requireString(rawArgs.sectionId, 'sectionId', 100);
+      deleteShoppingSection(db, tripId, sectionId);
+      const { shoppingSections } = tripLists(db, tripId);
+      return jsonResult({
+        deleted_id: sectionId,
+        sections: shoppingSections.map((section) => ({
+          id: section.id,
+          name: section.name,
+          position: section.position
+        }))
+      });
+    }
+
+    case 'reorder_shopping_sections': {
+      const sectionIds = parseOptionalStringArray(rawArgs.sectionIds, 'sectionIds');
+      if (!sectionIds?.length) throw new Error('sectionIds must be a non-empty array.');
+      reorderShoppingSections(db, tripId, sectionIds);
+      const { shoppingSections } = tripLists(db, tripId);
+      return jsonResult({
+        sections: shoppingSections.map((section) => ({
+          id: section.id,
+          name: section.name,
+          position: section.position
+        }))
+      });
+    }
+
+    case 'set_shopping_row_sections': {
+      if (!Array.isArray(rawArgs.assignments) || !rawArgs.assignments.length)
+        throw new Error('assignments must be a non-empty array.');
+      if (rawArgs.assignments.length > 500)
+        throw new Error('Too many assignments in one call (max 500).');
+      const assignments = rawArgs.assignments.map((entry) => {
+        if (!entry || typeof entry !== 'object') throw new Error('Invalid assignment.');
+        const record = entry as Record<string, unknown>;
+        const name = requireString(record.name, 'name', 200);
+        const sectionId =
+          record.sectionId === null || record.sectionId === undefined || record.sectionId === ''
+            ? null
+            : requireString(record.sectionId, 'sectionId', 100);
+        return { name, section_id: sectionId };
+      });
+      setShoppingRowSections(db, tripId, assignments);
+      return jsonResult({ updated: assignments.length });
     }
 
     case 'cross_off_shopping': {

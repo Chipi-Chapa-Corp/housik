@@ -941,6 +941,8 @@
             members={data.members}
             currentMemberId={data.session.member_id}
             shoppingLists={data.shoppingLists}
+            shoppingSections={data.shoppingSections}
+            shoppingRowSections={data.shoppingRowSections}
             bringItems={data.bringItems}
             consumptionSlots={data.consumptionSlots}
             foodPicks={data.foodPicks}

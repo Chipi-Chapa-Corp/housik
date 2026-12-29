@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, Check, ChevronDown, Search, ThumbsUp, X } from '@lucide/svelte';
+  import { ArrowLeft, Check, ChevronDown, Pencil, Plus, Search, ThumbsUp, X } from '@lucide/svelte';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -8,6 +8,7 @@
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import PortionsOf from '#lib/PortionsOf.svelte';
   import ShoppingHint from '#lib/ShoppingHint.svelte';
+  import ShoppingSectionModal from '#lib/ShoppingSectionModal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
     isPickable,
@@ -32,9 +33,70 @@
   let open = $state('');
   let search = $state('');
   let searchField = $state<HTMLInputElement>();
+  let sectionModal = $state<string | null>(null);
   const rows = $derived(searchRows(plan.rows, search));
+  const searching = $derived(search.trim().length > 0);
+  const hasSections = $derived(plan.sections.length > 0);
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
   const isPicked = (use: ShoppingUse) => isPickable(plan.items.get(use.itemId)?.kind ?? 'other');
+
+  type SectionGroup = {
+    id: string;
+    name: string;
+    editable: boolean;
+    rows: ShoppingRow[];
+    openCount: number;
+  };
+
+  const groups = $derived.by<SectionGroup[]>(() => {
+    if (!hasSections) return [];
+    const bySection = new Map<string, ShoppingRow[]>();
+    const unsorted: ShoppingRow[] = [];
+    for (const row of rows) {
+      const sectionId = plan.sectionOf(row.key);
+      if (sectionId) {
+        const list = bySection.get(sectionId);
+        if (list) list.push(row);
+        else bySection.set(sectionId, [row]);
+      } else {
+        unsorted.push(row);
+      }
+    }
+    const result: SectionGroup[] = [];
+    for (const section of plan.sections) {
+      const items = bySection.get(section.id) ?? [];
+      if (searching && items.length === 0) continue;
+      result.push({
+        id: section.id,
+        name: section.name,
+        editable: true,
+        rows: items,
+        openCount: items.filter((row) => row.state === 'open').length
+      });
+    }
+    if (unsorted.length > 0) {
+      result.push({
+        id: 'unsorted',
+        name: 'Unsorted',
+        editable: false,
+        rows: unsorted,
+        openCount: unsorted.filter((row) => row.state === 'open').length
+      });
+    }
+    return result;
+  });
+
+  const modalItemCount = $derived.by(() => {
+    if (!sectionModal) return 0;
+    return plan.rows.filter((row) => plan.sectionOf(row.key) === sectionModal).length;
+  });
+
+  function jumpToSection(groupId: string) {
+    document.getElementById(`shop-section-${groupId}`)?.scrollIntoView({
+      behavior: prefersReducedMotion.current ? 'auto' : 'smooth',
+      block: 'start'
+    });
+  }
 
   function rowLikes(row: ShoppingRow): string[] {
     const ids = new Set<string>();
@@ -53,6 +115,115 @@
   );
 </script>
 
+{#snippet shoppingLines(list: ShoppingRow[])}
+  <div class="lines">
+    {#each list as row (row.key)}
+      {@const by = plan.member(row.by[0] ?? null)}
+      {@const likes = rowLikes(row)}
+      {@const currentSection = plan.sectionOf(row.key) ?? ''}
+      <div
+        class="line {row.state}"
+        animate:flip={{ duration: prefersReducedMotion.current ? 0 : 260, easing: cubicOut }}
+      >
+        <button
+          type="button"
+          class="tick"
+          aria-pressed={row.state === 'bought'}
+          aria-label={`${row.name}: bought`}
+          onclick={() => plan.crossOff(row, row.state === 'open' ? 'bought' : 'open')}
+        >
+          <i
+            >{#if row.state === 'bought'}<Check
+                size={16}
+                strokeWidth={3}
+              />{:else if row.state === 'skipped'}<X size={16} strokeWidth={3} />{/if}</i
+          >
+        </button>
+        <button
+          type="button"
+          class="about"
+          aria-expanded={open === row.key}
+          onclick={() => (open = open === row.key ? '' : row.key)}
+        >
+          <span class="name"
+            ><b lang={lang(row.name)}>{row.name}</b>{#if row.state === 'skipped'}<small
+                >Not needed</small
+              >{/if}</span
+          >
+          {#if by}<MemberAvatar member={by} />{/if}
+          {#if likes.length}
+            <span
+              class="likes"
+              title={likes.map((id) => plan.nameOf(id)).join(', ')}
+              aria-label={`${likes.length} ${likes.length === 1 ? 'like' : 'likes'}`}
+              ><ThumbsUp size={13} />{likes.length}</span
+            >
+          {/if}
+          <span class="amount">{row.amount}</span><ChevronDown size={15} />
+        </button>
+        {#if row.state === 'open'}
+          <button
+            type="button"
+            class="icon-btn skip"
+            aria-label={`${row.name}: not needed`}
+            title="Not needed"
+            onclick={() => plan.crossOff(row, 'skipped')}><X size={17} /></button
+          >
+        {/if}
+        {#if open === row.key}
+          <div class="uses">
+            {#each row.uses as use (`${use.itemId} ${use.subId}`)}
+              {@const item = plan.items.get(use.itemId)}
+              <div>
+                <i
+                  ><FoodPicture
+                    emoji={item?.emoji ?? ''}
+                    image={item?.image ?? ''}
+                    title={item?.title ?? use.title}
+                  /></i
+                >
+                <span class="what"
+                  ><span lang={lang(use.title)}>{use.title}</span>
+                  <small
+                    >{#if isPicked(use)}<PortionsOf {use} />{:else}{KIND_TITLES.other}{/if}</small
+                  ></span
+                >
+                <b>{use.amount}</b>
+              </div>
+            {/each}
+            {#if row.uses.length > 1 || row.sum !== row.amount}
+              <div class="sum">
+                <span
+                  >{#if row.sum === row.amount}Together{:else if row.uses.length > 1}Together {row.sum},
+                    rounded up{:else}Rounded up{/if}</span
+                >
+                <b>{row.amount}</b>
+              </div>
+            {/if}
+            {#if hasSections}
+              <div class="section-picker">
+                <label for={`row-section-${row.key}`}>Section</label>
+                <select
+                  id={`row-section-${row.key}`}
+                  aria-label={`Section for ${row.name}`}
+                  value={currentSection}
+                  onchange={(event) =>
+                    plan.setRowSection(row.key, event.currentTarget.value || null)}
+                >
+                  <option value="">Unsorted</option>
+                  {#each plan.sections as section (section.id)}
+                    <option value={section.id}>{section.name}</option>
+                  {/each}
+                </select>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
 <div class="shopping">
   <header>
     <button type="button" class="icon-btn" aria-label="Back to Lists" onclick={onBack}
@@ -66,6 +237,9 @@
       onCopy={onCopyUrl}
     />
     <span class="left">{plan.openRows} left</span>
+    <button type="button" class="section-add" onclick={() => (sectionModal = '')}>
+      <Plus size={15} />Section
+    </button>
     {#if plan.rows.length}
       <label class="search-box"
         ><Search size={18} /><input
@@ -107,99 +281,79 @@
     </section>
   {/if}
 
-  {#if rows.length}
-    <div class="lines">
-      {#each rows as row (row.key)}
-        {@const by = plan.member(row.by[0] ?? null)}
-        {@const likes = rowLikes(row)}
-        <div
-          class="line {row.state}"
-          animate:flip={{ duration: prefersReducedMotion.current ? 0 : 260, easing: cubicOut }}
-        >
+  {#if hasSections}
+    {#if !searching && groups.length > 1}
+      <nav class="aisles" aria-label="Shopping sections">
+        {#each groups as group (group.id)}
+          {@const done = group.rows.length > 0 && group.openCount === 0}
           <button
             type="button"
-            class="tick"
-            aria-pressed={row.state === 'bought'}
-            aria-label={`${row.name}: bought`}
-            onclick={() => plan.crossOff(row, row.state === 'open' ? 'bought' : 'open')}
+            class="aisle-pill"
+            class:done
+            onclick={() => jumpToSection(group.id)}
           >
-            <i
-              >{#if row.state === 'bought'}<Check
-                  size={16}
-                  strokeWidth={3}
-                />{:else if row.state === 'skipped'}<X size={16} strokeWidth={3} />{/if}</i
-            >
-          </button>
-          <button
-            type="button"
-            class="about"
-            aria-expanded={open === row.key}
-            onclick={() => (open = open === row.key ? '' : row.key)}
-          >
-            <span class="name"
-              ><b lang={lang(row.name)}>{row.name}</b>{#if row.state === 'skipped'}<small
-                  >Not needed</small
-                >{/if}</span
-            >
-            {#if by}<MemberAvatar member={by} />{/if}
-            {#if likes.length}
-              <span
-                class="likes"
-                title={likes.map((id) => plan.nameOf(id)).join(', ')}
-                aria-label={`${likes.length} ${likes.length === 1 ? 'like' : 'likes'}`}
-                ><ThumbsUp size={13} />{likes.length}</span
-              >
+            <span lang={lang(group.name)}>{group.name}</span>
+            {#if done}
+              <Check size={14} strokeWidth={2.75} />
+            {:else if group.openCount > 0}
+              <span class="aisle-count">{group.openCount}</span>
             {/if}
-            <span class="amount">{row.amount}</span><ChevronDown size={15} />
           </button>
-          {#if row.state === 'open'}
-            <button
-              type="button"
-              class="icon-btn skip"
-              aria-label={`${row.name}: not needed`}
-              title="Not needed"
-              onclick={() => plan.crossOff(row, 'skipped')}><X size={17} /></button
-            >
-          {/if}
-          {#if open === row.key}
-            <div class="uses">
-              {#each row.uses as use (`${use.itemId} ${use.subId}`)}
-                {@const item = plan.items.get(use.itemId)}
-                <div>
-                  <i
-                    ><FoodPicture
-                      emoji={item?.emoji ?? ''}
-                      image={item?.image ?? ''}
-                      title={item?.title ?? use.title}
-                    /></i
-                  >
-                  <span class="what"
-                    ><span lang={lang(use.title)}>{use.title}</span>
-                    <small
-                      >{#if isPicked(use)}<PortionsOf {use} />{:else}{KIND_TITLES.other}{/if}</small
-                    ></span
-                  >
-                  <b>{use.amount}</b>
-                </div>
-              {/each}
-              {#if row.uses.length > 1 || row.sum !== row.amount}
-                <div class="sum">
-                  <span
-                    >{#if row.sum === row.amount}Together{:else if row.uses.length > 1}Together {row.sum},
-                      rounded up{:else}Rounded up{/if}</span
-                  >
-                  <b>{row.amount}</b>
-                </div>
+        {/each}
+      </nav>
+    {/if}
+
+    {#if groups.length}
+      <div class="sections">
+        {#each groups as group (group.id)}
+          {@const done = group.rows.length > 0 && group.openCount === 0}
+          <section class="section-block" id={`shop-section-${group.id}`}>
+            <div class="section-head">
+              <h3 lang={lang(group.name)}>{group.name}</h3>
+              {#if done}
+                <span class="section-done"><Check size={14} strokeWidth={2.75} />Done</span>
+              {:else if group.openCount > 0}
+                <span class="section-count">{group.openCount} left</span>
+              {/if}
+              {#if group.editable}
+                <button
+                  type="button"
+                  class="icon-btn section-edit"
+                  aria-label={`Edit ${group.name}`}
+                  onclick={() => (sectionModal = group.id)}
+                >
+                  <Pencil size={16} />
+                </button>
               {/if}
             </div>
-          {/if}
-        </div>
-      {/each}
-    </div>
+            {#if group.rows.length}
+              {@render shoppingLines(group.rows)}
+            {:else}
+              <p class="section-empty">No items in this section</p>
+            {/if}
+          </section>
+        {/each}
+      </div>
+    {:else}
+      <p class="nothing" role="status">
+        {plan.rows.length ? 'Nothing found' : 'Nothing to buy yet'}
+      </p>
+    {/if}
+  {:else if rows.length}
+    {@render shoppingLines(rows)}
   {:else}
     <p class="nothing" role="status">{plan.rows.length ? 'Nothing found' : 'Nothing to buy yet'}</p>
   {/if}
 </div>
+
+{#if sectionModal !== null}
+  <ShoppingSectionModal
+    {plan}
+    sectionId={sectionModal}
+    itemCount={modalItemCount}
+    onClose={() => (sectionModal = null)}
+  />
+{/if}
 
 <style>
   .shopping {
@@ -231,10 +385,29 @@
   }
 
   .left {
-    margin: 0 8px 0 auto;
+    margin: 0 2px 0 auto;
     font-size: 0.9375rem;
     color: var(--ink-2);
     white-space: nowrap;
+  }
+
+  .section-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .section-add:hover {
+    border-color: var(--ink-3);
   }
 
   /* As wide as the list below it. */
@@ -257,6 +430,106 @@
     flex: none;
     width: 40px;
     height: 40px;
+  }
+
+  .aisles {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 2px 0;
+    scrollbar-width: none;
+  }
+
+  .aisles::-webkit-scrollbar {
+    display: none;
+  }
+
+  .aisle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .aisle-pill:hover {
+    border-color: var(--ink-3);
+  }
+
+  .aisle-pill.done {
+    color: var(--green);
+    border-color: var(--line);
+  }
+
+  .aisle-count {
+    color: var(--ink-2);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sections {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .section-block {
+    scroll-margin-top: 124px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px 8px 6px;
+  }
+
+  .section-head h3 {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .section-count {
+    font-size: 0.875rem;
+    color: var(--ink-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .section-done {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--green);
+    white-space: nowrap;
+  }
+
+  .section-edit {
+    width: 36px;
+    height: 36px;
+    color: var(--ink-2);
+  }
+
+  .section-empty {
+    padding: 16px 18px;
+    border: 1px dashed var(--line);
+    border-radius: 18px;
+    font-size: 0.875rem;
+    color: var(--ink-3);
   }
 
   /* The page stays where it is when a line goes to the bottom. */
@@ -427,6 +700,29 @@
     border-top: 2px solid var(--ink);
   }
 
+  .uses .section-picker {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    padding-top: 8px;
+  }
+
+  .section-picker label {
+    font-size: 0.875rem;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+
+  .section-picker select {
+    width: 100%;
+    min-height: 38px;
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--canvas);
+    color: var(--ink);
+    font-size: 0.9375rem;
+  }
+
   /* The portions go below a name that is too long for one line with them. */
   .what {
     display: flex;
@@ -489,6 +785,10 @@
   @media (min-width: 821px) {
     header {
       top: 76px;
+    }
+
+    .section-block {
+      scroll-margin-top: 196px;
     }
   }
 </style>

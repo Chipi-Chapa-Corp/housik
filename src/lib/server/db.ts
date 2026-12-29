@@ -217,7 +217,10 @@ export function tripData(tripId: string) {
     created: string;
   }[];
   const placePhotos = orderedPlacePhotos(db, tripId);
-  const { shoppingLists, bringItems } = tripLists(db, tripId);
+  const { shoppingLists, shoppingSections, shoppingRowSections, bringItems } = tripLists(
+    db,
+    tripId
+  );
   return {
     trip,
     members,
@@ -227,6 +230,8 @@ export function tripData(tripId: string) {
     receipts,
     placePhotos,
     shoppingLists,
+    shoppingSections,
+    shoppingRowSections,
     bringItems,
     consumptionSlots: tripConsumption(db, tripId),
     foodPicks: tripPicks(db, tripId),

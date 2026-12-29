@@ -600,7 +600,7 @@ export type ShoppingRow = {
 };
 
 /** Names are the same thing to buy when only their capitals differ. */
-const ingredientKey = (name: string) => name.trim().toLowerCase();
+export const ingredientKey = (name: string) => name.trim().toLowerCase();
 
 const searchWords = (text: string) =>
   text.toLowerCase().replaceAll('ё', 'е').split(/\s+/).filter(Boolean);

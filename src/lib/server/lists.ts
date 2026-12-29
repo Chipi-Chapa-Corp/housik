@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   foodImageUrl,
+  ingredientKey,
   isBatchUnit,
   isPickable,
   listKind,
@@ -15,6 +16,8 @@ import type {
   FoodKind,
   ShoppingItem,
   ShoppingList,
+  ShoppingRowSection,
+  ShoppingSection,
   ShoppingSubItem
 } from '#lib/types.ts';
 import { migrateConsumption, pickTotals } from './consumption.ts';
@@ -130,6 +133,19 @@ CREATE TABLE IF NOT EXISTS bring_items (
  quantity TEXT NOT NULL DEFAULT '',
  done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),
  position INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS shopping_sections (
+ id TEXT PRIMARY KEY,
+ trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,
+ position INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(trip_id, name COLLATE NOCASE)
+);
+CREATE TABLE IF NOT EXISTS shopping_row_sections (
+ trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+ row_key TEXT NOT NULL,
+ section_id TEXT NOT NULL REFERENCES shopping_sections(id) ON DELETE CASCADE,
+ PRIMARY KEY(trip_id, row_key)
 );
 `);
 
@@ -357,6 +373,13 @@ function nextShoppingListPosition(db: Database.Database, tripId: string): number
   return (row.pos ?? -1) + 1;
 }
 
+function nextShoppingSectionPosition(db: Database.Database, tripId: string): number {
+  const row = db
+    .prepare('SELECT MAX(position) AS pos FROM shopping_sections WHERE trip_id=?')
+    .get(tripId) as { pos: number | null };
+  return (row.pos ?? -1) + 1;
+}
+
 function nextShoppingItemPosition(db: Database.Database, tripId: string, listId: string): number {
   const row = db
     .prepare('SELECT MAX(position) AS pos FROM shopping_items WHERE trip_id=? AND list_id=?')
@@ -393,11 +416,20 @@ function assertList(db: Database.Database, tripId: string, listId: string) {
     throw new Error('List not found.');
 }
 
+function assertSection(db: Database.Database, tripId: string, sectionId: string) {
+  if (
+    !db.prepare('SELECT 1 FROM shopping_sections WHERE trip_id=? AND id=?').get(tripId, sectionId)
+  )
+    throw new Error('Section not found.');
+}
+
 export function tripLists(
   db: Database.Database,
   tripId: string
 ): {
   shoppingLists: ShoppingList[];
+  shoppingSections: ShoppingSection[];
+  shoppingRowSections: ShoppingRowSection[];
   bringItems: BringItem[];
 } {
   const lists = db
@@ -517,7 +549,17 @@ export function tripLists(
     }[]
   ).map((row) => ({ ...row, done: row.done === 1 }));
 
-  return { shoppingLists, bringItems };
+  const shoppingSections = db
+    .prepare(
+      'SELECT id,trip_id,name,position FROM shopping_sections WHERE trip_id=? ORDER BY position ASC, rowid ASC'
+    )
+    .all(tripId) as ShoppingSection[];
+
+  const shoppingRowSections = db
+    .prepare('SELECT row_key,section_id FROM shopping_row_sections WHERE trip_id=?')
+    .all(tripId) as ShoppingRowSection[];
+
+  return { shoppingLists, shoppingSections, shoppingRowSections, bringItems };
 }
 
 export function saveShoppingList(
@@ -547,7 +589,7 @@ export function saveShoppingList(
 
 export function reorderTripRows(
   db: Database.Database,
-  table: 'shopping_lists' | 'notes',
+  table: 'shopping_lists' | 'shopping_sections' | 'notes',
   tripId: string,
   currentIds: string[],
   requestedIds: string[]
@@ -571,6 +613,89 @@ export function reorderShoppingLists(db: Database.Database, tripId: string, list
     current.map((list) => list.id),
     listIds
   );
+}
+
+export function saveShoppingSection(
+  db: Database.Database,
+  tripId: string,
+  input: { id?: string; name: string }
+): string {
+  const name = input.name.trim().slice(0, 40);
+  if (!name) throw new Error('Section name is required.');
+  const sectionId = input.id || randomUUID();
+  const duplicate = db
+    .prepare('SELECT id FROM shopping_sections WHERE trip_id=? AND name=? COLLATE NOCASE AND id!=?')
+    .get(tripId, name, sectionId);
+  if (duplicate) throw new Error('Section name is already used.');
+  if (input.id) {
+    const result = db
+      .prepare('UPDATE shopping_sections SET name=? WHERE id=? AND trip_id=?')
+      .run(name, input.id, tripId);
+    if (!result.changes) throw new Error('Section not found.');
+  } else {
+    db.prepare('INSERT INTO shopping_sections(id,trip_id,name,position) VALUES(?,?,?,?)').run(
+      sectionId,
+      tripId,
+      name,
+      nextShoppingSectionPosition(db, tripId)
+    );
+  }
+  return sectionId;
+}
+
+export function deleteShoppingSection(db: Database.Database, tripId: string, sectionId: string) {
+  const result = db
+    .prepare('DELETE FROM shopping_sections WHERE id=? AND trip_id=?')
+    .run(sectionId, tripId);
+  if (!result.changes) throw new Error('Section not found.');
+}
+
+export function reorderShoppingSections(
+  db: Database.Database,
+  tripId: string,
+  sectionIds: string[]
+) {
+  const current = db
+    .prepare('SELECT id FROM shopping_sections WHERE trip_id=? ORDER BY position ASC, rowid ASC')
+    .all(tripId) as { id: string }[];
+  reorderTripRows(
+    db,
+    'shopping_sections',
+    tripId,
+    current.map((section) => section.id),
+    sectionIds
+  );
+}
+
+export function setShoppingRowSection(
+  db: Database.Database,
+  tripId: string,
+  rowKey: string,
+  sectionId: string | null
+) {
+  const key = ingredientKey(rowKey);
+  if (!key) throw new Error('Item name is required.');
+  if (sectionId === null) {
+    db.prepare('DELETE FROM shopping_row_sections WHERE trip_id=? AND row_key=?').run(tripId, key);
+    return;
+  }
+  assertSection(db, tripId, sectionId);
+  db.prepare(
+    `INSERT INTO shopping_row_sections(trip_id,row_key,section_id) VALUES(?,?,?)
+     ON CONFLICT(trip_id,row_key) DO UPDATE SET section_id=excluded.section_id`
+  ).run(tripId, key, sectionId);
+}
+
+export function setShoppingRowSections(
+  db: Database.Database,
+  tripId: string,
+  assignments: { name: string; section_id: string | null }[]
+) {
+  db.transaction(() => {
+    for (const assignment of assignments) {
+      setShoppingRowSection(db, tripId, assignment.name, assignment.section_id);
+    }
+  })();
 }
 
 export function deleteShoppingList(
