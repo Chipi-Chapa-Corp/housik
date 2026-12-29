@@ -270,7 +270,7 @@
 
   {#if plan.error}<p class="form-error" role="alert">{plan.error}</p>{/if}
 
-  {#if batches.length}
+  {#if batches.length && !plan.locked}
     <section class="batches">
       <p>How many portions does one of these make?</p>
       <div>

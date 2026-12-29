@@ -51,7 +51,9 @@ export const load: PageServerLoad = (event) => {
         return {
           ...trip,
           net,
-          foodToPick: waitsForPick(myMember?.id, data.shoppingLists, data.foodPicks),
+          foodToPick:
+            !data.trip.food_locked &&
+            waitsForPick(myMember?.id, data.shoppingLists, data.foodPicks),
           members: data.members.slice(0, 6)
         };
       })

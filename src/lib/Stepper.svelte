@@ -7,6 +7,7 @@
     label,
     min = 0,
     boxed = false,
+    disabled = false,
     onChange
   }: {
     value: number;
@@ -16,6 +17,7 @@
     min?: number;
     /** Looks like a field, for amounts that are typed more often than counted. */
     boxed?: boolean;
+    disabled?: boolean;
     onChange: (value: number) => void;
   } = $props();
 
@@ -34,12 +36,13 @@
   <button
     type="button"
     aria-label={`${label}: one less`}
-    disabled={value <= min}
+    disabled={disabled || value <= min}
     onclick={() => onChange(Math.max(min, Math.ceil(value) - 1))}><Minus size={17} /></button
   >
   <input
     value={shown}
     class:boxed
+    {disabled}
     inputmode="decimal"
     autocomplete="off"
     aria-label={`${label}: how many`}
@@ -53,7 +56,7 @@
   <button
     type="button"
     aria-label={`${label}: one more`}
-    disabled={value >= MAX_PORTIONS}
+    disabled={disabled || value >= MAX_PORTIONS}
     onclick={() => onChange(Math.min(MAX_PORTIONS, Math.floor(value) + 1))}
     ><Plus size={17} /></button
   >

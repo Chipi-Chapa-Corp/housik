@@ -3,6 +3,7 @@
   import { tick, untrack } from 'svelte';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
+  import FoodPicture from '#lib/FoodPicture.svelte';
   import FoodPlate from '#lib/FoodPlate.svelte';
   import ItemOptions from '#lib/ItemOptions.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
@@ -157,6 +158,7 @@
     unit={item.unit}
     names={plan.names}
     label="Unit"
+    disabled={plan.locked}
     onChange={(unit) => plan.saveItem(itemId, { unit })}
   />
 {/snippet}
@@ -170,19 +172,26 @@
   {/snippet}
 
   <div class="top">
-    <EmojiButton
-      emoji={item.emoji}
-      image={item.image}
-      name={item.title}
-      uploading={uploadingImage}
-      onChange={(emoji) => plan.saveItem(itemId, { emoji })}
-      onUploadImage={uploadImage}
-      onRemoveImage={removeImage}
-    />
+    {#if plan.locked}
+      <span class="pic-static">
+        <FoodPicture emoji={item.emoji} image={item.image} title={item.title} />
+      </span>
+    {:else}
+      <EmojiButton
+        emoji={item.emoji}
+        image={item.image}
+        name={item.title}
+        uploading={uploadingImage}
+        onChange={(emoji) => plan.saveItem(itemId, { emoji })}
+        onUploadImage={uploadImage}
+        onRemoveImage={removeImage}
+      />
+    {/if}
     <label class="name"
       >Name<input
         value={item.title}
         maxlength="100"
+        disabled={plan.locked}
         onchange={(event) => {
           const title = event.currentTarget.value.trim();
           if (title) plan.saveItem(itemId, { title });
@@ -201,6 +210,7 @@
     <label
       >Owner<select
         value={item.owner_id ?? ''}
+        disabled={plan.locked}
         onchange={(event) => plan.saveItem(itemId, { owner_id: event.currentTarget.value || null })}
       >
         <option value="">No one</option>
@@ -217,6 +227,7 @@
       kind={item.kind}
       inTable={item.in_table}
       countAsMeal={item.count_as_meal}
+      disabled={plan.locked}
       onChange={(patch) => plan.saveItem(itemId, patch)}
     />
   </div>
@@ -229,6 +240,7 @@
           <button
             type="button"
             aria-pressed={plate === size}
+            disabled={plan.locked}
             onclick={() => plan.saveItem(itemId, { plate: tapPlate(item, size) })}
             ><FoodPlate {size} /><b>{title}</b><span
               >{weight ? `${weight} ${grams}` : 'hard to say'}</span
@@ -251,11 +263,15 @@
           <div class="person" class:none={!portions}>
             <MemberAvatar {member} />
             <span>{plan.nameOf(member.id)}</span>
-            <Stepper
-              label={plan.nameOf(member.id)}
-              value={portions}
-              onChange={(value) => plan.setPick(member.id, item.id, value)}
-            />
+            {#if plan.locked}
+              <span class="locked-count">{formatCount(portions)}</span>
+            {:else}
+              <Stepper
+                label={plan.nameOf(member.id)}
+                value={portions}
+                onChange={(value) => plan.setPick(member.id, item.id, value)}
+              />
+            {/if}
           </div>
         {/each}
       </section>
@@ -269,6 +285,7 @@
               type="button"
               aria-pressed={wants}
               aria-label={plan.nameOf(member.id)}
+              disabled={plan.locked}
               onclick={() => plan.setPick(member.id, item.id, wants ? 0 : 1)}
               ><MemberAvatar {member} /><span>{plan.nameOf(member.id)}</span></button
             >
@@ -287,6 +304,7 @@
               value={roundPortions(item.portions * item.portion_size)}
               min={1}
               boxed
+              disabled={plan.locked}
               onChange={(value) => plan.saveItem(itemId, { portions: value, portion_size: 1 })}
             />
           {/if}
@@ -295,128 +313,152 @@
       </section>
     {/if}
 
-    <section aria-label="Ingredients" bind:this={list}>
-      {#if item.batch}
-        <div class="batch">
-          <p>How many portions does 1 {item.unit} make?</p>
-          <div>
-            <Stepper
-              label="Portions"
-              value={batchPortions}
-              min={1}
-              onChange={(value) => (batchPortions = value)}
-            />
-            <button
-              type="button"
-              class="btn primary compact"
-              onclick={() => plan.saveItem(itemId, { serves: batchPortions })}>Save</button
-            >
+    {#if ingredients.length || showsPortion || notes.length || !plan.locked}
+      <section aria-label="Ingredients" bind:this={list}>
+        {#if item.batch && !plan.locked}
+          <div class="batch">
+            <p>How many portions does 1 {item.unit} make?</p>
+            <div>
+              <Stepper
+                label="Portions"
+                value={batchPortions}
+                min={1}
+                onChange={(value) => (batchPortions = value)}
+              />
+              <button
+                type="button"
+                class="btn primary compact"
+                onclick={() => plan.saveItem(itemId, { serves: batchPortions })}>Save</button
+              >
+            </div>
           </div>
-        </div>
-      {/if}
-      <div class="heading">
-        <h3>Ingredients</h3>
-        {#if pickable && ingredients.length && !item.batch}
-          <span class="serves"
-            >for
-            <Stepper
-              label="Ingredients for portions"
-              value={item.serves}
-              min={1}
-              onChange={(value) => plan.saveItem(itemId, { serves: value })}
-            />{item.serves === 1 ? 'portion' : 'portions'}</span
-          >
         {/if}
-      </div>
-      {#each ingredients as ingredient, index (ingredient.id)}
-        <div class="ingredient" class:vague={isVagueUnit(ingredient.unit)}>
-          <input
-            bind:value={ingredient.title}
-            aria-label="Ingredient"
-            title={ingredient.title}
-            maxlength="100"
-            onchange={saveIngredients}
-          />
-          {#if !isVagueUnit(ingredient.unit)}
+        {#if ingredients.length || !plan.locked}
+          <div class="heading">
+            <h3>Ingredients</h3>
+            {#if pickable && ingredients.length && !item.batch}
+              <span class="serves"
+                >for
+                {#if plan.locked}
+                  <b>{formatCount(item.serves)}</b>
+                {:else}
+                  <Stepper
+                    label="Ingredients for portions"
+                    value={item.serves}
+                    min={1}
+                    onChange={(value) => plan.saveItem(itemId, { serves: value })}
+                  />
+                {/if}
+                {item.serves === 1 ? 'portion' : 'portions'}</span
+              >
+            {/if}
+          </div>
+        {/if}
+        {#each ingredients as ingredient, index (ingredient.id)}
+          <div
+            class="ingredient"
+            class:vague={isVagueUnit(ingredient.unit)}
+            class:locked={plan.locked}
+          >
             <input
-              class="amount"
-              bind:value={ingredient.amount}
-              inputmode="decimal"
-              placeholder="1"
-              aria-label={`${ingredient.title}: amount`}
+              bind:value={ingredient.title}
+              aria-label="Ingredient"
+              title={ingredient.title}
+              maxlength="100"
+              disabled={plan.locked}
               onchange={saveIngredients}
             />
-          {/if}
-          <UnitSelect
-            unit={ingredient.unit}
-            names={plan.names}
-            label={`${ingredient.title}: unit`}
-            onChange={(unit) => {
-              ingredient.unit = unit;
-              saveIngredients();
-            }}
-          />
-          <button
-            type="button"
-            class="icon-btn sm danger"
-            aria-label={`Remove ${ingredient.title}`}
-            onclick={() => {
-              ingredients.splice(index, 1);
-              saveIngredients();
-            }}><X size={16} /></button
-          >
-        </div>
-      {/each}
-      <button type="button" class="text-btn" onclick={addIngredient}
-        ><Plus size={16} />Add ingredient</button
-      >
-      {#if showsPortion}
-        <div class="one">
-          <h3>{hasPlate(item) ? 'To buy per portion' : 'One portion'}</h3>
-          <div class="ingredient" class:vague={isVagueUnit(item.unit)}>
-            {#if !isVagueUnit(item.unit)}
+            {#if !isVagueUnit(ingredient.unit)}
               <input
                 class="amount"
-                value={formatCount(item.portion_size)}
+                bind:value={ingredient.amount}
                 inputmode="decimal"
-                aria-label="Amount"
-                onchange={(event) => {
-                  const amount = amountFrom(event.currentTarget.value, item.portion_size);
-                  event.currentTarget.value = formatCount(amount);
-                  plan.saveItem(itemId, { portion_size: amount });
-                }}
+                placeholder="1"
+                aria-label={`${ingredient.title}: amount`}
+                disabled={plan.locked}
+                onchange={saveIngredients}
               />
             {/if}
-            {@render unitMenu()}
+            <UnitSelect
+              unit={ingredient.unit}
+              names={plan.names}
+              label={`${ingredient.title}: unit`}
+              disabled={plan.locked}
+              onChange={(unit) => {
+                ingredient.unit = unit;
+                saveIngredients();
+              }}
+            />
+            {#if !plan.locked}
+              <button
+                type="button"
+                class="icon-btn sm danger"
+                aria-label={`Remove ${ingredient.title}`}
+                onclick={() => {
+                  ingredients.splice(index, 1);
+                  saveIngredients();
+                }}><X size={16} /></button
+              >
+            {/if}
           </div>
-        </div>
-      {/if}
-      {#each notes as entry (entry.id)}
-        <label class="note"
-          >{entry.where}<input
-            value={entry.note}
-            maxlength="120"
-            onchange={(event) => plan.saveNote(entry.id, event.currentTarget.value.trim())}
-          /></label
-        >
-      {/each}
-    </section>
+        {/each}
+        {#if !plan.locked}
+          <button type="button" class="text-btn" onclick={addIngredient}
+            ><Plus size={16} />Add ingredient</button
+          >
+        {/if}
+        {#if showsPortion}
+          <div class="one">
+            <h3>{hasPlate(item) ? 'To buy per portion' : 'One portion'}</h3>
+            <div class="ingredient" class:vague={isVagueUnit(item.unit)}>
+              {#if !isVagueUnit(item.unit)}
+                <input
+                  class="amount"
+                  value={formatCount(item.portion_size)}
+                  inputmode="decimal"
+                  aria-label="Amount"
+                  disabled={plan.locked}
+                  onchange={(event) => {
+                    const amount = amountFrom(event.currentTarget.value, item.portion_size);
+                    event.currentTarget.value = formatCount(amount);
+                    plan.saveItem(itemId, { portion_size: amount });
+                  }}
+                />
+              {/if}
+              {@render unitMenu()}
+            </div>
+          </div>
+        {/if}
+        {#each notes as entry (entry.id)}
+          <label class="note"
+            >{entry.where}<input
+              value={entry.note}
+              maxlength="120"
+              disabled={plan.locked}
+              onchange={(event) => plan.saveNote(entry.id, event.currentTarget.value.trim())}
+            /></label
+          >
+        {/each}
+      </section>
+    {/if}
   </div>
 
   {#if plan.error}<p class="form-error" role="alert">{plan.error}</p>{/if}
   <div class="actions">
-    <button
-      type="button"
-      class="text-btn danger"
-      onclick={() => {
-        if (!confirming) {
-          confirming = true;
-          return;
-        }
-        onClose();
-        plan.removeItem(itemId);
-      }}>{confirming ? 'Remove for everyone?' : 'Remove'}</button
-    >
+    {#if !plan.locked}
+      <button
+        type="button"
+        class="text-btn danger"
+        onclick={() => {
+          if (!confirming) {
+            confirming = true;
+            return;
+          }
+          onClose();
+          plan.removeItem(itemId);
+        }}>{confirming ? 'Remove for everyone?' : 'Remove'}</button
+      >
+    {/if}
     <button type="button" class="btn primary" onclick={onClose}>Done</button>
   </div>
 </Modal>
@@ -425,6 +467,17 @@
   .total {
     font-size: 0.9375rem;
     color: var(--ink-3);
+  }
+
+  .pic-static {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    background: var(--surface-sub);
+    font-size: 2.125rem;
+    line-height: 1;
   }
 
   .top {
@@ -473,6 +526,16 @@
   .plates button[aria-pressed='true'] {
     background: color-mix(in srgb, var(--link) 12%, var(--surface));
     box-shadow: inset 0 0 0 2px var(--link);
+  }
+
+  .plates button:disabled,
+  .wants button:disabled {
+    cursor: default;
+  }
+
+  .plates button[aria-pressed='true']:disabled,
+  .wants button[aria-pressed='true']:disabled {
+    opacity: 1;
   }
 
   .plates button:last-child {
@@ -524,8 +587,22 @@
     white-space: nowrap;
   }
 
-  .person > :global(.stepper) {
+  .person > :global(.stepper),
+  .locked-count {
     margin-left: auto;
+  }
+
+  .locked-count {
+    width: 124px;
+    text-align: center;
+    font-size: 1.0625rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .none .locked-count {
+    font-weight: 500;
+    color: var(--ink-3);
   }
 
   .none > span:nth-of-type(2) {
@@ -600,6 +677,14 @@
     grid-template-columns: minmax(0, 1fr) 170px auto;
   }
 
+  .ingredient.locked {
+    grid-template-columns: minmax(0, 1fr) 72px 92px;
+  }
+
+  .ingredient.vague.locked {
+    grid-template-columns: minmax(0, 1fr) 170px;
+  }
+
   .ingredient input {
     padding: 8px 11px;
   }
@@ -662,6 +747,10 @@
     margin-top: 22px;
   }
 
+  .actions .btn {
+    margin-left: auto;
+  }
+
   @media (min-width: 821px) {
     .plates > div {
       grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -678,7 +767,8 @@
       margin-top: 4px;
     }
 
-    .count {
+    .count,
+    .locked-count {
       width: 112px;
     }
 

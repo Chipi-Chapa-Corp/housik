@@ -60,6 +60,7 @@ import {
   parseSlotDay,
   placeFood,
   setAnytimePortions,
+  setFoodLocked,
   setFoodPick,
   setMeal,
   setMealPortions,
@@ -667,6 +668,11 @@ export const actions: Actions = {
       meal: parseMeal(f.get('meal')),
       on: f.get('on') === 'true'
     });
+  }),
+  setFoodLock: wrap((event, f) => {
+    const s = requireSession(event);
+    const locked = setFoodLocked(db, s.trip_id, f.get('locked') === 'true');
+    return { success: true, locked };
   }),
   crossOff: wrap((event, f) => {
     const s = requireSession(event);

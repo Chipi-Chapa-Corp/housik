@@ -1405,3 +1405,110 @@ test('MCP manages shopping list sections and groups get_shopping_list by store a
     db.close();
   }
 });
+
+test('MCP set_food_lock freezes food additions/removals while allowing moves and shopping', async () => {
+  const db = createTestDb();
+  const { deps } = createDeps(db);
+  const httpServer = await startHousikMcpHttpServer(deps, { host: '127.0.0.1', port: 0 });
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${httpServer.port}/mcp`))
+  );
+  const chat = { telegramUserId: 100, allowedTripIds: ['trip-alp'] };
+  const errText = (res: Awaited<ReturnType<typeof callJson>>) =>
+    res.content.map((entry) => entry.text ?? '').join('\n');
+  try {
+    const listRes = await callJson(client, 'save_shopping_list', { ...chat, name: 'Mains' });
+    const list2Res = await callJson(client, 'save_shopping_list', { ...chat, name: 'Sides' });
+    const listId = String(listRes.data?.id);
+    const list2Id = String(list2Res.data?.id);
+    const itemRes = await callJson(client, 'add_shopping_item', {
+      ...chat,
+      listId,
+      title: 'Soup',
+      emoji: '🍲',
+      kind: 'food'
+    });
+    const itemId = String(itemRes.data?.id);
+    await callJson(client, 'set_food_portions', { ...chat, itemId, portions: 2 });
+
+    const locked = await callJson(client, 'set_food_lock', { ...chat, locked: true });
+    assert.equal(locked.isError, false);
+    assert.equal(locked.data?.food_locked, true);
+
+    const plan = await callJson(client, 'get_food_plan', { ...chat });
+    assert.equal(plan.data?.food_locked, true);
+
+    // Blocked while locked
+    const addBlocked = await callJson(client, 'add_shopping_item', {
+      ...chat,
+      listId,
+      title: 'Salad',
+      emoji: '🥗',
+      kind: 'food'
+    });
+    assert.equal(addBlocked.isError, true);
+    assert.match(errText(addBlocked), /Food is locked/);
+
+    const pickBlocked = await callJson(client, 'set_food_portions', {
+      ...chat,
+      itemId,
+      portions: 3
+    });
+    assert.equal(pickBlocked.isError, true);
+    assert.match(errText(pickBlocked), /Food is locked/);
+
+    const delBlocked = await callJson(client, 'delete_shopping_item', { ...chat, itemId });
+    assert.equal(delBlocked.isError, true);
+    assert.match(errText(delBlocked), /Food is locked/);
+
+    const pickMoreBlocked = await callJson(client, 'place_food', {
+      ...chat,
+      itemId,
+      toDay: '2026-12-11',
+      toMeal: 'lunch',
+      portions: 3,
+      pickMore: true
+    });
+    assert.equal(pickMoreBlocked.isError, true);
+    assert.match(errText(pickMoreBlocked), /Food is locked/);
+
+    // Moving existing portions and moving item to another list still work
+    const movedMeal = await callJson(client, 'place_food', {
+      ...chat,
+      itemId,
+      toDay: '2026-12-11',
+      toMeal: 'lunch',
+      portions: 1
+    });
+    assert.equal(movedMeal.isError, false);
+
+    const movedList = await callJson(client, 'save_shopping_item', {
+      ...chat,
+      itemId,
+      listId: list2Id
+    });
+    assert.equal(movedList.isError, false);
+    assert.equal(movedList.data?.list_id, list2Id);
+
+    const crossed = await callJson(client, 'cross_off_shopping', {
+      ...chat,
+      names: ['Soup'],
+      state: 'bought'
+    });
+    assert.equal(crossed.isError, false);
+
+    const unlocked = await callJson(client, 'set_food_lock', { ...chat, locked: false });
+    assert.equal(unlocked.data?.food_locked, false);
+    const pickAgain = await callJson(client, 'set_food_portions', {
+      ...chat,
+      itemId,
+      portions: 3
+    });
+    assert.equal(pickAgain.isError, false);
+  } finally {
+    await client.close();
+    await httpServer.close();
+    db.close();
+  }
+});

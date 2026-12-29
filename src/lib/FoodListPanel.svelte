@@ -58,7 +58,7 @@
     />
     {#if plan.error}<p class="form-error" role="alert">{plan.error}</p>{/if}
     <div class="actions">
-      {#if list}
+      {#if list && !plan.locked}
         <button
           type="button"
           class="text-btn danger"

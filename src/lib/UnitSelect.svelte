@@ -6,12 +6,14 @@
     unit,
     names,
     label,
+    disabled = false,
     onChange
   }: {
     /** Shown exactly as someone wrote it, whether or not the menu has it. */
     unit: string;
     names: string;
     label: string;
+    disabled?: boolean;
     onChange: (unit: string) => void;
   } = $props();
 
@@ -55,7 +57,7 @@
     }}
   />
 {:else}
-  <select value={unit} aria-label={label} title={unit} onchange={choose}>
+  <select value={unit} aria-label={label} title={unit} {disabled} onchange={choose}>
     {#each choices as choice (choice)}<option value={choice}>{choice || '–'}</option>{/each}
     <option value={OTHER}>Other…</option>
   </select>

@@ -57,6 +57,10 @@
     if (look && !looked) look = null;
   });
 
+  $effect(() => {
+    if (plan.locked && (panel?.kind === 'add' || panel?.kind === 'meal')) panel = null;
+  });
+
   const openItem = $derived(plan.items.get(route.item) ?? null);
 
   function showItem(itemId: string) {
@@ -99,11 +103,13 @@
     const waits = look ? !picking.has(look) : picking.size === 0;
     const title = !waits
       ? `${name ? `${name} picked ` : ''}${formatCount(count)} meal ${count === 1 ? 'portion' : 'portions'}${name ? '' : ' picked'}`
-      : look === plan.me
-        ? 'Pick your food'
-        : look
-          ? `${name} hasn't picked yet`
-          : 'Nobody has picked yet';
+      : plan.locked
+        ? `${name ? `${name}: ` : ''}0 meal portions`
+        : look === plan.me
+          ? 'Pick your food'
+          : look
+            ? `${name} hasn't picked yet`
+            : 'Nobody has picked yet';
     const portions = look
       ? plan.food.find((food) => food.memberId === look)?.portions
       : plan.totals;
@@ -394,7 +400,8 @@
           <div class="tiles">
             {#each list.items as item (item.id)}
               {@const info = tile(item)}
-              <div class="cell" class:has-step={info.pickable && Boolean(wisher)}>
+              {@const lockedLikes = plan.locked && !info.pickable ? info.wantedBy.size : 0}
+              <div class="cell" class:has-step={info.pickable && Boolean(wisher) && !plan.locked}>
                 <button
                   type="button"
                   class="tile"
@@ -414,7 +421,7 @@
                   <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
                     >{item.title}</b
                   >
-                  {#if info.owner || info.votes || info.amount}
+                  {#if info.owner || info.votes || lockedLikes || info.amount}
                     <span class="foot">
                       {#if info.owner}
                         <span
@@ -434,11 +441,18 @@
                           ><Users size={15} />{info.votes}</span
                         >
                       {/if}
+                      {#if lockedLikes}
+                        <span
+                          class="votes"
+                          title={[...info.wantedBy].map((id) => plan.nameOf(id)).join(', ')}
+                          ><ThumbsUp size={14} />{lockedLikes}</span
+                        >
+                      {/if}
                       {#if info.amount}<span class="votes">{info.amount}</span>{/if}
                     </span>
                   {/if}
                 </button>
-                {#if info.pickable && wisher}
+                {#if !plan.locked && info.pickable && wisher}
                   <div class="pick-ctrl" class:active={info.mine > 0}>
                     {#if info.mine > 0}
                       <button
@@ -464,7 +478,7 @@
                       >
                     {/if}
                   </div>
-                {:else if !info.pickable && wisher}
+                {:else if !plan.locked && !info.pickable && wisher}
                   {@const wants = info.wantedBy.has(wisher)}
                   <button
                     type="button"
@@ -478,24 +492,28 @@
                 {/if}
               </div>
             {/each}
-            <button
-              type="button"
-              class="tile new"
-              aria-label={`Add to ${list.name}`}
-              onclick={() => (panel = { kind: 'add', listId: list.id, spot: null })}
-              ><Plus size={24} /></button
-            >
+            {#if !plan.locked}
+              <button
+                type="button"
+                class="tile new"
+                aria-label={`Add to ${list.name}`}
+                onclick={() => (panel = { kind: 'add', listId: list.id, spot: null })}
+                ><Plus size={24} /></button
+              >
+            {/if}
           </div>
         </section>
       {/each}
     </div>
   {/if}
 
-  <button
-    type="button"
-    class="btn primary new-list"
-    onclick={() => (panel = { kind: 'list', listId: '' })}><Plus size={16} />New list</button
-  >
+  {#if !plan.locked}
+    <button
+      type="button"
+      class="btn primary new-list"
+      onclick={() => (panel = { kind: 'list', listId: '' })}><Plus size={16} />New list</button
+    >
+  {/if}
 {/if}
 
 <FoodDay {plan} day={panel?.kind === 'day' ? panel.day : null} onClose={() => (panel = null)} />

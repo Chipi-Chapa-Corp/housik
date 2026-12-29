@@ -20,7 +20,7 @@ import type {
   ShoppingSection,
   ShoppingSubItem
 } from '#lib/types.ts';
-import { migrateConsumption, pickTotals } from './consumption.ts';
+import { assertFoodUnlocked, isFoodLocked, migrateConsumption, pickTotals } from './consumption.ts';
 
 export type ShoppingSubItemInput = {
   id?: string;
@@ -567,6 +567,7 @@ export function saveShoppingList(
   tripId: string,
   input: { id?: string; name: string }
 ): string {
+  if (!input.id) assertFoodUnlocked(db, tripId);
   const listId = input.id || randomUUID();
   const duplicate = db
     .prepare('SELECT id FROM shopping_lists WHERE trip_id=? AND name=? COLLATE NOCASE AND id!=?')
@@ -703,6 +704,7 @@ export function deleteShoppingList(
   tripId: string,
   listId: string
 ): string[] {
+  assertFoodUnlocked(db, tripId);
   const images = (
     db
       .prepare("SELECT image FROM shopping_items WHERE trip_id=? AND list_id=? AND image!=''")
@@ -757,15 +759,22 @@ export function saveShoppingItem(
     const itemId = input.id;
     const existing = db
       .prepare(
-        'SELECT list_id,portions,portion_size,owner_id,kind FROM shopping_items WHERE id=? AND trip_id=?'
+        'SELECT list_id,title,unit,portions,portion_size,owner_id,kind,in_table,count_as_meal,emoji,plate,serves FROM shopping_items WHERE id=? AND trip_id=?'
       )
       .get(itemId, tripId) as
       | {
           list_id: string;
+          title: string;
+          unit: string;
           portions: number;
           portion_size: number;
           owner_id: string | null;
           kind: FoodKind;
+          in_table: number;
+          count_as_meal: number;
+          emoji: string;
+          plate: string;
+          serves: number | null;
         }
       | undefined;
     if (!existing) throw new Error('Item not found.');
@@ -786,6 +795,24 @@ export function saveShoppingItem(
             : 1;
     const amount = roundAmount(portions * portionSize);
     const ownerId = input.owner_id === undefined ? existing.owner_id : input.owner_id;
+    if (isFoodLocked(db, tripId)) {
+      const existingPortionSize =
+        existing.portion_size > 0 ? roundAmount(existing.portion_size) : 1;
+      const existingPortions = existing.portions > 0 ? roundAmount(existing.portions) : 0;
+      const changed =
+        input.title !== existing.title ||
+        unit !== existing.unit ||
+        roundAmount(portionSize) !== existingPortionSize ||
+        (!isPickable(existing.kind) && roundAmount(portions) !== existingPortions) ||
+        ownerId !== existing.owner_id ||
+        (look.kind !== undefined && look.kind !== existing.kind) ||
+        (look.in_table !== undefined && look.in_table !== existing.in_table) ||
+        (look.count_as_meal !== undefined && look.count_as_meal !== existing.count_as_meal) ||
+        (look.emoji !== undefined && look.emoji !== existing.emoji) ||
+        (look.plate !== undefined && look.plate !== existing.plate) ||
+        (look.serves !== undefined && look.serves !== (existing.serves ?? 1));
+      if (changed) throw new Error('Food is locked.');
+    }
     if (ownerId !== null) assertMember(db, tripId, ownerId);
     db.transaction(() => {
       const movedList = existing.list_id !== input.list_id;
@@ -817,6 +844,7 @@ export function saveShoppingItem(
     })();
     return itemId;
   }
+  assertFoodUnlocked(db, tripId);
   const portionSize = input.portion_size !== undefined ? parseItemAmount(input.portion_size) : 1;
   if (!look.kind) throw new Error('Choose what it is.');
   const portions = isPickable(look.kind)
@@ -875,6 +903,7 @@ export function updateShoppingItemSpec(
     unit?: string;
   }
 ): { portions: number; portion_size: number; amount: number; unit: string } {
+  assertFoodUnlocked(db, tripId);
   const existing = db
     .prepare('SELECT portions,portion_size,unit,kind FROM shopping_items WHERE id=? AND trip_id=?')
     .get(itemId, tripId) as
@@ -945,6 +974,7 @@ export function saveShoppingSubItems(
   itemId: string,
   subItems: ShoppingSubItemInput[]
 ): ShoppingSubItem[] {
+  assertFoodUnlocked(db, tripId);
   if (!db.prepare('SELECT 1 FROM shopping_items WHERE id=? AND trip_id=?').get(itemId, tripId))
     throw new Error('Item not found.');
   const clean = subItems.map((entry) => {
@@ -1037,6 +1067,7 @@ export function updateShoppingSubItemQuantity(
   amount: number,
   unit: string
 ) {
+  assertFoodUnlocked(db, tripId);
   const validAmount = parseItemAmount(amount);
   const cleanUnit = unit.trim().slice(0, 20);
   const result = db
@@ -1090,6 +1121,7 @@ export function setShoppingItemImage(
   itemId: string,
   imageId: string
 ): string {
+  assertFoodUnlocked(db, tripId);
   const existing = db
     .prepare('SELECT image FROM shopping_items WHERE id=? AND trip_id=?')
     .get(itemId, tripId) as { image: string } | undefined;
@@ -1103,6 +1135,7 @@ export function setShoppingItemImage(
 }
 
 export function deleteShoppingItem(db: Database.Database, tripId: string, itemId: string): string {
+  assertFoodUnlocked(db, tripId);
   const existing = db
     .prepare('SELECT image FROM shopping_items WHERE id=? AND trip_id=?')
     .get(itemId, tripId) as { image: string } | undefined;

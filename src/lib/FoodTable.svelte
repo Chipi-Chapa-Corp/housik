@@ -256,6 +256,7 @@
     if (!pendingMove || !actor) return;
     const { itemId, from, to } = pendingMove;
     pendingMove = null;
+    droppedAt = 0;
     plan.move(actor, itemId, {
       from: from ?? undefined,
       to: to ?? undefined,
@@ -367,7 +368,7 @@
   function openChip(event: MouseEvent, itemId: string, at: Place) {
     event.stopPropagation();
     if (justDropped()) return;
-    if (at && actor && isCompact()) {
+    if (!plan.locked && at && actor && isCompact()) {
       active = null;
       onAdd(at);
       return;
@@ -392,7 +393,7 @@
     active = null;
     if (!meal.on) {
       onEditDay(meal.day);
-    } else if (actor) {
+    } else if (actor && !plan.locked) {
       onAdd({ day: meal.day, meal: meal.key });
     }
   }
@@ -497,14 +498,14 @@
             class="cell {meal.key}"
             class:empty={!list.length}
             class:gone={!meal.on}
-            class:editable={Boolean(actor)}
+            class:editable={Boolean(actor) && !plan.locked}
             class:from={drag?.on && drag.fromKey === key}
             class:over={drag?.on && drag.over === key}
             data-at={meal.on ? key : undefined}
             onclick={() => tapCell(meal)}
           >
             {#each list as entry (entry.itemId)}{@render food(entry, spot)}{/each}
-            {#if meal.on && actor}
+            {#if meal.on && actor && !plan.locked}
               <button
                 type="button"
                 class="add"
@@ -531,18 +532,18 @@
     <div
       class="cell anytime"
       class:empty={!anytime.length}
-      class:editable={Boolean(actor)}
+      class:editable={Boolean(actor) && !plan.locked}
       class:from={drag?.on && drag.fromKey === 'anytime'}
       class:over={drag?.on && drag.over === 'anytime'}
       data-at="anytime"
       onclick={() => {
         if (justDropped()) return;
         active = null;
-        if (actor) onAdd('anytime');
+        if (actor && !plan.locked) onAdd('anytime');
       }}
     >
       {#each anytime as entry (entry.itemId)}{@render food(entry, null)}{/each}
-      {#if actor}
+      {#if actor && !plan.locked}
         <button
           type="button"
           class="add"
@@ -667,7 +668,7 @@
       >
     </div>
 
-    {#if !look && activeChip.people.length}
+    {#if (!look || plan.locked) && activeChip.people.length}
       <div class="pop-who">
         {#each activeChip.people as person (person.member.id)}
           <span class="who-pill name-bubble color-{person.member.color % 6}">
@@ -679,7 +680,7 @@
       </div>
     {/if}
 
-    {#if actor}
+    {#if actor && !plan.locked}
       <div class="pop-ctrl">
         <span>{actor === plan.me ? 'Your portions' : plan.nameOf(actor)}</span>
         <div class="stepper">

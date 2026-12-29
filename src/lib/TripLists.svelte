@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ShoppingBasket } from '@lucide/svelte';
+  import { Lock, LockOpen, ShoppingBasket } from '@lucide/svelte';
   import { refreshAll } from '$app/navigation';
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import TripBring from '#lib/TripBring.svelte';
@@ -21,6 +21,7 @@
     tripId,
     tripStart,
     tripNights,
+    foodLocked = false,
     members,
     currentMemberId,
     shoppingLists,
@@ -37,6 +38,7 @@
     tripId: string;
     tripStart: string;
     tripNights: number;
+    foodLocked?: boolean;
     members: Member[];
     currentMemberId: string | null;
     shoppingLists: ShoppingList[];
@@ -54,6 +56,7 @@
   const plan = new FoodPlan(() => ({
     tripStart,
     tripNights,
+    foodLocked,
     members,
     currentMemberId,
     shoppingLists,
@@ -118,11 +121,22 @@
         </div>
       </div>
       {#if mode === 'food'}
-        <button type="button" class="btn primary shopping-button" onclick={openShopping}>
-          <ShoppingBasket size={18} />Shopping list{#if plan.openRows > 0}<span
-              >{plan.openRows}</span
-            >{/if}
-        </button>
+        <div class="food-actions">
+          <button
+            type="button"
+            class="btn secondary lock-button"
+            class:locked={plan.locked}
+            aria-pressed={plan.locked}
+            onclick={() => plan.setLocked(!plan.locked)}
+          >
+            {#if plan.locked}<Lock size={16} />Locked{:else}<LockOpen size={16} />Lock{/if}
+          </button>
+          <button type="button" class="btn primary shopping-button" onclick={openShopping}>
+            <ShoppingBasket size={18} />Shopping list{#if plan.openRows > 0}<span
+                >{plan.openRows}</span
+              >{/if}
+          </button>
+        </div>
       {/if}
     </div>
   {/if}
@@ -144,6 +158,22 @@
 </section>
 
 <style>
+  .food-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .lock-button.locked {
+    border-color: color-mix(in srgb, var(--amber) 34%, transparent);
+    background: var(--amber-soft);
+    color: var(--amber);
+  }
+
+  .lock-button.locked:hover {
+    background: color-mix(in srgb, var(--amber-soft) 84%, var(--amber) 16%);
+  }
+
   .shopping-button span {
     opacity: 0.75;
     font-variant-numeric: tabular-nums;
@@ -157,6 +187,12 @@
       bottom: calc(92px + env(safe-area-inset-bottom));
       min-height: 50px;
       box-shadow: var(--shadow-dock);
+    }
+  }
+
+  @media (max-width: 680px) {
+    .food-actions {
+      order: 2;
     }
   }
 </style>

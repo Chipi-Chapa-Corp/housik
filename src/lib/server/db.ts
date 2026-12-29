@@ -140,13 +140,15 @@ export type Trip = {
   location_url: string;
   location_resolved_url: string;
   address: string;
+  food_locked: boolean;
 };
 export function tripData(tripId: string) {
-  const trip = db
+  const rawTrip = db
     .prepare(
-      'SELECT id,name,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
+      'SELECT id,name,house,start,nights,currency,posting_url,location_url,location_resolved_url,address,food_locked FROM trips WHERE id=?'
     )
-    .get(tripId) as Trip;
+    .get(tripId) as Omit<Trip, 'food_locked'> & { food_locked: number };
+  const trip: Trip = { ...rawTrip, food_locked: rawTrip.food_locked === 1 };
   const members = (
     db
       .prepare(

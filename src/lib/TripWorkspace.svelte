@@ -259,7 +259,8 @@
     }
   }
   const foodToPick = $derived(
-    waitsForPick(data.session.member_id, data.shoppingLists, data.foodPicks)
+    !data.trip.food_locked &&
+      waitsForPick(data.session.member_id, data.shoppingLists, data.foodPicks)
   );
   const total = $derived(data.expenses.reduce((s, e) => s + e.amount, 0));
   const mine = $derived(data.ledger.find((r) => r.id === data.session.member_id)!);
@@ -938,6 +939,7 @@
             tripId={data.trip.id}
             tripStart={data.trip.start}
             tripNights={data.trip.nights}
+            foodLocked={data.trip.food_locked}
             members={data.members}
             currentMemberId={data.session.member_id}
             shoppingLists={data.shoppingLists}

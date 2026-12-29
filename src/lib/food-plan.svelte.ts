@@ -35,6 +35,7 @@ import type {
 export type FoodSource = {
   tripStart: string;
   tripNights: number;
+  foodLocked: boolean;
   members: Member[];
   currentMemberId: string | null;
   shoppingLists: ShoppingList[];
@@ -71,6 +72,7 @@ export class FoodPlan {
   rowSections = $state.raw<ShoppingRowSection[]>([]);
   slots = $state.raw<ConsumptionSlot[]>([]);
   picks = $state.raw<FoodPick[]>([]);
+  locked = $state(false);
   error = $state('');
 
   #source: () => FoodSource;
@@ -150,14 +152,26 @@ export class FoodPlan {
 
   /** Shows what the server has, unless something here is still being saved. */
   sync() {
-    const { shoppingLists, shoppingSections, shoppingRowSections, consumptionSlots, foodPicks } =
-      this.#source();
+    const {
+      foodLocked,
+      shoppingLists,
+      shoppingSections,
+      shoppingRowSections,
+      consumptionSlots,
+      foodPicks
+    } = this.#source();
     if (this.#unsaved > 0 || this.#refresh !== undefined) return;
+    this.locked = foodLocked;
     this.lists = shoppingLists;
     this.sections = shoppingSections ?? [];
     this.rowSections = shoppingRowSections ?? [];
     this.slots = consumptionSlots;
     this.picks = foodPicks;
+  }
+
+  setLocked(locked: boolean) {
+    this.locked = locked;
+    void this.#save('setFoodLock', { locked: String(locked) });
   }
 
   sectionOf(rowKey: string): string | null {
@@ -188,6 +202,7 @@ export class FoodPlan {
 
   /** Adds or removes 1 portion on a tile (+ adds to Anytime when in table, - removes from Anytime first). */
   stepTile(memberId: string, itemId: string, delta: number) {
+    if (this.locked) return;
     const item = this.items.get(itemId);
     if (!item || !isPickable(item.kind)) return;
     if (isInTable(item)) {
@@ -208,7 +223,7 @@ export class FoodPlan {
 
   /** Someone who still has to pick. Nothing is bought for them until then. */
   waits(memberId: string): boolean {
-    return waitsForPick(memberId, this.lists, this.picks);
+    return !this.locked && waitsForPick(memberId, this.lists, this.picks);
   }
 
   /** Portions in Anytime (not tied to a specific meal). */
@@ -252,6 +267,7 @@ export class FoodPlan {
   // ---- Picks and meals ---
 
   setPick(memberId: string, itemId: string, portions: number) {
+    if (this.locked) return;
     const picked = Math.max(0, Math.min(MAX_PORTIONS, roundPortions(portions)));
     this.#writePick(memberId, itemId, picked);
     this.slots = trimPlaced(this.days, this.slots, { itemId, memberId, picked });
@@ -274,6 +290,7 @@ export class FoodPlan {
    * total pick synced with the list below so removing from a cell removes it completely.
    */
   setCellPortion(memberId: string, itemId: string, spot: MealSpot | null, portions: number) {
+    if (this.locked) return;
     const next = Math.max(0, Math.min(MAX_PORTIONS, roundPortions(portions)));
     if (!spot) {
       const placedTotal = roundPortions(
@@ -325,9 +342,10 @@ export class FoodPlan {
     }: { from?: MealSpot; to?: MealSpot; portions?: number; pick?: boolean }
   ) {
     const free = this.freeOf(memberId, itemId);
+    const allowPick = pick && !this.locked;
     const amount = portions ?? (!from && free > 0 ? Math.min(1, free) : 1);
     if (!from && amount > free) {
-      if (!pick) return;
+      if (!allowPick) return;
       const more = roundPortions(amount - free);
       const before =
         this.picks.find((entry) => entry.member_id === memberId && entry.item_id === itemId)
@@ -347,7 +365,7 @@ export class FoodPlan {
       ...(from ? { from_day: from.day, from_meal: from.meal } : {}),
       ...(to ? { to_day: to.day, to_meal: to.meal } : {}),
       ...(portions !== undefined ? { portions: String(portions) } : {}),
-      pick: String(pick)
+      pick: String(allowPick)
     });
   }
 
@@ -357,6 +375,7 @@ export class FoodPlan {
   }
 
   saveNote(entryId: string, note: string) {
+    if (this.locked) return;
     this.slots = this.slots.map((slot) => ({
       ...slot,
       entries: slot.entries.map((entry) => (entry.id === entryId ? { ...entry, note } : entry))
@@ -387,6 +406,7 @@ export class FoodPlan {
     forMember: string | null,
     to?: MealSpot | 'anytime'
   ): Promise<string | null> {
+    if (this.locked) return null;
     const list = this.lists.find((entry) => entry.id === input.list_id);
     if (!list) return null;
     const inTable = to ? true : (input.in_table ?? true);
@@ -447,6 +467,7 @@ export class FoodPlan {
   }
 
   saveItem(itemId: string, patch: ItemPatch) {
+    if (this.locked && Object.keys(patch).some((key) => key !== 'list_id')) return;
     const before = this.items.get(itemId);
     if (!before) return;
     const { sub_items: ingredients, ...rest } = patch;
@@ -494,6 +515,7 @@ export class FoodPlan {
   }
 
   removeItem(itemId: string) {
+    if (this.locked) return;
     this.lists = this.lists.map((list) => ({
       ...list,
       items: list.items.filter((item) => item.id !== itemId)
@@ -502,6 +524,7 @@ export class FoodPlan {
   }
 
   async addList(name: string): Promise<string | null> {
+    if (this.locked) return null;
     const result = await this.#save('shoppingList', { name });
     const id = result.ok ? result.data?.id : undefined;
     if (typeof id !== 'string') return null;
@@ -515,6 +538,7 @@ export class FoodPlan {
   }
 
   removeList(listId: string) {
+    if (this.locked) return;
     this.lists = this.lists.filter((list) => list.id !== listId);
     void this.#save('deleteShoppingList', { id: listId });
   }

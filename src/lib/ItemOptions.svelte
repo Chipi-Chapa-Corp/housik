@@ -6,6 +6,7 @@
     inTable,
     countAsMeal,
     forTable = false,
+    disabled = false,
     onChange
   }: {
     kind: FoodKind;
@@ -13,20 +14,23 @@
     countAsMeal: boolean;
     /** Locked to portioned + in meal table when adding directly into a meal cell. */
     forTable?: boolean;
+    disabled?: boolean;
     onChange: (patch: { kind?: FoodKind; in_table?: boolean; count_as_meal?: boolean }) => void;
   } = $props();
 
   function setMode(next: FoodKind) {
-    if (next === kind) return;
+    if (disabled || next === kind) return;
     onChange({ kind: next });
   }
 
   function toggleInTable() {
+    if (disabled) return;
     const next = !inTable;
     onChange(next ? { in_table: true } : { in_table: false, count_as_meal: false });
   }
 
   function toggleCountAsMeal() {
+    if (disabled) return;
     onChange({ count_as_meal: !countAsMeal });
   }
 </script>
@@ -34,11 +38,17 @@
 <div class="options">
   {#if !forTable}
     <div class="mode" role="group" aria-label="How it is picked">
-      <button type="button" aria-pressed={kind === 'food'} onclick={() => setMode('food')}
-        >By portions</button
+      <button
+        type="button"
+        aria-pressed={kind === 'food'}
+        {disabled}
+        onclick={() => setMode('food')}>By portions</button
       >
-      <button type="button" aria-pressed={kind === 'other'} onclick={() => setMode('other')}
-        >Fixed amount</button
+      <button
+        type="button"
+        aria-pressed={kind === 'other'}
+        {disabled}
+        onclick={() => setMode('other')}>Fixed amount</button
       >
     </div>
   {/if}
@@ -51,6 +61,7 @@
           class="toggle"
           role="switch"
           aria-checked={inTable}
+          {disabled}
           onclick={toggleInTable}
         >
           <i></i><span>In meal table</span>
@@ -61,6 +72,7 @@
         class="toggle"
         role="switch"
         aria-checked={countAsMeal}
+        {disabled}
         onclick={toggleCountAsMeal}
       >
         <i></i><span>Count as meal</span>
@@ -101,6 +113,16 @@
     background: var(--surface);
     color: var(--ink);
     box-shadow: var(--shadow-sm);
+  }
+
+  .mode button:disabled,
+  .toggle:disabled {
+    cursor: default;
+  }
+
+  .mode button[aria-pressed='true']:disabled,
+  .toggle[aria-checked='true']:disabled {
+    opacity: 0.9;
   }
 
   .toggles {

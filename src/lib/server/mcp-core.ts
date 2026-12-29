@@ -73,6 +73,7 @@ import {
   parsePortionCount,
   parseSlotDay,
   placeFood,
+  setFoodLocked,
   setFoodPick,
   setMeal,
   tripConsumption,
@@ -145,6 +146,7 @@ type TripRow = {
   location_url: string;
   location_resolved_url: string;
   address: string;
+  food_locked: number;
 };
 
 type ReceiptRow = {
@@ -616,6 +618,17 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
         on: { type: 'boolean', description: 'Whether the group has this meal.' }
       },
       ['day', 'meal', 'on']
+    )
+  },
+  {
+    name: 'set_food_lock',
+    description:
+      'Lock or unlock food planning for the trip. When locked, no lists, items, ingredients, or portions can be added, removed, or edited; only moving existing portions between meals/Anytime, moving items between lists, toggling meals, and shopping-list checkoffs/sections remain allowed.',
+    inputSchema: schema(
+      {
+        locked: { type: 'boolean', description: 'true to lock food, false to unlock.' }
+      },
+      ['locked']
     )
   },
   {
@@ -1192,7 +1205,7 @@ function findUserByTelegramId(db: Database.Database, telegramId: string): UserRo
 function loadTripSnapshot(db: Database.Database, tripId: string) {
   const trip = db
     .prepare(
-      'SELECT id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
+      'SELECT id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address,food_locked FROM trips WHERE id=?'
     )
     .get(tripId) as TripRow | undefined;
   if (!trip) throw new Error('Trip not found.');
@@ -1359,7 +1372,7 @@ function requireTripContext(db: Database.Database, args: JsonObject): TripContex
 
   const trip = db
     .prepare(
-      'SELECT id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address FROM trips WHERE id=?'
+      'SELECT id,name,owner_id,house,start,nights,currency,posting_url,location_url,location_resolved_url,address,food_locked FROM trips WHERE id=?'
     )
     .get(tripId) as TripRow | undefined;
   if (!trip) throw new Error('Trip not found.');
@@ -1969,6 +1982,7 @@ async function executeTripTool(
         })),
         shopping_lists: snapshot.shoppingLists.map(formatShoppingListSummary),
         food: {
+          locked: snapshot.trip.food_locked === 1,
           people: snapshot.members.map((member) => formatPersonFood(plan, member, ctx.memberId))
         },
         balances: ledger,
@@ -2240,6 +2254,7 @@ async function executeTripTool(
 
       const buildSummaryPayload = (truncated: boolean, hint?: string): Record<string, unknown> => ({
         trip_id: tripId,
+        food_locked: snapshot.trip.food_locked === 1,
         summary_only: true,
         ...(truncated ? { truncated: true, hint } : {}),
         ...(section !== 'bring'
@@ -2279,6 +2294,7 @@ async function executeTripTool(
             fits,
             (slice, meta) => ({
               trip_id: tripId,
+              food_locked: snapshot.trip.food_locked === 1,
               shopping_lists: [{ id: target.id, name: target.name, items: slice }],
               ...(meta ?? {})
             }),
@@ -2289,6 +2305,7 @@ async function executeTripTool(
 
       const fullPayload: Record<string, unknown> = {
         trip_id: tripId,
+        food_locked: snapshot.trip.food_locked === 1,
         shopping_lists: filteredLists.map((list) => ({
           id: list.id,
           name: list.name,
@@ -2487,6 +2504,7 @@ async function executeTripTool(
       );
       const build = (full: boolean, truncated = false): Record<string, unknown> => ({
         trip_id: tripId,
+        food_locked: snapshot.trip.food_locked === 1,
         ...(full ? {} : { summary_only: true }),
         ...(truncated
           ? {
@@ -2620,6 +2638,12 @@ async function executeTripTool(
       const plan = foodPlan(db, loadTripSnapshot(db, tripId));
       const saved = plan.table.flat().find((entry) => entry.day === day && entry.key === meal)!;
       return jsonResult({ day, meal, on: saved.on });
+    }
+
+    case 'set_food_lock': {
+      if (typeof rawArgs.locked !== 'boolean') throw new Error('Pass locked: true or false.');
+      const locked = setFoodLocked(db, tripId, rawArgs.locked);
+      return jsonResult({ trip_id: tripId, food_locked: locked });
     }
 
     case 'update_food_note': {

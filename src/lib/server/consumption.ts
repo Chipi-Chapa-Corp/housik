@@ -86,6 +86,29 @@ CREATE TABLE IF NOT EXISTS food_picks (
   const slotColumns = tableColumns(db, 'consumption_slots');
   if (!slotColumns.includes('off'))
     db.exec('ALTER TABLE consumption_slots ADD COLUMN off INTEGER NOT NULL DEFAULT 0');
+  const tripColumns = tableColumns(db, 'trips');
+  if (!tripColumns.includes('food_locked'))
+    db.exec(
+      'ALTER TABLE trips ADD COLUMN food_locked INTEGER NOT NULL DEFAULT 0 CHECK(food_locked IN (0, 1))'
+    );
+}
+
+export function isFoodLocked(db: Database.Database, tripId: string): boolean {
+  const row = db.prepare('SELECT food_locked FROM trips WHERE id=?').get(tripId) as
+    { food_locked: number } | undefined;
+  return row?.food_locked === 1;
+}
+
+export function assertFoodUnlocked(db: Database.Database, tripId: string) {
+  if (isFoodLocked(db, tripId)) throw new Error('Food is locked.');
+}
+
+export function setFoodLocked(db: Database.Database, tripId: string, locked: boolean): boolean {
+  const result = db
+    .prepare('UPDATE trips SET food_locked=? WHERE id=?')
+    .run(Number(locked), tripId);
+  if (!result.changes) throw new Error('Trip not found.');
+  return locked;
 }
 
 function assertMember(db: Database.Database, tripId: string, memberId: string) {
@@ -206,6 +229,7 @@ export function updateConsumptionEntryNote(
   entryId: string,
   note: string
 ) {
+  assertFoodUnlocked(db, tripId);
   const result = db
     .prepare('UPDATE consumption_entries SET note=? WHERE id=? AND trip_id=?')
     .run(note.trim().slice(0, 120), entryId, tripId);
@@ -344,6 +368,7 @@ export function setFoodPick(
   tripId: string,
   input: { item_id: string; member_id: string; portions: number }
 ): FoodPick {
+  assertFoodUnlocked(db, tripId);
   assertMember(db, tripId, input.member_id);
   assertShoppingItem(db, tripId, input.item_id);
   const portions = parsePortionCount(input.portions);
@@ -463,6 +488,7 @@ export function placeFood(
       if (input.portions === undefined && free > 0) amount = Math.min(1, free);
       const more = roundPortions(amount - free);
       if (more > 0) {
+        if (isFoodLocked(db, tripId)) throw new Error('Food is locked.');
         if (!input.pick)
           throw new Error(
             free
@@ -493,6 +519,7 @@ export function setMealPortions(
   tripId: string,
   input: MealRef & { item_id: string; member_id: string; portions: number }
 ) {
+  assertFoodUnlocked(db, tripId);
   const { item_id: itemId, member_id: memberId } = input;
   assertMember(db, tripId, memberId);
   assertShoppingItem(db, tripId, itemId);
@@ -529,6 +556,7 @@ export function setAnytimePortions(
   tripId: string,
   input: { item_id: string; member_id: string; portions: number }
 ) {
+  assertFoodUnlocked(db, tripId);
   const { item_id: itemId, member_id: memberId } = input;
   assertMember(db, tripId, memberId);
   assertShoppingItem(db, tripId, itemId);

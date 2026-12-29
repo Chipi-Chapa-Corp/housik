@@ -1252,3 +1252,139 @@ test('shopping list sections group items by store aisle and persist', async ({ p
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await fits(page)).toBe(true);
 });
+
+test('locking food prevents adding or removing while still allowing moving and shopping', async ({
+  page
+}) => {
+  await loginWithTelegram(page, 'Mika', { telegramId: '710000099' });
+  await createFixtureTrip(page, { people: true });
+  await selectTripTab(page, 'Lists');
+
+  await addList(page, 'Hot food');
+  await addList(page, 'Sides');
+  const soupDialog = await addFood(page, 'Hot food', 'Soup');
+  await soupDialog.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await soupDialog.getByLabel('Ingredient', { exact: true }).fill('Broth');
+  await soupDialog.getByLabel('Broth: amount').fill('300');
+  await Promise.all([
+    saved(page, 'shoppingItem'),
+    soupDialog.getByLabel('Broth: amount').press('Tab')
+  ]);
+  await Promise.all([
+    saved(page, 'foodPick'),
+    soupDialog.getByRole('button', { name: 'You: one more', exact: true }).click()
+  ]);
+  await done(page);
+
+  await addFood(page, 'Sides', 'Napkins', 'Fixed amount');
+  await done(page);
+  await Promise.all([
+    saved(page, 'foodPick'),
+    page.getByRole('button', { name: 'You: want Napkins' }).click()
+  ]);
+
+  // Lock food
+  const lockBtn = page.getByRole('button', { name: 'Lock', exact: true });
+  await Promise.all([saved(page, 'setFoodLock'), lockBtn.click()]);
+  await expect(page.getByRole('button', { name: 'Locked', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+
+  // Add/remove/portion/like controls disappear
+  await expect(page.getByRole('button', { name: 'New list', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add to Hot food', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'You: one more Soup' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'You: one less Soup' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'You: want Napkins' })).toHaveCount(0);
+  await expect(page.locator('.table .add')).toHaveCount(0);
+
+  // Clicking an empty meal cell does not open the add sheet
+  await meal(page, '2026-11-20', 'lunch').click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+  // Dragging 2 portions of Soup from Anytime into a meal cell still works (with partial-move popover)
+  const dragChip = async (
+    source: ReturnType<Page['locator']>,
+    dest: ReturnType<Page['locator']>
+  ) => {
+    await source.scrollIntoViewIfNeeded();
+    const from = (await source.boundingBox())!;
+    const target = (await dest.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {
+      steps: 10
+    });
+    await page.mouse.up();
+  };
+  await dragChip(page.locator('[data-at="anytime"] .chip'), meal(page, '2026-11-20', 'dinner'));
+  const movePop = page.getByRole('dialog', { name: 'Move Soup' });
+  await expect(movePop).toBeVisible();
+  await Promise.all([
+    saved(page, 'placeFood'),
+    movePop.getByRole('button', { name: '1', exact: true }).click()
+  ]);
+  await expect(
+    meal(page, '2026-11-20', 'dinner').getByRole('button', { name: 'Soup, 1' })
+  ).toBeVisible();
+  await expect(page.locator('[data-at="anytime"] .chip[data-name="Soup"] i')).toHaveText('1');
+
+  // Tapping the chip opens a read-only popover without +/- controls
+  await meal(page, '2026-11-20', 'dinner').getByRole('button', { name: 'Soup, 1' }).click();
+  const pop = page.getByRole('dialog', { name: 'Soup' });
+  await expect(pop).toBeVisible();
+  await expect(pop.getByRole('button', { name: 'More portions' })).toHaveCount(0);
+  await expect(pop.getByRole('button', { name: 'Fewer portions' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Opening a dish lets you move it between lists, while edits/ingredients/remove are locked
+  await tile(page, 'Soup').click();
+  const dialog = page.locator('dialog[open]');
+  await expect(dialog.getByLabel('Name', { exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Add ingredient', exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'You: one more', exact: true })).toHaveCount(0);
+  await Promise.all([
+    saved(page, 'shoppingItem'),
+    dialog.getByRole('combobox', { name: /^List/ }).selectOption('Sides')
+  ]);
+  await done(page);
+
+  // List edit panel hides Remove while locked
+  await page.getByRole('button', { name: 'Edit Sides', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // Shopping list checkoff still works while locked
+  await page.getByRole('button', { name: /^Shopping list/ }).click();
+  await Promise.all([
+    saved(page, 'crossOff'),
+    page.getByRole('button', { name: 'Broth: bought' }).click()
+  ]);
+  await expect(page.locator('.line.bought', { hasText: 'Broth' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Lists' }).click();
+
+  // Lock state and moved items persist across reload and fit mobile cleanly
+  await page.reload();
+  await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Locked', exact: true })).toBeVisible();
+  await expect(
+    meal(page, '2026-11-20', 'dinner').getByRole('button', { name: 'Soup, 1' })
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await fits(page)).toBe(true);
+  // Tapping a meal chip on mobile while locked opens read-only popover instead of add sheet
+  await meal(page, '2026-11-20', 'dinner').getByRole('button', { name: 'Soup, 1' }).click();
+  await expect(page.getByRole('dialog', { name: 'Soup' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Unlocking restores adding/editing
+  await Promise.all([
+    saved(page, 'setFoodLock'),
+    page.getByRole('button', { name: 'Locked', exact: true }).click()
+  ]);
+  await expect(page.getByRole('button', { name: 'Lock', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New list', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'You: one more Soup' })).toBeVisible();
+});

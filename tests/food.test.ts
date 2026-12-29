@@ -35,6 +35,7 @@ import {
   deleteShoppingList,
   deleteShoppingSection,
   migrateLists,
+  reorderShoppingLists,
   reorderShoppingSections,
   saveShoppingItem,
   saveShoppingList,
@@ -44,17 +45,21 @@ import {
   setShoppingRowSection,
   setShoppingRowSections,
   tripLists,
-  updateShoppingItemSpec
+  updateShoppingItemSpec,
+  updateShoppingSubItemQuantity
 } from '../src/lib/server/lists.ts';
 import {
   forgetConsumptionMember,
+  isFoodLocked,
   placeFood,
   setAnytimePortions,
+  setFoodLocked,
   setFoodPick,
   setMeal,
   setMealPortions,
   tripConsumption,
   tripPicks,
+  updateConsumptionEntryNote,
   type MealRef
 } from '../src/lib/server/consumption.ts';
 import { prepareFoodImage } from '../src/lib/server/food-image-files.ts';
@@ -1163,4 +1168,156 @@ test('shopping sections can be created, renamed, reordered, assigned, and delete
     tripLists(db, 't1').shoppingSections.map((section) => section.id),
     [dairy]
   );
+});
+
+test('locking food blocks adding, removing, and editing while keeping moves and shopping working', () => {
+  const db = createDb();
+  assert.equal(isFoodLocked(db, 't1'), false);
+  const mains = saveShoppingList(db, 't1', { name: 'Mains' });
+  const sides = saveShoppingList(db, 't1', { name: 'Sides' });
+  const soup = saveShoppingItem(db, 't1', {
+    list_id: mains,
+    kind: 'food',
+    title: 'Soup',
+    unit: ''
+  });
+  const [broth] = saveShoppingSubItems(db, 't1', soup, [
+    { title: 'Broth', amount: 250, unit: 'ml' }
+  ]);
+  const napkins = saveShoppingItem(db, 't1', {
+    list_id: sides,
+    kind: 'other',
+    title: 'Napkins',
+    unit: 'pack',
+    portions: 2
+  });
+  setFoodPick(db, 't1', { item_id: soup, member_id: 'm1', portions: 3 });
+  placeFood(db, 't1', { item_id: soup, member_id: 'm1', to: at(WED, 'lunch'), portions: 1 });
+  const entryId = tripConsumption(db, 't1').flatMap((slot) => slot.entries)[0].id;
+
+  assert.equal(setFoodLocked(db, 't1', true), true);
+  assert.equal(isFoodLocked(db, 't1'), true);
+  assert.equal(isFoodLocked(db, 't2'), false);
+
+  // Adding, removing, and editing food/picks/ingredients/lists are blocked.
+  assert.throws(() => saveShoppingList(db, 't1', { name: 'Drinks' }), /Food is locked/);
+  assert.throws(() => deleteShoppingList(db, 't1', sides), /Food is locked/);
+  assert.throws(
+    () => saveShoppingItem(db, 't1', { list_id: mains, kind: 'food', title: 'Salad', unit: '' }),
+    /Food is locked/
+  );
+  assert.throws(() => deleteShoppingItem(db, 't1', soup), /Food is locked/);
+  assert.throws(
+    () => saveShoppingItem(db, 't1', { id: soup, list_id: mains, title: 'Borscht', unit: '' }),
+    /Food is locked/
+  );
+  assert.throws(
+    () =>
+      saveShoppingItem(db, 't1', {
+        id: napkins,
+        list_id: sides,
+        title: 'Napkins',
+        unit: 'pack',
+        portions: 5
+      }),
+    /Food is locked/
+  );
+  assert.throws(
+    () =>
+      saveShoppingItem(db, 't1', {
+        id: soup,
+        list_id: mains,
+        title: 'Soup',
+        unit: '',
+        kind: 'other'
+      }),
+    /Food is locked/
+  );
+  assert.throws(() => updateShoppingItemSpec(db, 't1', napkins, { portions: 4 }), /Food is locked/);
+  assert.throws(
+    () => saveShoppingSubItems(db, 't1', soup, [{ title: 'Water', amount: 1, unit: 'L' }]),
+    /Food is locked/
+  );
+  assert.throws(
+    () => updateShoppingSubItemQuantity(db, 't1', broth.id, 500, 'ml'),
+    /Food is locked/
+  );
+  assert.throws(() => setShoppingItemImage(db, 't1', soup, 'img-1'), /Food is locked/);
+  assert.throws(
+    () => setFoodPick(db, 't1', { item_id: soup, member_id: 'm1', portions: 4 }),
+    /Food is locked/
+  );
+  assert.throws(
+    () =>
+      setMealPortions(db, 't1', {
+        item_id: soup,
+        member_id: 'm1',
+        day: WED,
+        meal: 'lunch',
+        portions: 2
+      }),
+    /Food is locked/
+  );
+  assert.throws(
+    () => setAnytimePortions(db, 't1', { item_id: soup, member_id: 'm1', portions: 0 }),
+    /Food is locked/
+  );
+  assert.throws(() => updateConsumptionEntryNote(db, 't1', entryId, 'Extra hot'), /Food is locked/);
+  assert.throws(
+    () =>
+      placeFood(db, 't1', {
+        item_id: soup,
+        member_id: 'm1',
+        to: at(THU, 'dinner'),
+        portions: 5,
+        pick: true
+      }),
+    /Food is locked/
+  );
+
+  // Moving portions between meals/Anytime, moving items between lists, reordering lists, toggling meals, and shopping still work.
+  placeFood(db, 't1', {
+    item_id: soup,
+    member_id: 'm1',
+    from: at(WED, 'lunch'),
+    to: at(THU, 'dinner'),
+    portions: 1
+  });
+  placeFood(db, 't1', { item_id: soup, member_id: 'm1', to: at(WED, 'dinner'), portions: 2 });
+  placeFood(db, 't1', { item_id: soup, member_id: 'm1', from: at(WED, 'dinner'), portions: 1 });
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${WED} dinner ${soup} 1`, `${THU} dinner ${soup} 1`],
+    unplaced: { [soup]: 1 }
+  });
+  assert.equal(tripPicks(db, 't1')[0].portions, 3);
+
+  setMeal(db, 't1', { ...at(THU, 'dinner'), on: false });
+  assert.deepEqual(trip(db).where('m1'), {
+    placed: [`${WED} dinner ${soup} 1`],
+    unplaced: { [soup]: 2 }
+  });
+
+  saveShoppingItem(db, 't1', { id: soup, list_id: sides, title: 'Soup', unit: '' });
+  assert.equal(
+    tripLists(db, 't1')
+      .shoppingLists.find((entry) => entry.id === sides)
+      ?.items.some((item) => item.id === soup),
+    true
+  );
+
+  reorderShoppingLists(db, 't1', [sides, mains]);
+  assert.deepEqual(
+    tripLists(db, 't1').shoppingLists.map((entry) => entry.id),
+    [sides, mains]
+  );
+
+  crossOff(db, 't1', { item_ids: [napkins], sub_ids: [], state: 'bought', member_id: 'm1' });
+  const dairy = saveShoppingSection(db, 't1', { name: 'Aisle 1' });
+  setShoppingRowSection(db, 't1', 'Broth', dairy);
+  assert.equal(tripLists(db, 't1').shoppingRowSections.length, 1);
+
+  // Unlocking restores normal editing.
+  assert.equal(setFoodLocked(db, 't1', false), false);
+  setFoodPick(db, 't1', { item_id: soup, member_id: 'm1', portions: 4 });
+  assert.equal(tripPicks(db, 't1')[0].portions, 4);
 });
