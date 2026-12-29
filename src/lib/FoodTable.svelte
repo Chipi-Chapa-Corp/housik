@@ -273,9 +273,17 @@
   const isActive = (itemId: string, at: Place) =>
     Boolean(activeChip) && active?.itemId === itemId && keyOf(active.at) === keyOf(at);
 
+  const isCompact = () =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 820px)').matches;
+
   function openChip(event: MouseEvent, itemId: string, at: Place) {
     event.stopPropagation();
     if (justDropped()) return;
+    if (at && actor && isCompact()) {
+      active = null;
+      onAdd(at);
+      return;
+    }
     if (isActive(itemId, at)) {
       active = null;
       return;
@@ -777,9 +785,15 @@
   }
 
   .add.inline {
-    width: 26px;
-    height: 26px;
-    opacity: 0.55;
+    width: 30px;
+    height: 30px;
+    opacity: 0.6;
+  }
+
+  @media (max-width: 820px) {
+    .cell:not(.anytime) .add.inline {
+      display: none;
+    }
   }
 
   .dragging .add {

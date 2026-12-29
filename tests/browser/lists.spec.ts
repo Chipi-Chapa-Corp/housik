@@ -268,25 +268,26 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(1);
     await expect(tile(page, 'Soup')).toContainText('×2');
 
+    // On mobile, tapping anywhere on a filled meal cell opens the slot sheet (no tiny + button).
+    await expect(meal(page, '2026-11-20', 'lunch').locator('.add')).toBeHidden();
     await meal(page, '2026-11-20', 'lunch').locator('.chip').click();
-    const pop = page.getByRole('dialog', { name: 'Soup' });
-    // Popover shows pastel member pills (no middle dots) and never overflows its box.
-    await expect(pop.locator('.who-pill')).toHaveCount(1);
-    await expect(pop).not.toContainText('·');
-    expect(await pop.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const slot = page.locator('dialog[open]');
+    await expect(slot.locator('.who-pill')).toHaveCount(1);
+    await expect(slot).not.toContainText('·');
     await Promise.all([
       saved(page, 'setMealPortions'),
-      pop.getByRole('button', { name: 'More portions' }).click()
+      slot.getByRole('button', { name: 'Soup: more portions' }).click()
     ]);
     await expect(tile(page, 'Soup')).toContainText('×3');
     await Promise.all([
       saved(page, 'setMealPortions'),
-      pop.getByRole('button', { name: 'Fewer portions' }).click()
+      slot.getByRole('button', { name: 'Soup: fewer portions' }).click()
     ]);
     await Promise.all([
       saved(page, 'setMealPortions'),
-      pop.getByRole('button', { name: 'Fewer portions' }).click()
+      slot.getByRole('button', { name: 'Soup: fewer portions' }).click()
     ]);
+    await slot.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(meal(page, '2026-11-20', 'lunch').locator('.chip')).toHaveCount(0);
     await expect(page.locator('[data-at="anytime"] .chip i')).toHaveText('1');
 

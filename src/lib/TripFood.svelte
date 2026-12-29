@@ -194,6 +194,7 @@
       pickable,
       count,
       mine,
+      owner: item.owner_id ? plan.member(item.owner_id) : undefined,
       wantedBy: plan.wantedBy(item.id),
       votes: pickable ? plan.wantedBy(item.id).size : 0,
       amount: pickable
@@ -406,8 +407,19 @@
                   <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
                     >{item.title}</b
                   >
-                  {#if info.votes || info.amount}
+                  {#if info.owner || info.votes || info.amount}
                     <span class="foot">
+                      {#if info.owner}
+                        <span
+                          class="owner color-{info.owner.color % 6}"
+                          title={`Owner: ${info.owner.name}`}
+                          ><MemberAvatar member={info.owner} /><span
+                            >{info.owner.id === plan.me
+                              ? 'You'
+                              : shortNames.get(info.owner.id)}</span
+                          ></span
+                        >
+                      {/if}
                       {#if info.votes}
                         <span
                           class="votes"
@@ -483,7 +495,10 @@
 <FoodMeal
   {plan}
   actor={wisher}
+  {look}
+  {shortNames}
   spot={panel?.kind === 'meal' ? panel.spot : null}
+  onOpenItem={showItem}
   onNew={(spot) => (panel = { kind: 'add', listId: likelyList(spot), spot })}
   onClose={() => {
     if (panel?.kind === 'meal') panel = null;
@@ -983,6 +998,52 @@
     min-height: 26px;
     margin-top: auto;
     padding-top: 4px;
+  }
+
+  .owner {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    height: 26px;
+    padding: 0 8px 0 2px;
+    border-radius: 99px;
+    font-size: 0.8125rem;
+    font-weight: 650;
+    --avatar-size: 22px;
+    --avatar-ring: transparent;
+  }
+
+  .owner > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .color-0 {
+    background: var(--pill-0-bg);
+    color: var(--pill-0-fg);
+  }
+  .color-1 {
+    background: var(--pill-1-bg);
+    color: var(--pill-1-fg);
+  }
+  .color-2 {
+    background: var(--pill-2-bg);
+    color: var(--pill-2-fg);
+  }
+  .color-3 {
+    background: var(--pill-3-bg);
+    color: var(--pill-3-fg);
+  }
+  .color-4 {
+    background: var(--pill-4-bg);
+    color: var(--pill-4-fg);
+  }
+  .color-5 {
+    background: var(--pill-5-bg);
+    color: var(--pill-5-fg);
   }
 
   .votes {
