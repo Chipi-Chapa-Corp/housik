@@ -4,7 +4,7 @@
   import CopyLinkButton from '#lib/CopyLinkButton.svelte';
   import EmojiButton from '#lib/EmojiButton.svelte';
   import FoodPlate from '#lib/FoodPlate.svelte';
-  import KindSelect from '#lib/KindSelect.svelte';
+  import ItemOptions from '#lib/ItemOptions.svelte';
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import Modal from '#lib/Modal.svelte';
   import Stepper from '#lib/Stepper.svelte';
@@ -212,12 +212,16 @@
   </div>
 
   {#if imageError}<p class="form-error" role="alert">{imageError}</p>{/if}
-  <div class="select-label kind">
-    <span aria-hidden="true">Type</span>
-    <KindSelect kind={item.kind} onChange={(kind) => plan.saveItem(itemId, { kind })} />
+  <div class="kind">
+    <ItemOptions
+      kind={item.kind}
+      inTable={item.in_table}
+      countAsMeal={item.count_as_meal}
+      onChange={(patch) => plan.saveItem(itemId, patch)}
+    />
   </div>
 
-  {#if hasPlate(item.kind)}
+  {#if hasPlate(item)}
     <section class="plates" aria-labelledby="{itemId}-plate">
       <h3 id="{itemId}-plate">One portion is</h3>
       <div>
@@ -368,7 +372,7 @@
       >
       {#if showsPortion}
         <div class="one">
-          <h3>{hasPlate(item.kind) ? 'To buy per portion' : 'One portion'}</h3>
+          <h3>{hasPlate(item) ? 'To buy per portion' : 'One portion'}</h3>
           <div class="ingredient" class:vague={isVagueUnit(item.unit)}>
             {#if !isVagueUnit(item.unit)}
               <input

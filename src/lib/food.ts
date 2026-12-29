@@ -10,8 +10,8 @@ import type {
 
 export const FOOD_KINDS = ['food', 'other'] as const satisfies FoodKind[];
 export const KIND_TITLES: Record<FoodKind, string> = {
-  food: 'Food',
-  other: 'Just buy'
+  food: 'By portions',
+  other: 'Fixed amount'
 };
 
 /** Only stops typing mistakes: nobody should ever meet it. */
@@ -38,8 +38,16 @@ export function parseFoodKind(value: unknown): FoodKind {
   return kind as FoodKind;
 }
 
-/** Food picked in portions and placed in the table. Everything else is bought in one fixed amount. */
+/** Food picked in portions. Everything else is bought in one fixed amount. */
 export const isPickable = (kind: FoodKind) => kind === 'food';
+
+/** Portioned food that can go to a meal of a day or Anytime. */
+export const isInTable = (item: Pick<ShoppingItem, 'kind' | 'in_table'>) =>
+  isPickable(item.kind) && item.in_table;
+
+/** Portioned food counted in meal portions, weight, and calories. */
+export const countsAsMeal = (item: Pick<ShoppingItem, 'kind' | 'count_as_meal'>) =>
+  isPickable(item.kind) && item.count_as_meal;
 
 export const foodImageUrl = (tripId: string, imageId: string | null | undefined) =>
   imageId ? `/trip/${tripId}/food-image/${imageId}` : '';
@@ -104,8 +112,8 @@ export function foodLetters(title: string): string {
 // ---- Meals of the trip -------------------------------------------------------------------------
 
 export const KIND_NOTES: Record<FoodKind, string> = {
-  food: 'Picked in portions, goes in the table',
-  other: 'Only on the shopping list'
+  food: 'Picked in portions',
+  other: 'Bought in one fixed amount'
 };
 
 export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snacks';
@@ -218,10 +226,12 @@ export function waitsForPick(
   );
 }
 
-export function mealPortions(food: PersonFood, kinds: Map<string, FoodKind>): number {
+export function mealPortions(food: PersonFood, items: Map<string, ShoppingItem>): number {
   let sum = 0;
-  for (const [itemId, count] of food.portions)
-    if (isPickable(kinds.get(itemId) ?? 'other')) sum += count;
+  for (const [itemId, count] of food.portions) {
+    const item = items.get(itemId);
+    if (item && countsAsMeal(item)) sum += count;
+  }
   return roundPortions(sum);
 }
 
@@ -638,8 +648,8 @@ export function parsePlate(value: unknown): SavedPlate {
   return plate.size;
 }
 
-/** Pickable food can have a portion plate size. */
-export const hasPlate = (kind: FoodKind) => isPickable(kind);
+/** Items counted as meals can have a portion plate size. */
+export const hasPlate = (item: Pick<ShoppingItem, 'kind' | 'count_as_meal'>) => countsAsMeal(item);
 
 /**
  * What the recipe of one portion weighs. A piece or a pack can weigh anything, so with one of
@@ -670,7 +680,7 @@ function recipePlate(item: ShoppingItem): PlateSize | '' {
 
 /** The size someone chose, or the one the recipe adds up to unless someone took it away. */
 export function plateOf(item: ShoppingItem): PlateSize | '' {
-  if (!hasPlate(item.kind) || item.plate === 'unset') return '';
+  if (!hasPlate(item) || item.plate === 'unset') return '';
   return item.plate || recipePlate(item);
 }
 
@@ -701,7 +711,7 @@ export function mealGrams(
   let more = false;
   for (const [itemId, count] of portions) {
     const item = items.get(itemId);
-    if (!item || !isPickable(item.kind) || count <= 0) continue;
+    if (!item || !countsAsMeal(item) || count <= 0) continue;
     const each = portionGrams(item);
     if (each === null) more = true;
     else grams += each * count;
@@ -736,7 +746,7 @@ export function describeMeals({ grams, more }: { grams: number; more: boolean })
 export function portionSizes(lists: ShoppingList[], totals: Map<string, number>) {
   const meals = lists
     .flatMap((list) => list.items)
-    .filter((item) => isPickable(item.kind))
+    .filter((item) => countsAsMeal(item))
     .sort((a, b) => (totals.get(b.id) ?? 0) - (totals.get(a.id) ?? 0));
   return PLATES.filter(({ size }) => size !== 'none').map((plate) => ({
     ...plate,
@@ -744,14 +754,14 @@ export function portionSizes(lists: ShoppingList[], totals: Map<string, number>)
   }));
 }
 
-/** Foods people picked while nobody has said how big a portion is. */
+/** Meals people picked while nobody has said how big a portion is. */
 export function mealsWithoutSize(
   lists: ShoppingList[],
   totals: Map<string, number>
 ): ShoppingItem[] {
   return lists
     .flatMap((list) => list.items)
-    .filter((item) => isPickable(item.kind) && !plateOf(item) && (totals.get(item.id) ?? 0) > 0);
+    .filter((item) => countsAsMeal(item) && !plateOf(item) && (totals.get(item.id) ?? 0) > 0);
 }
 
 // ---- Rows of the shopping list -----------------------------------------------------------------

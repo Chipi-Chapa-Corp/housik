@@ -26,20 +26,38 @@ async function pickEmoji(page: Page, button: string, emoji: string) {
     .click();
 }
 
-/** Chooses what something is in the open window. */
-async function pickType(page: Page, type: string) {
+/** Chooses By portions / Fixed amount (and optional switches) in the open window. */
+async function pickType(
+  page: Page,
+  mode: 'By portions' | 'Fixed amount',
+  options?: { inTable?: boolean; countAsMeal?: boolean }
+) {
   const dialog = page.locator('dialog[open]');
-  await dialog.getByRole('button', { name: /^Type: / }).click();
-  await dialog.getByRole('option', { name: type, exact: true }).click();
+  const btn = dialog.getByRole('button', { name: mode, exact: true });
+  if ((await btn.getAttribute('aria-pressed')) !== 'true') await btn.click();
+  if (options?.inTable !== undefined) {
+    const sw = dialog.getByRole('switch', { name: 'In meal table' });
+    if ((await sw.getAttribute('aria-checked')) !== String(options.inTable)) await sw.click();
+  }
+  if (options?.countAsMeal !== undefined) {
+    const sw = dialog.getByRole('switch', { name: 'Count as meal' });
+    if ((await sw.getAttribute('aria-checked')) !== String(options.countAsMeal)) await sw.click();
+  }
 }
 
 /** Adds something to a list and leaves its panel open. */
-async function addFood(page: Page, list: string, title: string, kind = 'Food') {
+async function addFood(
+  page: Page,
+  list: string,
+  title: string,
+  kind: 'By portions' | 'Fixed amount' = 'By portions',
+  options?: { inTable?: boolean; countAsMeal?: boolean }
+) {
   await page.getByRole('button', { name: `Add to ${list}`, exact: true }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill(title);
   await pickEmoji(page, 'Choose an emoji', '🍲');
-  await pickType(page, kind);
+  await pickType(page, kind, options);
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();
   return dialog;
@@ -81,7 +99,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(dish.getByLabel('You: how many')).toHaveValue('24');
     await done(page);
     await expect(tile(page, 'Pancakes')).toContainText('×24');
-    await expect(page.getByText('24 portions picked')).toBeVisible();
+    await expect(page.getByText('24 meal portions picked')).toBeVisible();
 
     // Only a real number counts.
     await tile(page, 'Pancakes').click();
@@ -93,14 +111,14 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await mine.press('Enter');
     await done(page);
 
-    // All food goes to Anytime until moved into a meal cell.
-    await addFood(page, 'Drinks', 'Cola', 'Food');
+    // Drinks with In meal table off are picked in portions, but stay out of Anytime and the table.
+    await addFood(page, 'Drinks', 'Cola', 'By portions', { inTable: false });
     await done(page);
-    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(2);
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
     await expect(page.locator('.row.head')).not.toContainText('Drinks');
 
-    // What is just bought has one amount for everyone and joins the milk of the recipe.
-    const milk = await addFood(page, 'Fridge', 'milk', 'Just buy');
+    // Fixed amount has one amount for everyone and joins the milk of the recipe.
+    const milk = await addFood(page, 'Fridge', 'milk', 'Fixed amount');
     await expect(milk.getByText('Portions', { exact: true })).toHaveCount(0);
     await done(page);
 
@@ -128,7 +146,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     ]);
     await expect(dinnerPancakes).toHaveCount(0);
     await expect(tile(page, 'Pancakes')).toContainText('×3');
-    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(2);
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
 
     // Add to breakfast and bump up to 2 portions from the shared board.
     await meal(page, '2026-11-21', 'breakfast').click();
@@ -187,7 +205,7 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(
       meal(guest, '2026-11-21', 'breakfast').getByRole('button', { name: 'Pancakes, 2' })
     ).toBeVisible();
-    await expect(guest.getByText('5 portions picked')).toBeVisible();
+    await expect(guest.getByText('4 meal portions picked')).toBeVisible();
     await guest.keyboard.press('Escape');
 
     // 4 portions of 250 g and one bought by itself.
@@ -198,18 +216,18 @@ test('people pick food, put it in meals and get one shopping list', async ({ pag
     await expect(row.locator('.amount')).toHaveText('1 kg + 1');
     await guest.getByRole('button', { name: 'How is this list made?' }).click();
     await expect(guest.locator('dialog[open]')).toContainText(
-      /Pancakes.*4\s+portions × 250 g.*1 kg.*Just buy.*Milk.*1 kg \+ 1/s
+      /Pancakes.*4\s+portions × 250 g.*1 kg.*Fixed amount.*Milk.*1 kg \+ 1/s
     );
     await guest.keyboard.press('Escape');
     await expect(guest.locator('dialog[open]')).toHaveCount(0);
     // What it is for only shows when it is open.
     await expect(row).not.toContainText('Pancakes');
-    await expect(row).not.toContainText('Just buy');
+    await expect(row).not.toContainText('Fixed amount');
     // Anywhere but the circle shows what it is for.
     await row.getByText('Milk', { exact: true }).first().click();
     await expect(row.locator('.uses > div')).toHaveCount(3);
     await expect(row.locator('.uses > div').first()).toContainText(/4\s+portions × 250 g/);
-    await expect(row.locator('.uses > div').nth(1)).toContainText('Just buy');
+    await expect(row.locator('.uses > div').nth(1)).toContainText('Fixed amount');
     await expect(row.locator('.sum')).toContainText('Together');
     await expect(guest.locator('.line.bought')).toHaveCount(0);
     // It only comes from the lists.
@@ -333,8 +351,8 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
     await done(page);
     await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
 
-    // Add Chips as Food: tile gets + / - stepper (adds to Anytime), synced with board.
-    await addFood(page, 'Sweets', 'Chips', 'Food');
+    // Add Chips with Count as meal off: tile gets + / - stepper (adds to Anytime), synced with board.
+    await addFood(page, 'Sweets', 'Chips', 'By portions', { countAsMeal: false });
     await Promise.all([
       saved(page, 'foodPick'),
       page.locator('dialog[open]').getByRole('button', { name: 'You: one less' }).click()
@@ -361,15 +379,24 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
     await expect(page.locator('[data-at="anytime"] .chip[data-name="Chips"]')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'You: add Chips' })).toBeVisible();
 
-    // Moving to another list keeps portions, and switching to Just buy leaves the table.
-    await expect(page.getByText('1 portion picked')).toBeVisible();
+    // Turning Count as meal off excludes it from meal portions; Fixed amount leaves the table.
+    await expect(page.getByText('1 meal portion picked')).toBeVisible();
     await tile(page, 'Soup').click();
     const sheet = page.locator('dialog[open]');
     await Promise.all([
       saved(page, 'shoppingItem'),
       sheet.getByRole('combobox', { name: /^List/ }).selectOption('Sweets')
     ]);
-    await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Just buy')]);
+    await Promise.all([
+      saved(page, 'shoppingItem'),
+      sheet.getByRole('switch', { name: 'Count as meal' }).click()
+    ]);
+    await done(page);
+    await expect(page.getByText('0 meal portions picked')).toBeVisible();
+    await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
+
+    await tile(page, 'Soup').click();
+    await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Fixed amount')]);
     await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(0);
 
     // Its amount is for everyone, with the unit right next to it.
@@ -403,8 +430,7 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
 
   await addList(page, 'Party');
   const dialog = page.locator('dialog[open]');
-  const type = dialog.getByRole('button', { name: /^Type: / });
-  await addFood(page, 'Party', 'Napkins', 'Just buy');
+  await addFood(page, 'Party', 'Napkins', 'Fixed amount');
   const amount = dialog.getByRole('textbox', { name: 'How much to buy: how many' });
   // A typed amount is saved without Enter too.
   await amount.click();
@@ -430,39 +456,39 @@ test('an item says what it is, whatever list it is in', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Remove Red ones' }).click();
   await expect(amount).toHaveValue('90');
   await done(page);
-  // The next thing starts as the last one was.
+  // The next thing starts with the same options as the last one in the list.
   await page.getByRole('button', { name: 'Add to Party', exact: true }).click();
-  await expect(type).toHaveAccessibleName('Type: Just buy');
+  await expect(dialog.getByRole('button', { name: 'Fixed amount', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await addFood(page, 'Party', 'Cola', 'Food');
+  await addFood(page, 'Party', 'Cola', 'By portions', { inTable: false });
   await done(page);
   await expect(tile(page, 'Cola')).toContainText('×1');
   await expect(tile(page, 'Napkins')).toContainText('90');
 
   await tile(page, 'Napkins').click();
-  await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Food')]);
+  await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'By portions')]);
   await expect(dialog.getByRole('button', { name: 'You: one more' })).toBeVisible();
   await page.reload();
-  await expect(type).toHaveAccessibleName('Type: Food');
+  await expect(dialog.getByRole('button', { name: 'By portions', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
   // Going back shows the old amount again.
-  await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Just buy')]);
+  await Promise.all([saved(page, 'shoppingItem'), pickType(page, 'Fixed amount')]);
   await page.reload();
   await expect(amount).toHaveValue('90');
   await done(page);
 
-  // Only Food can be added to a meal.
+  // Adding directly from Snacks defaults to Count as meal off.
   await meal(page, '2026-11-20', 'snacks').click();
   await dialog.getByRole('button', { name: 'Something new', exact: true }).click();
-  await expect(type).toHaveAccessibleName('Type: Food');
-  await type.press('ArrowDown');
-  await expect(dialog.getByRole('option')).toHaveText([/Food.*picked in portions/i]);
-  // Escape closes only the menu, and the keys work too.
-  await page.keyboard.press('Escape');
-  await expect(dialog.getByRole('option')).toHaveCount(0);
-  await expect(type).toBeFocused();
-  await type.press('ArrowDown');
-  await page.keyboard.press('Enter');
-  await expect(type).toHaveAccessibleName('Type: Food');
+  await expect(dialog.getByRole('switch', { name: 'Count as meal' })).toHaveAttribute(
+    'aria-checked',
+    'false'
+  );
 });
 
 test('people say that they want something that is just bought', async ({ page }) => {
@@ -472,7 +498,7 @@ test('people say that they want something that is just bought', async ({ page })
   await selectTripTab(page, 'Lists');
   await addList(page, 'Snacks');
   const dialog = page.locator('dialog[open]');
-  await addFood(page, 'Snacks', 'Pickles', 'Just buy');
+  await addFood(page, 'Snacks', 'Pickles', 'Fixed amount');
   const amount = dialog.getByRole('textbox', { name: 'How much to buy: how many' });
   await amount.fill('2');
   await Promise.all([saved(page, 'shoppingItem'), amount.press('Enter')]);
@@ -524,20 +550,20 @@ test('cards show only some of the food, and the shopping list is searched', asyn
   const tiles = page.locator('[data-food-id] .title');
 
   await addList(page, 'Party');
-  for (const [title, kind] of [
-    ['Olivier', 'Food'],
-    ['Crisps', 'Food'],
-    ['Cola', 'Food']
-  ]) {
-    await addFood(page, 'Party', title, kind);
+  for (const [title, options] of [
+    ['Olivier', {}],
+    ['Crisps', { countAsMeal: false }],
+    ['Cola', { inTable: false }]
+  ] as const) {
+    await addFood(page, 'Party', title, 'By portions', options);
     await done(page);
   }
   // Nothing can be liked yet.
   await expect(cards).toHaveText([/^\s*Picked 3/, /^\s*Not picked 0/]);
-  await addFood(page, 'Party', 'Napkins', 'Just buy');
+  await addFood(page, 'Party', 'Napkins', 'Fixed amount');
   await done(page);
   await addList(page, 'Home');
-  await addFood(page, 'Home', 'Bin bags', 'Just buy');
+  await addFood(page, 'Home', 'Bin bags', 'Fixed amount');
   await done(page);
   await addList(page, 'Sweets');
   await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Cola', 'Napkins', 'Bin bags']);
@@ -592,7 +618,7 @@ test('cards show only some of the food, and the shopping list is searched', asyn
   await expect(tiles).toHaveText(['Olivier', 'Crisps']);
 
   // Something new is never hidden right away, and another tap on the card shows everything.
-  await addFood(page, 'Sweets', 'Candles', 'Just buy');
+  await addFood(page, 'Sweets', 'Candles', 'Fixed amount');
   await done(page);
   await expect(tiles).toHaveText(['Olivier', 'Crisps', 'Candles']);
   await card('Picked').click();
@@ -766,7 +792,7 @@ test('a dish says how big its portion is', async ({ browser }) => {
     await expect(chosen).toHaveCount(0);
     await done(page);
 
-    await addFood(page, 'Drinks', 'Juice', 'Just buy');
+    await addFood(page, 'Drinks', 'Juice', 'By portions', { inTable: false });
     await expect(dish.getByText('One portion is')).toHaveCount(0);
     await done(page);
 

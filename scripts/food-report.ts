@@ -3,6 +3,7 @@ import { tripDays } from '#lib/dates.ts';
 import {
   everyonesFood,
   formatCount,
+  isInTable,
   isKnownUnit,
   isPickable,
   isVagueUnit,
@@ -249,7 +250,16 @@ function tripReport(
   );
   const food = everyonesFood(memberIds, picks, kinds);
   const waiting = memberIds.filter((id) => waitsForPick(id, shoppingLists, picks)).length;
-  const unplaced = food.flatMap((person) => [...placedFood(person, table).unplaced.values()]);
+  const itemMap = new Map(items.map(({ item }) => [item.id, item]));
+  const unplaced = food.flatMap((person) => {
+    const portions = new Map(
+      [...person.portions].filter(([id]) => {
+        const item = itemMap.get(id);
+        return Boolean(item && isInTable(item));
+      })
+    );
+    return [...placedFood({ ...person, portions }, table).unplaced.values()];
+  });
   lines.push(
     `Portions still to place: ${formatCount(unplaced.reduce((total, portions) => total + portions, 0))}.`,
     `People who still have to pick: ${waiting}.`

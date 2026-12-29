@@ -563,6 +563,8 @@ export const actions: Actions = {
           .slice(0, 20),
         owner_id: ownerId,
         ...(f.has('kind') ? { kind: parseFoodKind(f.get('kind')) } : {}),
+        ...(f.has('in_table') ? { in_table: f.get('in_table') === '1' } : {}),
+        ...(f.has('count_as_meal') ? { count_as_meal: f.get('count_as_meal') === '1' } : {}),
         ...(f.has('emoji') ? { emoji: String(f.get('emoji') || '') } : {}),
         ...(f.has('plate') ? { plate: String(f.get('plate') || '') } : {}),
         ...(f.has('serves') ? { serves: parseItemAmount(f.get('serves')) } : {})

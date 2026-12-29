@@ -749,6 +749,8 @@ test('food tools follow the rules of the Food page', async () => {
       title: 'молоко',
       emoji: '🥛',
       kind: 'food',
+      inTable: false,
+      countAsMeal: false,
       portionSize: 0.2,
       unit: 'л'
     });
@@ -786,8 +788,9 @@ test('food tools follow the rules of the Food page', async () => {
     const fewer = await call('set_food_portions', { itemId: pancakes.id, portions: 2 });
     assert.deepEqual(fewer.meals, [{ day: '2026-12-10', meal: 'dinner', portions: 2 }]);
 
-    // Food can be picked and placed; what is just bought cannot.
+    // Drinks (inTable: false) are only picked, and what is fixed cannot be picked in portions.
     await call('set_food_portions', { itemId: milk.id, portions: 5 });
+    assert.match((await call('place_food', { itemId: milk.id, ...dinner })).error, /no place/);
     assert.match((await call('place_food', { itemId: napkins.id, ...dinner })).error, /no place/);
     assert.match(
       (await call('set_food_portions', { itemId: napkins.id, portions: 1 })).error,
@@ -817,7 +820,7 @@ test('food tools follow the rules of the Food page', async () => {
         person.has_picked
       ]),
       [
-        ['Artem', 7, undefined],
+        ['Artem', 2, undefined],
         ['Zhenya', 2, undefined],
         ['Vadim', 0, false]
       ]

@@ -84,7 +84,7 @@
     new Set(plan.food.filter((food) => food.portions.size > 0).map((food) => food.memberId))
   );
   const counts = $derived(
-    new Map(plan.food.map((food) => [food.memberId, mealPortions(food, plan.kinds)]))
+    new Map(plan.food.map((food) => [food.memberId, mealPortions(food, plan.items)]))
   );
 
   /** Everyone's bar is as long, so that two people can be compared. */
@@ -98,7 +98,7 @@
     const name = look ? plan.nameOf(look) : '';
     const waits = look ? !picking.has(look) : picking.size === 0;
     const title = !waits
-      ? `${name ? `${name} picked ` : ''}${formatCount(count)} ${count === 1 ? 'portion' : 'portions'}${name ? '' : ' picked'}`
+      ? `${name ? `${name} picked ` : ''}${formatCount(count)} meal ${count === 1 ? 'portion' : 'portions'}${name ? '' : ' picked'}`
       : look === plan.me
         ? 'Pick your food'
         : look
@@ -219,7 +219,14 @@
     return list?.id ?? '';
   }
 
-  async function addItem(input: { title: string; list_id: string; kind: FoodKind; emoji: string }) {
+  async function addItem(input: {
+    title: string;
+    list_id: string;
+    kind: FoodKind;
+    in_table: boolean;
+    count_as_meal: boolean;
+    emoji: string;
+  }) {
     const spot = panel?.kind === 'add' ? panel.spot : null;
     const id = await plan.addItem(input, wisher, spot ?? undefined);
     if (!id) return false;

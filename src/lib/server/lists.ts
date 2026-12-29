@@ -286,6 +286,8 @@ function migrateFood(db: Database.Database) {
     shopping_lists: { kind: "TEXT NOT NULL DEFAULT ''" },
     shopping_items: {
       kind: "TEXT NOT NULL DEFAULT ''",
+      in_table: 'INTEGER NOT NULL DEFAULT 1 CHECK(in_table IN (0, 1))',
+      count_as_meal: 'INTEGER NOT NULL DEFAULT 1 CHECK(count_as_meal IN (0, 1))',
       emoji: "TEXT NOT NULL DEFAULT ''",
       image: "TEXT NOT NULL DEFAULT ''",
       // Empty until someone says how big a portion is.
@@ -405,7 +407,7 @@ export function tripLists(
     .all(tripId) as { id: string; trip_id: string; name: string }[];
   const rawItems = db
     .prepare(
-      'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,skipped,bought_by,kind,emoji,image,plate,serves FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
+      'SELECT id,list_id,title,amount,unit,portions,portion_size,owner_id,bought,skipped,bought_by,kind,in_table,count_as_meal,emoji,image,plate,serves FROM shopping_items WHERE trip_id=? ORDER BY bought ASC, position ASC, rowid ASC'
     )
     .all(tripId) as {
     id: string;
@@ -420,6 +422,8 @@ export function tripLists(
     skipped: number;
     bought_by: string | null;
     kind: string;
+    in_table: number;
+    count_as_meal: number;
     emoji: string;
     image: string;
     plate: string;
@@ -476,6 +480,8 @@ export function tripLists(
       portion_size: portionSize,
       owner_id: row.owner_id,
       kind,
+      in_table: row.in_table === 1,
+      count_as_meal: row.count_as_meal === 1,
       emoji: row.emoji,
       image: foodImageUrl(tripId, row.image),
       plate: parsePlate(row.plate),
@@ -595,6 +601,8 @@ export function saveShoppingItem(
     owner_id?: string | null;
     /** Needed for a new item. */
     kind?: FoodKind;
+    in_table?: boolean;
+    count_as_meal?: boolean;
     emoji?: string;
     plate?: string;
     serves?: number;
@@ -602,6 +610,9 @@ export function saveShoppingItem(
 ): string {
   const look = {
     kind: input.kind === undefined ? undefined : parseFoodKind(input.kind),
+    in_table: input.in_table === undefined ? undefined : Number(Boolean(input.in_table)),
+    count_as_meal:
+      input.count_as_meal === undefined ? undefined : Number(Boolean(input.count_as_meal)),
     emoji: input.emoji === undefined ? undefined : parseEmoji(input.emoji),
     plate: input.plate === undefined ? undefined : parsePlate(input.plate),
     serves: input.serves === undefined ? undefined : parseItemAmount(input.serves)

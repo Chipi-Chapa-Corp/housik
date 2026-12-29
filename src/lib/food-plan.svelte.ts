@@ -3,6 +3,7 @@ import { tripDays } from '#lib/dates.ts';
 import {
   changeMeal,
   everyonesFood,
+  isInTable,
   isPickable,
   MAX_PORTIONS,
   mealTable,
@@ -49,6 +50,8 @@ export type ItemPatch = Partial<
     | 'portions'
     | 'portion_size'
     | 'kind'
+    | 'in_table'
+    | 'count_as_meal'
     | 'emoji'
     | 'plate'
     | 'serves'
@@ -99,7 +102,17 @@ export class FoodPlan {
     )
   );
   placed = $derived(
-    new Map(this.food.map((person) => [person.memberId, placedFood(person, this.table)]))
+    new Map(
+      this.food.map((person) => {
+        const portions = new Map(
+          [...person.portions].filter(([id]) => {
+            const item = this.items.get(id);
+            return Boolean(item && isInTable(item));
+          })
+        );
+        return [person.memberId, placedFood({ ...person, portions }, this.table)];
+      })
+    )
   );
   totals = $derived(portionTotals(this.food));
   rows = $derived<ShoppingRow[]>(shoppingRows(this.lists, this.totals));
@@ -155,14 +168,16 @@ export class FoodPlan {
     return this.totals.get(itemId) ?? 0;
   }
 
-  /** Adds or removes 1 portion on a tile (+ adds to Anytime, - removes from Anytime first). */
+  /** Adds or removes 1 portion on a tile (+ adds to Anytime when in table, - removes from Anytime first). */
   stepTile(memberId: string, itemId: string, delta: number) {
-    const kind = this.kinds.get(itemId) ?? 'other';
-    if (!isPickable(kind)) return;
-    const free = this.freeOf(memberId, itemId);
-    if (delta > 0 || free > 0) {
-      this.setCellPortion(memberId, itemId, null, Math.max(0, roundPortions(free + delta)));
-      return;
+    const item = this.items.get(itemId);
+    if (!item || !isPickable(item.kind)) return;
+    if (isInTable(item)) {
+      const free = this.freeOf(memberId, itemId);
+      if (delta > 0 || free > 0) {
+        this.setCellPortion(memberId, itemId, null, Math.max(0, roundPortions(free + delta)));
+        return;
+      }
     }
     const current = this.portionsOf(memberId, itemId);
     this.setPick(memberId, itemId, Math.max(0, roundPortions(current + delta)));
@@ -343,13 +358,30 @@ export class FoodPlan {
 
   /** Adds food and, unless nobody eats it, a portion for the person who added it. */
   async addItem(
-    input: { title: string; list_id: string; kind: FoodKind; emoji: string },
+    input: {
+      title: string;
+      list_id: string;
+      kind: FoodKind;
+      in_table?: boolean;
+      count_as_meal?: boolean;
+      emoji: string;
+    },
     forMember: string | null,
     to?: MealSpot | 'anytime'
   ): Promise<string | null> {
     const list = this.lists.find((entry) => entry.id === input.list_id);
     if (!list) return null;
-    const result = await this.#save('shoppingItem', { ...input, unit: '' });
+    const inTable = to ? true : (input.in_table ?? true);
+    const countAsMeal = input.count_as_meal ?? true;
+    const result = await this.#save('shoppingItem', {
+      title: input.title,
+      list_id: input.list_id,
+      kind: input.kind,
+      in_table: inTable ? '1' : '0',
+      count_as_meal: countAsMeal ? '1' : '0',
+      emoji: input.emoji,
+      unit: ''
+    });
     const id = result.ok ? result.data?.id : undefined;
     if (typeof id !== 'string') return null;
     const pickable = isPickable(input.kind);
@@ -363,6 +395,8 @@ export class FoodPlan {
       portion_size: 1,
       owner_id: null,
       kind: input.kind,
+      in_table: inTable,
+      count_as_meal: countAsMeal,
       emoji: input.emoji,
       image: '',
       plate: '',
@@ -377,15 +411,21 @@ export class FoodPlan {
       entry.id === list.id ? { ...entry, items: [...entry.items, item] } : entry
     );
     if (forMember && pickable) {
-      if (to === 'anytime') this.setCellPortion(forMember, id, null, 1);
-      else if (to) this.setCellPortion(forMember, id, to, 1);
+      if (to === 'anytime' && inTable) this.setCellPortion(forMember, id, null, 1);
+      else if (to && to !== 'anytime' && inTable) this.setCellPortion(forMember, id, to, 1);
       else this.setPick(forMember, id, 1);
     }
     return id;
   }
 
   setItemImage(itemId: string, image: string) {
+    clearTimeout(this.#refresh);
     this.#setItem(itemId, (item) => ({ ...item, image }));
+    if (this.#unsaved === 0)
+      this.#refresh = setTimeout(() => {
+        this.#refresh = undefined;
+        void refreshAll();
+      }, 500);
   }
 
   saveItem(itemId: string, patch: ItemPatch) {
@@ -429,7 +469,8 @@ export class FoodPlan {
       title: item.title,
       unit: item.unit
     };
-    for (const [key, value] of Object.entries(rest)) fields[key] = String(value ?? '');
+    for (const [key, value] of Object.entries(rest))
+      fields[key] = typeof value === 'boolean' ? (value ? '1' : '0') : String(value ?? '');
     if (ingredients) fields.sub_items = JSON.stringify(ingredients);
     void this.#save('shoppingItem', fields);
   }

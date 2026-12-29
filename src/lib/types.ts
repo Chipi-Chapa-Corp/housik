@@ -99,6 +99,10 @@ export type ShoppingItem = {
   portion_size: number;
   owner_id: string | null;
   kind: FoodKind;
+  /** Whether a portioned item can be placed in the meal table and Anytime. */
+  in_table: boolean;
+  /** Whether a portioned item counts toward meal portions, weight, and calories. */
+  count_as_meal: boolean;
   emoji: string;
   image?: string;
   /** How big one portion is. */

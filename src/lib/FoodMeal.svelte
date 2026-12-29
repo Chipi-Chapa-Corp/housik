@@ -4,7 +4,7 @@
   import MemberAvatar from '#lib/MemberAvatar.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isPickable, MEALS, roundPortions, type MealSpot } from '#lib/food.ts';
+  import { formatCount, isInTable, MEALS, roundPortions, type MealSpot } from '#lib/food.ts';
   import type { Member } from '#lib/types.ts';
 
   let {
@@ -49,7 +49,7 @@
   const foods = $derived.by(() => {
     if (!actor || !spot) return [];
     return [...plan.items.values()]
-      .filter((item) => isPickable(item.kind))
+      .filter((item) => isInTable(item))
       .map((item) => {
         const people: { member: Member; name: string; count: number }[] = [];
         let total = 0;

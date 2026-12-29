@@ -9,7 +9,9 @@ import {
   exampleRow,
   EMOJI_CHOICES,
   emojisIn,
+  countsAsMeal,
   foodLetters,
+  isInTable,
   isPickable,
   mealFor,
   mealGrams,
@@ -1033,16 +1035,45 @@ test('Food is pickable and scales shopping rows while Just buy keeps a fixed amo
     portions: 4,
     unit: 'roll'
   });
+  const cola = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'food',
+    in_table: false,
+    count_as_meal: false,
+    title: 'Cola',
+    portion_size: 0.5,
+    unit: 'L'
+  });
+  const crisps = saveShoppingItem(db, 't1', {
+    list_id: list,
+    kind: 'food',
+    in_table: true,
+    count_as_meal: false,
+    title: 'Crisps',
+    portion_size: 1,
+    unit: 'pack'
+  });
   assert.equal(isPickable('food'), true);
   assert.equal(isPickable('other'), false);
 
   setMealPortions(db, 't1', { item_id: chips, member_id: 'm1', ...at(THU, 'snacks'), portions: 1 });
   setMealPortions(db, 't1', { item_id: chips, member_id: 'm2', ...at(THU, 'snacks'), portions: 1 });
+  setFoodPick(db, 't1', { item_id: cola, member_id: 'm1', portions: 4 });
+  setFoodPick(db, 't1', { item_id: crisps, member_id: 'm1', portions: 3 });
   assert.equal(tripPicks(db, 't1').filter((p) => p.item_id === chips).length, 2);
 
-  const lists = tripLists(db, 't1').shoppingLists;
-  const rows = shoppingRows(lists, portionTotals(trip(db).food));
+  const state = trip(db);
+  const items = new Map(state.lists.flatMap((l) => l.items.map((it) => [it.id, it])));
+  assert.equal(isInTable(items.get(cola)!), false);
+  assert.equal(countsAsMeal(items.get(cola)!), false);
+  assert.equal(isInTable(items.get(crisps)!), true);
+  assert.equal(countsAsMeal(items.get(crisps)!), false);
+  assert.equal(mealPortions(state.food[0], items), 1);
+
+  const rows = shoppingRows(state.lists, portionTotals(state.food));
   assert.equal(rows.find((row) => row.name === 'Chips')?.amount, '2 pack');
+  assert.equal(rows.find((row) => row.name === 'Cola')?.amount, '2 L');
+  assert.equal(rows.find((row) => row.name === 'Crisps')?.amount, '3 pack');
   assert.equal(rows.find((row) => row.name === 'Toilet paper')?.amount, '4 roll');
   assert.ok(paper);
 });

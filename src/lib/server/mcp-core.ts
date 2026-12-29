@@ -19,6 +19,7 @@ import {
   emojisIn,
   everyonesFood,
   FOOD_KINDS,
+  isInTable,
   isPickable,
   mealPortions,
   MEALS,
@@ -245,7 +246,17 @@ const ITEM_PROPERTIES = {
     type: 'string',
     enum: [...FOOD_KINDS],
     description:
-      'What the item is. food is picked in portions (set_food_portions), placed in the meal table or Anytime, and its shopping quantity scales by picked portions. other is bought in one fixed amount (only on the shopping list, liked with set_item_wanted).'
+      'How the item is picked. food is picked by portions (set_food_portions) and scales the shopping list. other is bought in one fixed amount (liked with set_item_wanted).'
+  },
+  inTable: {
+    type: 'boolean',
+    description:
+      'For kind food: whether it can be placed in the meal table and Anytime (default true; set false for drinks).'
+  },
+  countAsMeal: {
+    type: 'boolean',
+    description:
+      'For kind food: whether it counts toward meal portions, weight, and calories (default true; set false for snacks and drinks).'
   },
   portions: {
     type: 'number',
@@ -1498,17 +1509,26 @@ function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSna
     kinds
   );
   const totals = portionTotals(food);
+  const items = new Map(
+    snapshot.shoppingLists.flatMap((list) => list.items.map((item) => [item.id, item]))
+  );
   const people = new Map(
-    food.map((person) => [person.memberId, { ...person, ...placedFood(person, table) }])
+    food.map((person) => {
+      const portions = new Map(
+        [...person.portions].filter(([id]) => {
+          const item = items.get(id);
+          return Boolean(item && isInTable(item));
+        })
+      );
+      return [person.memberId, { ...person, ...placedFood({ ...person, portions }, table) }];
+    })
   );
   return {
     kinds,
     slots,
     table,
     people,
-    items: new Map(
-      snapshot.shoppingLists.flatMap((list) => list.items.map((item) => [item.id, item]))
-    ),
+    items,
     rows: shoppingRows(snapshot.shoppingLists, totals)
   };
 }
@@ -1520,7 +1540,7 @@ function formatPersonFood(plan: FoodPlan, member: Member, currentMemberId: strin
     member_id: member.id,
     name: member.name,
     is_current_user: member.id === currentMemberId,
-    meal_portions: mealPortions(person, plan.kinds),
+    meal_portions: mealPortions(person, plan.items),
     ...(person.portions.size ? {} : { has_picked: false })
   };
 }
@@ -1562,6 +1582,9 @@ function formatShoppingItem(
     id: item.id,
     title: item.title,
     kind: item.kind,
+    ...(isPickable(item.kind)
+      ? { in_table: item.in_table, count_as_meal: item.count_as_meal }
+      : {}),
     amount: item.amount,
     portions: item.portions,
     ...(item.unit ? { unit: item.unit } : {}),
@@ -1742,14 +1765,14 @@ function requireFood(
   db: Database.Database,
   tripId: string,
   itemId: string,
-  allowed: (kind: FoodKind) => boolean,
+  allowed: (item: ShoppingItem) => boolean,
   refusal: string
 ) {
   const item = tripLists(db, tripId)
     .shoppingLists.flatMap((list) => list.items)
     .find((entry) => entry.id === itemId);
   if (!item) throw new Error('Item not found.');
-  if (!allowed(item.kind)) throw new Error(refusal);
+  if (!allowed(item)) throw new Error(refusal);
 }
 
 /** One person's food after a change, so the answer can say what is left to do. */
@@ -2292,6 +2315,10 @@ async function executeTripTool(
           unit,
           owner_id: ownerId,
           ...(rawArgs.kind !== undefined ? { kind: parseFoodKind(rawArgs.kind) } : {}),
+          ...(rawArgs.inTable !== undefined ? { in_table: Boolean(rawArgs.inTable) } : {}),
+          ...(rawArgs.countAsMeal !== undefined
+            ? { count_as_meal: Boolean(rawArgs.countAsMeal) }
+            : {}),
           ...(rawArgs.emoji !== undefined ? { emoji: String(rawArgs.emoji) } : {}),
           ...(rawArgs.plate !== undefined ? { plate: String(rawArgs.plate) } : {}),
           ...(rawArgs.serves !== undefined ? { serves: parseItemAmount(rawArgs.serves) } : {})
@@ -2450,7 +2477,7 @@ async function executeTripTool(
         db,
         tripId,
         itemId,
-        isPickable,
+        (item) => isPickable(item.kind),
         'Nobody picks portions of this. It is just bought. Use set_item_wanted.'
       );
       setFoodPick(db, tripId, { item_id: itemId, member_id: memberId, portions });
@@ -2465,7 +2492,7 @@ async function executeTripTool(
         db,
         tripId,
         itemId,
-        (kind) => !isPickable(kind),
+        (item) => !isPickable(item.kind),
         'People pick portions of this with set_food_portions.'
       );
       setFoodPick(db, tripId, {
@@ -2482,7 +2509,7 @@ async function executeTripTool(
       const from = parseMealRef(rawArgs, 'from');
       const to = parseMealRef(rawArgs, 'to');
       if (!from && !to) throw new Error('Choose the meal it goes to or comes from.');
-      requireFood(db, tripId, itemId, isPickable, 'This has no place in the table of meals.');
+      requireFood(db, tripId, itemId, isInTable, 'This has no place in the table of meals.');
       placeFood(db, tripId, {
         item_id: itemId,
         member_id: memberId,
