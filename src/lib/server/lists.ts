@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import {
   foodImageUrl,
   isBatchUnit,
-  isEaten,
+  isPickable,
   listKind,
   parseEmoji,
   parseFoodKind,
@@ -322,14 +322,17 @@ function migrateFood(db: Database.Database) {
 
   const lists = db
     .prepare(
-      `SELECT id,name,is_food,kind FROM shopping_lists
+      `SELECT id,is_food,kind FROM shopping_lists
        WHERE id IN (SELECT list_id FROM shopping_items WHERE kind='')`
     )
-    .all() as { id: string; name: string; is_food: number; kind: string }[];
+    .all() as { id: string; is_food: number; kind: string }[];
   const update = db.prepare("UPDATE shopping_items SET kind=? WHERE list_id=? AND kind=''");
   db.transaction(() => {
-    for (const list of lists)
-      update.run(listKind(list.kind, list.is_food === 1, list.name), list.id);
+    for (const list of lists) update.run(listKind(list.kind, list.is_food === 1), list.id);
+    db.exec(`
+UPDATE shopping_items SET kind='food' WHERE kind IN ('meal','snack','drink');
+UPDATE shopping_lists SET kind='food' WHERE kind IN ('meal','snack','drink');
+`);
   })();
 
   // Ingredients of things to buy used to be multiplied by how many of the thing there were.
@@ -460,7 +463,7 @@ export function tripLists(
     const subItems = subItemsByItem.get(row.id) ?? [];
     const portionSize = storedAmount(row.portion_size) || 1;
     const kind = parseFoodKind(row.kind);
-    const isFood = isEaten(kind);
+    const isFood = isPickable(kind);
     const portions = isFood ? (picked.get(row.id) ?? 0) : roundAmount(storedAmount(row.portions));
     const amount = roundAmount(portions * portionSize);
     const item: ShoppingItem = {
@@ -636,7 +639,7 @@ export function saveShoppingItem(
         : existing.portion_size > 0
           ? existing.portion_size
           : 1;
-    const portions = isEaten(look.kind ?? existing.kind)
+    const portions = isPickable(look.kind ?? existing.kind)
       ? existing.portions
       : input.portions !== undefined
         ? parseItemAmount(input.portions)
@@ -680,7 +683,7 @@ export function saveShoppingItem(
   }
   const portionSize = input.portion_size !== undefined ? parseItemAmount(input.portion_size) : 1;
   if (!look.kind) throw new Error('Choose what it is.');
-  const portions = isEaten(look.kind)
+  const portions = isPickable(look.kind)
     ? 0
     : input.portions !== undefined
       ? parseItemAmount(input.portions)
@@ -722,7 +725,7 @@ function matchIngredients(db: Database.Database, itemId: string, hadIngredients:
   if (!hasIngredients(db, itemId)) return;
   db.prepare(
     `UPDATE shopping_items SET ${hadIngredients ? 'portions=COALESCE(serves,1)' : 'serves=portions'}
-     WHERE id=? AND kind IN ('food','other')`
+     WHERE id=? AND kind='other'`
   ).run(itemId);
 }
 
@@ -741,7 +744,7 @@ export function updateShoppingItemSpec(
     .get(itemId, tripId) as
     { portions: number; portion_size: number; unit: string; kind: FoodKind } | undefined;
   if (!existing) throw new Error('Item not found.');
-  const isFood = isEaten(existing.kind);
+  const isFood = isPickable(existing.kind);
   if (isFood && input.portions !== undefined) {
     throw new Error('People pick the portions of this food themselves.');
   }

@@ -19,8 +19,7 @@ import {
   emojisIn,
   everyonesFood,
   FOOD_KINDS,
-  isEaten,
-  isPlaceable,
+  isPickable,
   mealPortions,
   MEALS,
   mealTable,
@@ -246,7 +245,7 @@ const ITEM_PROPERTIES = {
     type: 'string',
     enum: [...FOOD_KINDS],
     description:
-      'What the item is. meal, snack and drink are eaten in portions (set_food_portions); only meals count as meal portions. food is buyable food without a dish (like chips or mandarins): bought in one amount, liked with set_item_wanted, and can be placed in the meal table. other is non-food just bought (like toilet paper), only on the shopping list.'
+      'What the item is. food is picked in portions (set_food_portions), placed in the meal table or Anytime, and its shopping quantity scales by picked portions. other is bought in one fixed amount (only on the shopping list, liked with set_item_wanted).'
   },
   portions: {
     type: 'number',
@@ -272,7 +271,7 @@ const ITEM_PROPERTIES = {
     type: 'string',
     enum: ['', 'bite', 'small', 'normal', 'big', 'none', 'unset'],
     description:
-      'How big one portion of a meal or a snack is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to go by the recipe again, or unset to leave it without a size whatever the recipe says.'
+      'How big one portion is: bite (up to 75 g), small (about 100 g), normal (about 200 g) or big (300 g or more), or none when it is hard to say. Pass only what the person said: a recipe in grams gets its size without it. Pass "" to go by the recipe again, or unset to leave it without a size whatever the recipe says.'
   },
   serves: {
     type: 'number',
@@ -450,7 +449,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
   {
     name: 'add_shopping_item',
     description:
-      'Add an item to a list. The portions of a meal, snack or drink come from what people picked (set_food_portions), and new food has none. For kind other, portions/amount say how much to buy.',
+      'Add an item to a list. For kind food, portions come from what people pick (set_food_portions), and new food starts at 0. For kind other, portions/amount say how much to buy.',
     inputSchema: schema(
       {
         listId: { type: 'string', description: 'Shopping list ID.' },
@@ -537,7 +536,7 @@ export const HOUSIK_MCP_TOOLS: Tool[] = [
       {
         itemId: {
           type: 'string',
-          description: 'ID of an item of kind meal, snack or drink.'
+          description: 'ID of an item of kind food.'
         },
         portions: {
           type: 'number',
@@ -1499,17 +1498,8 @@ function foodPlan(db: Database.Database, snapshot: ReturnType<typeof loadTripSna
     kinds
   );
   const totals = portionTotals(food);
-  const placeableByMember = new Map(
-    members.map((member) => [member.id, new Map<string, number>()])
-  );
-  for (const pick of picks)
-    if (pick.portions > 0 && isPlaceable(kinds.get(pick.item_id) ?? 'other'))
-      placeableByMember.get(pick.member_id)?.set(pick.item_id, pick.portions);
   const people = new Map(
-    food.map((person) => {
-      const portions = placeableByMember.get(person.memberId) ?? new Map<string, number>();
-      return [person.memberId, { ...person, ...placedFood({ ...person, portions }, table) }];
-    })
+    food.map((person) => [person.memberId, { ...person, ...placedFood(person, table) }])
   );
   return {
     kinds,
@@ -1565,7 +1555,7 @@ function formatShoppingItem(
   picks: FoodPick[],
   includeSubItems: boolean
 ) {
-  const wantedBy = isEaten(item.kind)
+  const wantedBy = isPickable(item.kind)
     ? []
     : picks.filter((pick) => pick.item_id === item.id && pick.portions > 0);
   return {
@@ -2271,7 +2261,7 @@ async function executeTripTool(
           'emoji is required for a new item: ask the person which emoji to show for it, then pass it as emoji.'
         );
       if (!existing && rawArgs.kind === undefined)
-        throw new Error('kind is required for a new item: meal, snack, drink or other.');
+        throw new Error('kind is required for a new item: food or other.');
 
       const portions =
         rawArgs.portions !== undefined ? parseItemAmount(rawArgs.portions) : undefined;
@@ -2460,7 +2450,7 @@ async function executeTripTool(
         db,
         tripId,
         itemId,
-        isEaten,
+        isPickable,
         'Nobody picks portions of this. It is just bought. Use set_item_wanted.'
       );
       setFoodPick(db, tripId, { item_id: itemId, member_id: memberId, portions });
@@ -2475,7 +2465,7 @@ async function executeTripTool(
         db,
         tripId,
         itemId,
-        (kind) => !isEaten(kind),
+        (kind) => !isPickable(kind),
         'People pick portions of this with set_food_portions.'
       );
       setFoodPick(db, tripId, {
@@ -2492,7 +2482,7 @@ async function executeTripTool(
       const from = parseMealRef(rawArgs, 'from');
       const to = parseMealRef(rawArgs, 'to');
       if (!from && !to) throw new Error('Choose the meal it goes to or comes from.');
-      requireFood(db, tripId, itemId, isPlaceable, 'This has no place in the table of meals.');
+      requireFood(db, tripId, itemId, isPickable, 'This has no place in the table of meals.');
       placeFood(db, tripId, {
         item_id: itemId,
         member_id: memberId,

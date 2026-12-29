@@ -388,7 +388,7 @@ test('Housik MCP enforces Telegram OAuth auth, trip allowlist, full CRUD, receip
       listId,
       title: 'Pasta dinner',
       emoji: '🍝',
-      kind: 'meal',
+      kind: 'food',
       amount: 2,
       unit: 'batches',
       subItems: [
@@ -716,7 +716,7 @@ test('food tools follow the rules of the Food page', async () => {
       listId: mains.id,
       title: 'Блины',
       emoji: '🥞',
-      kind: 'meal',
+      kind: 'food',
       serves: 4,
       subItems: [
         { title: 'Молоко', amount: 500, unit: 'мл' },
@@ -731,9 +731,9 @@ test('food tools follow the rules of the Food page', async () => {
       assert.match((await add(args)).error, /emoji is required/);
     assert.match((await add({ emoji: '🍲' })).error, /kind is required/);
     assert.match((await add({ emoji: '🍲', kind: 'soup' })).error, /what it is/);
-    assert.match((await add({ emoji: 'soup', kind: 'meal' })).error, /one emoji/);
+    assert.match((await add({ emoji: 'soup', kind: 'food' })).error, /one emoji/);
     for (const title of ['🍲 Суп', 'Суп 🍲'])
-      assert.match((await add({ title, emoji: '🍲', kind: 'meal' })).error, /leave the emoji out/);
+      assert.match((await add({ title, emoji: '🍲', kind: 'food' })).error, /leave the emoji out/);
     const items = (await call('get_lists', { listId: mains.id })).shopping_lists[0].items;
     assert.deepEqual(
       items.map((item: { title: string }) => item.title),
@@ -748,7 +748,7 @@ test('food tools follow the rules of the Food page', async () => {
       listId: drinks.id,
       title: 'молоко',
       emoji: '🥛',
-      kind: 'drink',
+      kind: 'food',
       portionSize: 0.2,
       unit: 'л'
     });
@@ -786,9 +786,9 @@ test('food tools follow the rules of the Food page', async () => {
     const fewer = await call('set_food_portions', { itemId: pancakes.id, portions: 2 });
     assert.deepEqual(fewer.meals, [{ day: '2026-12-10', meal: 'dinner', portions: 2 }]);
 
-    // Drinks are only picked, and what is just bought isn't.
+    // Food can be picked and placed; what is just bought cannot.
     await call('set_food_portions', { itemId: milk.id, portions: 5 });
-    assert.match((await call('place_food', { itemId: milk.id, ...dinner })).error, /no place/);
+    assert.match((await call('place_food', { itemId: napkins.id, ...dinner })).error, /no place/);
     assert.match(
       (await call('set_food_portions', { itemId: napkins.id, portions: 1 })).error,
       /just bought/
@@ -817,7 +817,7 @@ test('food tools follow the rules of the Food page', async () => {
         person.has_picked
       ]),
       [
-        ['Artem', 2, undefined],
+        ['Artem', 7, undefined],
         ['Zhenya', 2, undefined],
         ['Vadim', 0, false]
       ]
@@ -876,7 +876,7 @@ test('food tools follow the rules of the Food page', async () => {
       [lists.shopping_lists[0].items[0].portions, lists.shopping_lists[0].items[0].sub_items[0]],
       [4, { ...pancakes.sub_items[0], total_amount: 500 }]
     );
-    assert.equal(lists.shopping_lists[0].items[0].kind, 'meal');
+    assert.equal(lists.shopping_lists[0].items[0].kind, 'food');
     const wrong = await call('cross_off_shopping', { names: ['МОЛОКО', 'мука'], state: 'bought' });
     assert.match(wrong.error, /мука.*Nothing was changed/);
     await call('cross_off_shopping', { names: ['МОЛОКО'], state: 'bought' });
@@ -955,7 +955,7 @@ test('Housik MCP supports filtering, pagination, and budget-aware summaries acro
       listId: saladsId,
       title: 'Оливье',
       emoji: '🥗',
-      kind: 'meal',
+      kind: 'food',
       portionSize: 0.5,
       unit: 'кг',
       ownerId: 'm1',
@@ -1256,7 +1256,7 @@ test('MCP sets and clears custom dish images via set_shopping_item_image', async
       ...chat,
       listId: list.data?.id,
       title: 'Crab salad',
-      kind: 'meal',
+      kind: 'food',
       emoji: '🦀'
     });
     const itemId = String(item.data?.id);

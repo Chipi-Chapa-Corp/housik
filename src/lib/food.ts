@@ -8,12 +8,9 @@ import type {
   ShoppingList
 } from './types.ts';
 
-export const FOOD_KINDS = ['meal', 'snack', 'food', 'drink', 'other'] as const satisfies FoodKind[];
+export const FOOD_KINDS = ['food', 'other'] as const satisfies FoodKind[];
 export const KIND_TITLES: Record<FoodKind, string> = {
-  meal: 'Meal',
-  snack: 'Snack',
-  food: 'Food to buy',
-  drink: 'Drink',
+  food: 'Food',
   other: 'Just buy'
 };
 
@@ -26,26 +23,13 @@ export function roundPortions(value: number): number {
 
 // ---- Kinds -------------------------------------------------------------------------------------
 
-/** Matches at the start of a word only, so "фета" isn't found in "конфета". */
-const wordStart = ({ source }: RegExp) => new RegExp(`(?:^|[^\\p{L}])(?:${source})`, 'iu');
-
-const DRINK_WORDS = wordStart(
-  /напит|алко|безалко|вино(\s|$)|пиво|чай|кофе|сок[иа]?(\s|$)|drink|wine|beer|juice|coffee|alcohol/
-);
-const SNACK_WORDS = wordStart(
-  /закус|снек|снэк|перекус|сладк|сладос|десерт|печень|snack|sweet|dessert|cand(y|ies)|crisps/
-);
-
 /**
- * What everything in a list was before items had a kind of their own. Older lists of food only
- * have a name to go by.
+ * What everything in a list was before items had a kind of their own.
  */
-export function listKind(stored: string, isFood: boolean, name: string): FoodKind {
-  if ((FOOD_KINDS as readonly string[]).includes(stored)) return stored as FoodKind;
-  if (!isFood) return 'other';
-  if (DRINK_WORDS.test(name)) return 'drink';
-  if (SNACK_WORDS.test(name)) return 'snack';
-  return 'meal';
+export function listKind(stored: string, isFood: boolean): FoodKind {
+  if (stored === 'food' || stored === 'other') return stored;
+  if (stored === 'meal' || stored === 'snack' || stored === 'drink') return 'food';
+  return isFood ? 'food' : 'other';
 }
 
 export function parseFoodKind(value: unknown): FoodKind {
@@ -54,15 +38,8 @@ export function parseFoodKind(value: unknown): FoodKind {
   return kind as FoodKind;
 }
 
-/** Food picked in portions. Everything else is bought in the amount on the item itself. */
-export const isEaten = (kind: FoodKind) => kind === 'meal' || kind === 'snack' || kind === 'drink';
-
-/** Food that can go to a meal of a day or Anytime. */
-export const isPlaceable = (kind: FoodKind) =>
-  kind === 'meal' || kind === 'snack' || kind === 'food' || (DRINKS_IN_TABLE && kind === 'drink');
-
-/** Items picked with + / - portions (everything except Not Pickable "Just buy"). */
-export const isPickable = (kind: FoodKind) => isPlaceable(kind) || isEaten(kind);
+/** Food picked in portions and placed in the table. Everything else is bought in one fixed amount. */
+export const isPickable = (kind: FoodKind) => kind === 'food';
 
 export const foodImageUrl = (tripId: string, imageId: string | null | undefined) =>
   imageId ? `/trip/${tripId}/food-image/${imageId}` : '';
@@ -126,30 +103,19 @@ export function foodLetters(title: string): string {
 
 // ---- Meals of the trip -------------------------------------------------------------------------
 
-/**
- * Whether drinks have a column in the table. Without it everyone only picks how much they drink,
- * and what is already planned for a day stays in the database.
- */
-export const DRINKS_IN_TABLE: boolean = false;
-
 export const KIND_NOTES: Record<FoodKind, string> = {
-  meal: 'Counts as portions',
-  snack: 'In the table, picked in portions',
-  food: 'In the table, bought in one amount',
-  drink: DRINKS_IN_TABLE ? 'In the table, but not counted' : 'Only picked, not in the table',
+  food: 'Picked in portions, goes in the table',
   other: 'Only on the shopping list'
 };
 
-export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snacks' | 'drinks';
-const ALL_MEALS: { key: MealKey; title: string }[] = [
+export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snacks';
+export const MEALS: { key: MealKey; title: string }[] = [
   { key: 'breakfast', title: 'Breakfast' },
   { key: 'lunch', title: 'Lunch' },
   { key: 'dinner', title: 'Dinner' },
-  { key: 'snacks', title: 'Snacks' },
-  { key: 'drinks', title: 'Drinks' }
+  { key: 'snacks', title: 'Snacks' }
 ];
-export const MEALS = ALL_MEALS.filter(({ key }) => DRINKS_IN_TABLE || key !== 'drinks');
-const EXTRAS: readonly MealKey[] = ['snacks', 'drinks'];
+const EXTRAS: readonly MealKey[] = ['snacks'];
 
 export function parseMeal(value: unknown): MealKey {
   const meal = MEALS.find(({ key }) => key === value);
@@ -159,7 +125,6 @@ export function parseMeal(value: unknown): MealKey {
 
 const MEAL_WORDS: [MealKey, RegExp][] = [
   ['snacks', /snack|\btea\b|coffee|dessert|перекус|снэк|снек|(^|\s)чай|кофе|сладк|торт/i],
-  ['drinks', /drink|\bbar\b|wine|beer|напит|(^|\s)бар(\s|$)|алко/i],
   ['breakfast', /breakfast|brunch|morning|завтрак|бранч|утр/i],
   ['lunch', /lunch|midday|обед|полдн/i],
   ['dinner', /dinner|supper|evening|night|\bnye\b|ужин|вечер|стол|(^|\s)нг(\s|$)/i]
@@ -230,7 +195,7 @@ export function everyonesFood(
 ): PersonFood[] {
   const food = new Map(memberIds.map((id) => [id, new Map<string, number>()]));
   for (const pick of picks)
-    if (pick.portions > 0 && isEaten(kinds.get(pick.item_id) ?? 'other'))
+    if (pick.portions > 0 && isPickable(kinds.get(pick.item_id) ?? 'other'))
       food.get(pick.member_id)?.set(pick.item_id, pick.portions);
   return [...food].map(([memberId, portions]) => ({ memberId, portions }));
 }
@@ -242,7 +207,7 @@ export function waitsForPick(
   picks: FoodPick[]
 ): boolean {
   const eaten = new Set(
-    lists.flatMap((list) => list.items.filter((item) => isEaten(item.kind)).map(({ id }) => id))
+    lists.flatMap((list) => list.items.filter((item) => isPickable(item.kind)).map(({ id }) => id))
   );
   return (
     Boolean(memberId) &&
@@ -255,7 +220,8 @@ export function waitsForPick(
 
 export function mealPortions(food: PersonFood, kinds: Map<string, FoodKind>): number {
   let sum = 0;
-  for (const [itemId, count] of food.portions) if (kinds.get(itemId) === 'meal') sum += count;
+  for (const [itemId, count] of food.portions)
+    if (isPickable(kinds.get(itemId) ?? 'other')) sum += count;
   return roundPortions(sum);
 }
 
@@ -672,8 +638,8 @@ export function parsePlate(value: unknown): SavedPlate {
   return plate.size;
 }
 
-/** Only portioned meals and snacks are served on a plate. */
-export const hasPlate = (kind: FoodKind) => kind === 'meal' || kind === 'snack';
+/** Pickable food can have a portion plate size. */
+export const hasPlate = (kind: FoodKind) => isPickable(kind);
 
 /**
  * What the recipe of one portion weighs. A piece or a pack can weigh anything, so with one of
@@ -735,7 +701,7 @@ export function mealGrams(
   let more = false;
   for (const [itemId, count] of portions) {
     const item = items.get(itemId);
-    if (item?.kind !== 'meal' || count <= 0) continue;
+    if (!item || !isPickable(item.kind) || count <= 0) continue;
     const each = portionGrams(item);
     if (each === null) more = true;
     else grams += each * count;
@@ -770,7 +736,7 @@ export function describeMeals({ grams, more }: { grams: number; more: boolean })
 export function portionSizes(lists: ShoppingList[], totals: Map<string, number>) {
   const meals = lists
     .flatMap((list) => list.items)
-    .filter((item) => item.kind === 'meal')
+    .filter((item) => isPickable(item.kind))
     .sort((a, b) => (totals.get(b.id) ?? 0) - (totals.get(a.id) ?? 0));
   return PLATES.filter(({ size }) => size !== 'none').map((plate) => ({
     ...plate,
@@ -778,14 +744,14 @@ export function portionSizes(lists: ShoppingList[], totals: Map<string, number>)
   }));
 }
 
-/** Meals people picked while nobody has said how big a portion is. */
+/** Foods people picked while nobody has said how big a portion is. */
 export function mealsWithoutSize(
   lists: ShoppingList[],
   totals: Map<string, number>
 ): ShoppingItem[] {
   return lists
     .flatMap((list) => list.items)
-    .filter((item) => item.kind === 'meal' && !plateOf(item) && (totals.get(item.id) ?? 0) > 0);
+    .filter((item) => isPickable(item.kind) && !plateOf(item) && (totals.get(item.id) ?? 0) > 0);
 }
 
 // ---- Rows of the shopping list -----------------------------------------------------------------
@@ -812,7 +778,7 @@ export function shoppingRows(lists: ShoppingList[], totals: Map<string, number>)
   };
   for (const list of lists) {
     for (const item of list.items) {
-      const portions = isEaten(item.kind) ? (totals.get(item.id) ?? 0) : item.portions;
+      const portions = isPickable(item.kind) ? (totals.get(item.id) ?? 0) : item.portions;
       if (portions <= 0) continue;
       const parts = item.sub_items.length
         ? item.sub_items.map((sub) => ({

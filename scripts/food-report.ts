@@ -3,9 +3,8 @@ import { tripDays } from '#lib/dates.ts';
 import {
   everyonesFood,
   formatCount,
-  isEaten,
   isKnownUnit,
-  isPlaceable,
+  isPickable,
   isVagueUnit,
   mealFor,
   mealTable,
@@ -232,7 +231,7 @@ function tripReport(
   const count = (kind: string) => items.filter(({ item }) => item.kind === kind).length;
   lines.push(
     `${days.length} days, ${memberIds.length} people, ${shoppingLists.length} lists, ${items.length} items, ${items.reduce((sum, { item }) => sum + item.sub_items.length, 0)} ingredients.`,
-    `Items: ${count('meal')} meals, ${count('snack')} snacks, ${count('drink')} drinks, ${count('other')} just buy.`
+    `Items: ${count('food')} food, ${count('other')} just buy.`
   );
 
   // Meals and portions
@@ -250,12 +249,7 @@ function tripReport(
   );
   const food = everyonesFood(memberIds, picks, kinds);
   const waiting = memberIds.filter((id) => waitsForPick(id, shoppingLists, picks)).length;
-  const unplaced = food.flatMap((person) => {
-    const portions = new Map(
-      [...person.portions].filter(([id]) => isPlaceable(kinds.get(id) ?? 'other'))
-    );
-    return [...placedFood({ ...person, portions }, table).unplaced.values()];
-  });
+  const unplaced = food.flatMap((person) => [...placedFood(person, table).unplaced.values()]);
   lines.push(
     `Portions still to place: ${formatCount(unplaced.reduce((total, portions) => total + portions, 0))}.`,
     `People who still have to pick: ${waiting}.`
@@ -291,8 +285,8 @@ function tripReport(
     `Units without an amount: ${listed(isVagueUnit)}.`,
     `Other units, shown as written: ${listed((unit) => !isKnownUnit(unit) && !isVagueUnit(unit))}.`,
     `Dishes that ask how many portions one makes: ${pick((item) => item.batch)}.`,
-    `Food where one portion is one of its unit: ${pick((item) => isEaten(item.kind) && !item.sub_items.length && item.unit !== '' && !item.batch && item.portion_size === 1)}.`,
-    `Things to buy with no amount: ${pick((item) => !isEaten(item.kind) && item.amount <= 0)}.`,
+    `Food where one portion is one of its unit: ${pick((item) => isPickable(item.kind) && !item.sub_items.length && item.unit !== '' && !item.batch && item.portion_size === 1)}.`,
+    `Things to buy with no amount: ${pick((item) => !isPickable(item.kind) && item.amount <= 0)}.`,
     `Ingredients with no amount: ${items.flatMap(({ item }) => item.sub_items).filter((sub) => sub.amount <= 0).length}.`
   );
   return lines;

@@ -67,7 +67,7 @@ export type ViewerItem = {
   width?: number;
   height?: number;
 };
-export type FoodKind = 'meal' | 'snack' | 'food' | 'drink' | 'other';
+export type FoodKind = 'food' | 'other';
 /** How many portions of a food someone wants on the trip, whether or not it has a meal yet. */
 export type FoodPick = {
   item_id: string;

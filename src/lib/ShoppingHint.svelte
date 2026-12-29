@@ -2,13 +2,13 @@
   import FoodPicture from '#lib/FoodPicture.svelte';
   import HintButton from '#lib/HintButton.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { exampleRow, gramUnit, isEaten, KIND_TITLES } from '#lib/food.ts';
+  import { exampleRow, gramUnit, isPickable, KIND_TITLES } from '#lib/food.ts';
   import PortionsOf from '#lib/PortionsOf.svelte';
 
   let { plan }: { plan: FoodPlan } = $props();
 
   const SHOWN = 2;
-  const isPicked = (itemId: string) => isEaten(plan.items.get(itemId)?.kind ?? 'other');
+  const isPicked = (itemId: string) => isPickable(plan.items.get(itemId)?.kind ?? 'other');
   const row = $derived(exampleRow(plan.rows, isPicked));
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
   const twoNames = $derived(gramUnit(plan.names) === 'г' ? ['Яйца', 'Яйцо'] : ['Eggs', 'Egg']);

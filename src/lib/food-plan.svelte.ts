@@ -3,9 +3,7 @@ import { tripDays } from '#lib/dates.ts';
 import {
   changeMeal,
   everyonesFood,
-  isEaten,
   isPickable,
-  isPlaceable,
   MAX_PORTIONS,
   mealTable,
   moveOne,
@@ -100,18 +98,9 @@ export class FoodPlan {
       this.kinds
     )
   );
-  placed = $derived.by(() => {
-    const byMember = new Map(this.members.map((member) => [member.id, new Map<string, number>()]));
-    for (const pick of this.picks)
-      if (pick.portions > 0 && isPlaceable(this.kinds.get(pick.item_id) ?? 'other'))
-        byMember.get(pick.member_id)?.set(pick.item_id, pick.portions);
-    return new Map(
-      [...byMember].map(([memberId, portions]) => [
-        memberId,
-        placedFood({ memberId, portions }, this.table)
-      ])
-    );
-  });
+  placed = $derived(
+    new Map(this.food.map((person) => [person.memberId, placedFood(person, this.table)]))
+  );
   totals = $derived(portionTotals(this.food));
   rows = $derived<ShoppingRow[]>(shoppingRows(this.lists, this.totals));
   openRows = $derived(this.rows.filter((row) => row.state === 'open').length);
@@ -122,27 +111,6 @@ export class FoodPlan {
 
   memberById = $derived(new Map(this.members.map((member) => [member.id, member])));
   personById = $derived(new Map(this.food.map((person) => [person.memberId, person])));
-  picksByMember = $derived.by(() => {
-    const map = new Map<string, Map<string, number>>();
-    for (const pick of this.picks) {
-      if (pick.portions <= 0) continue;
-      let own = map.get(pick.member_id);
-      if (!own) {
-        own = new Map();
-        map.set(pick.member_id, own);
-      }
-      own.set(pick.item_id, pick.portions);
-    }
-    return map;
-  });
-  pickTotalsAll = $derived.by(() => {
-    const map = new Map<string, number>();
-    for (const pick of this.picks) {
-      if (pick.portions <= 0) continue;
-      map.set(pick.item_id, roundPortions((map.get(pick.item_id) ?? 0) + pick.portions));
-    }
-    return map;
-  });
   wantedByItem = $derived.by(() => {
     const map = new Map<string, Set<string>>();
     for (const pick of this.picks) {
@@ -180,23 +148,21 @@ export class FoodPlan {
   }
 
   portionsOf(memberId: string, itemId: string): number {
-    return this.picksByMember.get(memberId)?.get(itemId) ?? 0;
+    return this.person(memberId)?.portions.get(itemId) ?? 0;
   }
 
   totalPickedOf(itemId: string): number {
-    return this.pickTotalsAll.get(itemId) ?? 0;
+    return this.totals.get(itemId) ?? 0;
   }
 
   /** Adds or removes 1 portion on a tile (+ adds to Anytime, - removes from Anytime first). */
   stepTile(memberId: string, itemId: string, delta: number) {
     const kind = this.kinds.get(itemId) ?? 'other';
     if (!isPickable(kind)) return;
-    if (isPlaceable(kind)) {
-      const free = this.freeOf(memberId, itemId);
-      if (delta > 0 || free > 0) {
-        this.setCellPortion(memberId, itemId, null, Math.max(0, roundPortions(free + delta)));
-        return;
-      }
+    const free = this.freeOf(memberId, itemId);
+    if (delta > 0 || free > 0) {
+      this.setCellPortion(memberId, itemId, null, Math.max(0, roundPortions(free + delta)));
+      return;
     }
     const current = this.portionsOf(memberId, itemId);
     this.setPick(memberId, itemId, Math.max(0, roundPortions(current + delta)));
@@ -386,14 +352,14 @@ export class FoodPlan {
     const result = await this.#save('shoppingItem', { ...input, unit: '' });
     const id = result.ok ? result.data?.id : undefined;
     if (typeof id !== 'string') return null;
-    const eaten = isEaten(input.kind);
+    const pickable = isPickable(input.kind);
     const item: ShoppingItem = {
       id,
       list_id: list.id,
       title: input.title,
-      amount: eaten ? 0 : 1,
+      amount: pickable ? 0 : 1,
       unit: '',
-      portions: eaten ? 0 : 1,
+      portions: pickable ? 0 : 1,
       portion_size: 1,
       owner_id: null,
       kind: input.kind,
@@ -410,11 +376,10 @@ export class FoodPlan {
     this.lists = this.lists.map((entry) =>
       entry.id === list.id ? { ...entry, items: [...entry.items, item] } : entry
     );
-    if (forMember) {
-      if (to === 'anytime' && isPlaceable(input.kind)) this.setCellPortion(forMember, id, null, 1);
-      else if (to && to !== 'anytime' && isPlaceable(input.kind))
-        this.setCellPortion(forMember, id, to, 1);
-      else if (eaten) this.setPick(forMember, id, 1);
+    if (forMember && pickable) {
+      if (to === 'anytime') this.setCellPortion(forMember, id, null, 1);
+      else if (to) this.setCellPortion(forMember, id, to, 1);
+      else this.setPick(forMember, id, 1);
     }
     return id;
   }
@@ -443,7 +408,7 @@ export class FoodPlan {
         })) ?? before.sub_items
     };
     // What is just bought has the ingredients as they are written, like on the server.
-    if (!isEaten(item.kind) && item.sub_items.length) {
+    if (!isPickable(item.kind) && item.sub_items.length) {
       if (before.sub_items.length) item.portions = item.serves;
       else item.serves = item.portions;
     }

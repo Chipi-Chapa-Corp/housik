@@ -13,7 +13,7 @@
     type MealKey,
     type MealSpot
   } from '#lib/food.ts';
-  import type { FoodKind, Member } from '#lib/types.ts';
+  import type { Member } from '#lib/types.ts';
 
   let {
     plan,
@@ -38,7 +38,6 @@
     emoji: string;
     image: string;
     title: string;
-    kind: FoodKind;
     total: number;
     mine: number;
     people: { member: Member; name: string; count: number }[];
@@ -73,7 +72,6 @@
         emoji: item.emoji,
         image: item.image ?? '',
         title: item.title,
-        kind: item.kind,
         total,
         mine: actor ? (perMember.get(actor) ?? 0) : 0,
         people

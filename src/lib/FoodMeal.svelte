@@ -3,7 +3,7 @@
   import FoodPicture from '#lib/FoodPicture.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { formatCount, isPlaceable, MEALS, type MealSpot } from '#lib/food.ts';
+  import { formatCount, isPickable, MEALS, type MealSpot } from '#lib/food.ts';
 
   let {
     plan,
@@ -35,25 +35,15 @@
 
   const foods = $derived.by(() => {
     if (!actor || !spot) return [];
-    const snacksFirst = spot === 'anytime' || place?.meal === 'snacks';
-    const drinksFirst = place?.meal === 'drinks';
-    const rank = (kind: string) => {
-      if (drinksFirst) return kind === 'drink' ? 0 : 1;
-      if (snacksFirst) return kind === 'snack' || kind === 'food' ? 0 : 1;
-      return kind === 'meal' ? 0 : 1;
-    };
     return [...plan.items.values()]
-      .filter((item) => isPlaceable(item.kind))
+      .filter((item) => isPickable(item.kind))
       .map((item) => ({
         id: item.id,
         title: item.title,
         emoji: item.emoji,
         image: item.image ?? '',
-        kind: item.kind,
-        here: plan.cellPortions(actor, item.id, place),
-        rank: rank(item.kind)
-      }))
-      .sort((a, b) => a.rank - b.rank);
+        here: plan.cellPortions(actor, item.id, place)
+      }));
   });
 
   const inHere = $derived(foods.filter((food) => food.here > 0));

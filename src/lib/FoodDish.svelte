@@ -14,7 +14,6 @@
     formatCount,
     gramUnit,
     hasPlate,
-    isEaten,
     isPickable,
     isVagueUnit,
     MAX_PORTIONS,
@@ -44,7 +43,6 @@
   type Ingredient = { id: string; title: string; amount: string; unit: string };
 
   const itemId = untrack(() => item.id);
-  const eaten = $derived(isEaten(item.kind));
   const pickable = $derived(isPickable(item.kind));
   const wantedBy = $derived(plan.wantedBy(item.id));
   const plate = $derived(plateOf(item));
@@ -105,11 +103,7 @@
       plan.members.reduce((sum, member) => sum + plan.portionsOf(member.id, item.id), 0)
     )
   );
-  const showsPortion = $derived(
-    eaten &&
-      !ingredients.length &&
-      (item.kind === 'drink' || item.unit !== '' || item.portion_size !== 1)
-  );
+  const showsPortion = $derived(pickable && !ingredients.length);
   const notes = $derived(
     plan.slots.flatMap((slot) =>
       slot.entries
@@ -279,7 +273,7 @@
       </section>
     {/if}
 
-    {#if !eaten && !ingredients.length}
+    {#if !pickable && !ingredients.length}
       <section class="buy" aria-label="How much to buy">
         <h3>How much to buy</h3>
         <div>
@@ -318,7 +312,7 @@
       {/if}
       <div class="heading">
         <h3>Ingredients</h3>
-        {#if eaten && ingredients.length && !item.batch}
+        {#if pickable && ingredients.length && !item.batch}
           <span class="serves"
             >for
             <Stepper

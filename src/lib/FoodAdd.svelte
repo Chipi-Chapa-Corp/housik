@@ -5,7 +5,7 @@
   import KindSelect from '#lib/KindSelect.svelte';
   import Modal from '#lib/Modal.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
-  import { FOOD_KINDS, isPlaceable, type MealKey } from '#lib/food.ts';
+  import { FOOD_KINDS, isPickable, type MealKey } from '#lib/food.ts';
   import type { FoodKind } from '#lib/types.ts';
 
   let {
@@ -37,16 +37,10 @@
   let chosen = $state(untrack(() => listId));
   let saving = $state(false);
   const list = $derived(plan.lists.find((entry) => entry.id === chosen) ?? plan.lists[0]);
-  const kinds = $derived(meal ? FOOD_KINDS.filter(isPlaceable) : FOOD_KINDS);
+  const kinds = $derived(meal ? FOOD_KINDS.filter(isPickable) : FOOD_KINDS);
   /** Until someone chooses, the same as what was added to the list last. */
   let chosenKind = $state<FoodKind | null>(null);
-  const kind = $derived(
-    chosenKind ??
-      (meal
-        ? ({ snacks: 'snack', drinks: 'drink' } as Partial<Record<MealKey, FoodKind>>)[meal]
-        : list?.items.at(-1)?.kind) ??
-      'meal'
-  );
+  const kind = $derived(chosenKind ?? (meal ? 'food' : list?.items.at(-1)?.kind) ?? 'food');
 
   async function add(event: SubmitEvent) {
     event.preventDefault();

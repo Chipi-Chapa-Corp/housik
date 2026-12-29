@@ -168,7 +168,7 @@ test('an item changed from something to buy to food asks people for portions', (
   migrateLists(db);
   const salad = () => tripLists(db, 't1').shoppingLists[0].items[0];
   const { id, list_id, title, unit } = salad();
-  saveShoppingItem(db, 't1', { id, list_id, title, unit, kind: 'meal' });
+  saveShoppingItem(db, 't1', { id, list_id, title, unit, kind: 'food' });
   assert.equal(salad().amount, 0);
   saveShoppingItem(db, 't1', { id, list_id, title, unit, kind: 'other' });
   assert.equal(salad().amount, 54);

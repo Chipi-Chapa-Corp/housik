@@ -52,14 +52,14 @@ test('shopping lists, numeric quantities, units, and bought sorting work end to 
   saveShoppingList(db, 't1', { id: groceries, name: 'Food' });
   const milk = saveShoppingItem(db, 't1', {
     list_id: groceries,
-    kind: 'meal',
+    kind: 'food',
     title: 'Oat milk',
     portion_size: 0.5,
     unit: 'L'
   });
   const bread = saveShoppingItem(db, 't1', {
     list_id: groceries,
-    kind: 'meal',
+    kind: 'food',
     title: 'Bread',
     unit: ''
   });
@@ -325,7 +325,7 @@ test('shopping item per-portion size, portions people picked, and dish owner wor
   const food = saveShoppingList(db, 't1', { name: 'Food' });
   const lasagna = saveShoppingItem(db, 't1', {
     list_id: food,
-    kind: 'meal',
+    kind: 'food',
     title: 'Lasagna',
     portion_size: 2,
     unit: 'portions',
@@ -492,7 +492,7 @@ INSERT INTO shopping_sub_items VALUES ('s1','t1','i2','Pasta',50,'g',0);
   assert.equal(items[1].sub_items.length, 1);
 
   const { title, unit } = tripLists(db, 't1').shoppingLists[0].items[1];
-  saveShoppingItem(db, 't1', { id: 'i2', list_id: 'l1', title, unit, kind: 'meal' });
+  saveShoppingItem(db, 't1', { id: 'i2', list_id: 'l1', title, unit, kind: 'food' });
   setFoodPick(db, 't1', { item_id: 'i2', member_id: 'm1', portions: 2 });
   updateShoppingItemSpec(db, 't1', 'i2', { portion_size: 250, unit: 'g' });
   const updated = tripLists(db, 't1').shoppingLists[0].items[1];

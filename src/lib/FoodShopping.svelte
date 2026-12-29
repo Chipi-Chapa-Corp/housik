@@ -10,7 +10,6 @@
   import ShoppingHint from '#lib/ShoppingHint.svelte';
   import type { FoodPlan } from '#lib/food-plan.svelte.ts';
   import {
-    isEaten,
     isPickable,
     KIND_TITLES,
     searchRows,
@@ -35,7 +34,7 @@
   let searchField = $state<HTMLInputElement>();
   const rows = $derived(searchRows(plan.rows, search));
   const lang = (text: string) => (/[а-яё]/i.test(text) ? 'ru' : undefined);
-  const isPicked = (use: ShoppingUse) => isEaten(plan.items.get(use.itemId)?.kind ?? 'other');
+  const isPicked = (use: ShoppingUse) => isPickable(plan.items.get(use.itemId)?.kind ?? 'other');
 
   function rowLikes(row: ShoppingRow): string[] {
     const ids = new Set<string>();
