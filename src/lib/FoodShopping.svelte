@@ -434,14 +434,8 @@
 
   .aisles {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
-    overflow-x: auto;
-    padding: 2px 0;
-    scrollbar-width: none;
-  }
-
-  .aisles::-webkit-scrollbar {
-    display: none;
   }
 
   .aisle-pill {
