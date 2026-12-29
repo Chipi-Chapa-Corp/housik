@@ -777,7 +777,6 @@
   }
 
   .cell {
-    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-content: center;
@@ -836,7 +835,6 @@
   }
 
   .chip {
-    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 3px;
@@ -889,8 +887,9 @@
   }
 
   .chip .pic {
-    display: grid;
-    place-items: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     pointer-events: none;
   }
 
@@ -904,8 +903,9 @@
   }
 
   .chip > i.badge {
-    display: inline-grid;
-    place-items: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
@@ -920,19 +920,19 @@
   }
 
   .add {
-    display: grid;
-    place-items: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 28px;
     height: 28px;
     border-radius: 99px;
     color: var(--ink-3);
-    opacity: 0.8;
   }
 
   .add.inline {
     width: 30px;
     height: 30px;
-    opacity: 0.6;
+    color: color-mix(in srgb, var(--ink-3) 72%, transparent);
   }
 
   @media (max-width: 820px) {
@@ -947,7 +947,6 @@
 
   .cell:hover .add,
   .add:focus-visible {
-    opacity: 1;
     color: var(--ink);
     background: rgba(255, 255, 255, 0.38);
   }

@@ -1048,11 +1048,11 @@ legend {
   width: var(--pill-w, 0px);
   height: var(--pill-h, 0px);
   transform: translate3d(var(--pill-x, 0px), var(--pill-y, 0px), 0);
-  will-change: transform, width;
 }
 
 .is-sliding > .slide-pill {
   opacity: 1;
+  will-change: transform, width;
 }
 
 .slide-pill.ready {
