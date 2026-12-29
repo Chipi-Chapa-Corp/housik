@@ -235,7 +235,7 @@
       method: 'POST',
       body: form,
       signal: AbortSignal.any([
-        AbortSignal.timeout(90_000),
+        AbortSignal.timeout(150_000),
         ...(controller ? [controller.signal] : [])
       ])
     });
