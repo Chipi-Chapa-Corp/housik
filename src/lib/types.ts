@@ -18,6 +18,8 @@ export type Expense = {
   id: string;
   trip_id: string;
   title: string;
+  original_title?: string;
+  image?: string;
   amount: number;
   input_amount?: number | null;
   input_currency?: 'EUR' | 'CZK';

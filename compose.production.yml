@@ -32,6 +32,7 @@ services:
       OPENAI_CACHE_WRITE_USD_PER_MILLION: '${OPENAI_CACHE_WRITE_USD_PER_MILLION:-}'
       OPENAI_OUTPUT_USD_PER_MILLION: '${OPENAI_OUTPUT_USD_PER_MILLION:-}'
       OPENAI_RESPONSES_URL: '${OPENAI_RESPONSES_URL:-https://api.openai.com/v1/responses}'
+      SEARXNG_URL: '${SEARXNG_URL:-http://searxng:8080}'
       EXCHANGE_RATE_URL: '${EXCHANGE_RATE_URL:-}'
     healthcheck:
       test:
@@ -51,6 +52,7 @@ services:
     networks:
       - default
       - housik-mcp
+      - searxng
 
 volumes:
   housik_data:
@@ -61,6 +63,9 @@ networks:
   default:
   housik-mcp:
     name: ${HOUSIK_MCP_NETWORK:-housik-mcp}
+    external: true
+  searxng:
+    name: ${SEARXNG_NETWORK:-context-tg_default}
     external: true
 
 x-pm3:

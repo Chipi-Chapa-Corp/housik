@@ -12,6 +12,8 @@
     maxReceipts,
     maxReceiptBytes,
     receiptScanConcurrency,
+    expenseImageUrl,
+    distinctOriginalTitle,
     type ReceiptReviewItem,
     type ReceiptReview
   } from './receipts';
@@ -266,11 +268,21 @@
             receipt.status = value.status;
             receipt.error = value.error || '';
             receipt.items = value.items.length
-              ? value.items.map((item: { title: string; amount: number; currency: string }) => ({
-                  title: item.title,
-                  amount: (item.amount / 100).toFixed(2),
-                  currency: item.currency === 'EUR' ? 'EUR' : 'CZK'
-                }))
+              ? value.items.map(
+                  (item: {
+                    title: string;
+                    original_title?: string;
+                    image?: string;
+                    amount: number;
+                    currency: string;
+                  }) => ({
+                    title: item.title,
+                    original_title: item.original_title || '',
+                    image: item.image || '',
+                    amount: (item.amount / 100).toFixed(2),
+                    currency: item.currency === 'EUR' ? 'EUR' : 'CZK'
+                  })
+                )
               : [{ title: '', amount: '', currency: 'CZK', expanded: true }];
           } catch (cause) {
             if (token !== generation) return;
@@ -352,14 +364,18 @@
           date,
           members,
           tag_ids,
-          items: items.map(({ title, amount, currency, date, members, tag_ids }) => ({
-            title,
-            amount,
-            currency,
-            date,
-            members,
-            tag_ids
-          }))
+          items: items.map(
+            ({ title, original_title, image, amount, currency, date, members, tag_ids }) => ({
+              title,
+              original_title,
+              image,
+              amount,
+              currency,
+              date,
+              members,
+              tag_ids
+            })
+          )
         })
       );
       formData.set('receipts', JSON.stringify(reviews));
@@ -592,6 +608,7 @@
             <div class="review-item-list native-scroll">
               {#each activeReceipt.items as item, i}
                 {@const override = itemOverrideLabel(activeReceipt, item)}
+                {@const original = distinctOriginalTitle(item.title, item.original_title)}
                 <div class="review-product" class:editing={Boolean(item.expanded)}>
                   <div class="review-item-row">
                     <button
@@ -599,11 +616,24 @@
                       class="review-item-open"
                       onclick={() => (item.expanded = !item.expanded)}
                     >
-                      <span class="review-item-name-wrap">
-                        <span class="review-item-name" class:placeholder={!item.title}
-                          >{item.title || 'New item'}</span
-                        >
-                        {#if override}<span class="override-badge">{override}</span>{/if}
+                      {#if item.image}
+                        <span class="expense-thumb sm">
+                          <img
+                            src={expenseImageUrl(tripId, item.image)}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </span>
+                      {/if}
+                      <span class="review-item-text">
+                        <span class="review-item-name-wrap">
+                          <span class="review-item-name" class:placeholder={!item.title}
+                            >{item.title || 'New item'}</span
+                          >
+                          {#if override}<span class="override-badge">{override}</span>{/if}
+                        </span>
+                        {#if original}<span class="review-item-orig">{original}</span>{/if}
                       </span>
                       <span class="dot-leader" aria-hidden="true"></span>
                       <strong class="review-item-price">{itemPrice(item)}</strong>
@@ -671,6 +701,13 @@
                           selected={item.members ?? activeReceipt.members}
                           onchange={(ids) => (item.members = ids)}
                         />
+                        {#if item.image}
+                          <button
+                            class="text-btn reset-btn danger"
+                            type="button"
+                            onclick={() => (item.image = '')}>Remove photo</button
+                          >
+                        {/if}
                         {#if item.date !== undefined || item.members !== undefined || item.tag_ids !== undefined}
                           <button
                             class="text-btn reset-btn"
@@ -1071,10 +1108,24 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     padding: 2px 0;
     text-align: left;
+  }
+  .review-item-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .review-item-orig {
+    font-size: 0.8125rem;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .review-item-name-wrap {
     display: inline-flex;

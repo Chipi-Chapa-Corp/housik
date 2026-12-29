@@ -28,6 +28,7 @@ import {
 } from '#lib/server/receipts.ts';
 import { removePlacePhotoFiles } from '#lib/server/place-photos.ts';
 import { removeFoodImageFiles } from '#lib/server/food-images.ts';
+import { clearExpenseImage, removeExpenseImageFiles } from '#lib/server/expense-images.ts';
 import { googlePhotos } from '#lib/server/google-photos.ts';
 import { amountInput, convertInput, exchangeRates } from '#lib/server/exchange-rates.ts';
 import {
@@ -174,12 +175,17 @@ export const actions: Actions = {
             .prepare("SELECT image FROM shopping_items WHERE trip_id=? AND image!=''")
             .all(s.trip_id) as { image: string }[]
         ).map((row) => row.image);
+        const expenseImageIds = (
+          db.prepare("SELECT image FROM expenses WHERE trip_id=? AND image!=''").all(s.trip_id) as {
+            image: string;
+          }[]
+        ).map((row) => row.image);
         db.prepare('DELETE FROM payments WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM expenses WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM receipt_drafts WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM receipts WHERE trip_id=?').run(s.trip_id);
         db.prepare('DELETE FROM trips WHERE id=?').run(s.trip_id);
-        return { receiptIds, photoIds, foodImageIds };
+        return { receiptIds, photoIds, foodImageIds, expenseImageIds };
       }
       if (trip.owner_id === s.user.id)
         db.prepare('UPDATE trips SET owner_id=? WHERE id=?').run(nextOwner.user_id, s.trip_id);
@@ -222,11 +228,17 @@ export const actions: Actions = {
           }
         }
       }
-      return { receiptIds: [] as string[], photoIds: [] as string[], foodImageIds: [] as string[] };
+      return {
+        receiptIds: [] as string[],
+        photoIds: [] as string[],
+        foodImageIds: [] as string[],
+        expenseImageIds: [] as string[]
+      };
     })();
     if (cleanup.receiptIds.length) await removeReceiptFiles(cleanup.receiptIds);
     if (cleanup.photoIds.length) await removePlacePhotoFiles(cleanup.photoIds);
     if (cleanup.foodImageIds.length) await removeFoodImageFiles(cleanup.foodImageIds);
+    if (cleanup.expenseImageIds.length) await removeExpenseImageFiles(cleanup.expenseImageIds);
     redirect(303, '/');
   }),
   logout: (event) => {
@@ -343,9 +355,18 @@ export const actions: Actions = {
       assertAllocations(s.trip_id);
     })();
   }),
-  deleteExpense: wrap((event, f) => {
+  deleteExpense: wrap(async (event, f) => {
     const s = requireSession(event);
-    db.prepare('DELETE FROM expenses WHERE id=? AND trip_id=?').run(text(f, 'id'), s.trip_id);
+    const expenseId = text(f, 'id');
+    const row = db
+      .prepare('SELECT image FROM expenses WHERE id=? AND trip_id=?')
+      .get(expenseId, s.trip_id) as { image: string } | undefined;
+    db.prepare('DELETE FROM expenses WHERE id=? AND trip_id=?').run(expenseId, s.trip_id);
+    if (row?.image) await removeExpenseImageFiles([row.image]);
+  }),
+  clearExpenseImage: wrap(async (event, f) => {
+    const s = requireSession(event);
+    await clearExpenseImage(s.trip_id, text(f, 'id'));
   }),
   deleteReceipt: wrap(async (event, f) => {
     const s = requireSession(event);

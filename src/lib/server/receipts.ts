@@ -6,6 +6,7 @@ import { maxReceipts, maxReceiptBytes, type ReceiptProduct, type ReceiptReview }
 import { fileMime, ReceiptError, scanProducts } from './receipt-scanner';
 import { receiptStorage } from './receipt-storage';
 import { nextReceiptName } from './receipt-names';
+import { enrichScannedProducts, removeExpenseImageFiles } from './expense-images';
 import { reasoningEffort, configuredRates } from '../llm-usage';
 
 db.exec(`CREATE TABLE IF NOT EXISTS receipt_drafts (
@@ -84,6 +85,7 @@ export async function stageReceipt(
         },
         signal
       });
+      items = await enrichScannedProducts(items, signal);
     } catch (cause) {
       error =
         cause instanceof ReceiptError
@@ -120,10 +122,24 @@ export async function commitReceipts(tripId: string, raw: unknown) {
       if (!entry || typeof entry.draft !== 'string')
         throw new ReceiptError('Upload the receipt again.');
       const draft = db
-        .prepare('SELECT uploader_id,filename,mime FROM receipt_drafts WHERE id=? AND trip_id=?')
+        .prepare(
+          'SELECT uploader_id,filename,mime,items FROM receipt_drafts WHERE id=? AND trip_id=?'
+        )
         .get(entry.draft, tripId) as
-        { uploader_id: string; filename: string; mime: string } | undefined;
+        { uploader_id: string; filename: string; mime: string; items: string } | undefined;
       if (!draft) throw new ReceiptError('Upload the receipt again.');
+      const allowedImages = new Set<string>();
+      try {
+        const draftItems = JSON.parse(draft.items) as { image?: unknown }[];
+        if (Array.isArray(draftItems)) {
+          for (const draftItem of draftItems) {
+            if (typeof draftItem?.image === 'string' && draftItem.image)
+              allowedImages.add(draftItem.image);
+          }
+        }
+      } catch {
+        // Ignore malformed draft items.
+      }
       const kind = entry.kind ?? 'product';
       if (!['product', 'other', 'rent'].includes(kind))
         throw new ReceiptError('Choose a receipt type.');
@@ -165,11 +181,18 @@ export async function commitReceipts(tripId: string, raw: unknown) {
             .trim()
             .slice(0, 100);
           if (!title) throw new ReceiptError('Each item needs a name.');
+          const original_title = String(item?.original_title || '')
+            .trim()
+            .slice(0, 100);
+          const image =
+            typeof item?.image === 'string' && allowedImages.has(item.image) ? item.image : '';
           const input = await amountInput(item.amount, item.currency ?? 'CZK');
           if (input.amount <= 0) throw new ReceiptError('Each item needs a positive amount.');
           const share = selection(item.members ?? common.members, item.tag_ids ?? common.tag_ids);
           return {
             title,
+            original_title,
+            image,
             ...input,
             date: item.date === undefined ? date : validDate(String(item.date)),
             members: share.members,
@@ -198,11 +221,13 @@ export async function commitReceipts(tripId: string, raw: unknown) {
       for (const item of receipt.items) {
         const expenseId = id();
         db.prepare(
-          'INSERT INTO expenses(id,trip_id,title,amount,payer_id,kind,tag_id,receipt_id,note,date,input_amount,input_currency,share_explicit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)'
+          'INSERT INTO expenses(id,trip_id,title,original_title,image,amount,payer_id,kind,tag_id,receipt_id,note,date,input_amount,input_currency,share_explicit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
         ).run(
           expenseId,
           tripId,
           item.title,
+          item.original_title,
+          item.image,
           item.amount,
           receipt.payer,
           receipt.kind,
@@ -255,11 +280,16 @@ export async function discardReceipt(tripId: string, receiptId: string) {
 }
 
 export async function deleteReceipt(tripId: string, receiptId: string) {
-  db.transaction(() => {
+  const imageIds = db.transaction(() => {
     const receipt = db
       .prepare('SELECT merchant FROM receipts WHERE id=? AND trip_id=?')
       .get(receiptId, tripId) as { merchant: string } | undefined;
     if (!receipt) throw new ReceiptError('Receipt not found.');
+    const images = (
+      db
+        .prepare("SELECT image FROM expenses WHERE receipt_id=? AND trip_id=? AND image!=''")
+        .all(receiptId, tripId) as { image: string }[]
+    ).map((row) => row.image);
     db.prepare('DELETE FROM expenses WHERE receipt_id=? AND trip_id=?').run(receiptId, tripId);
     db.prepare('DELETE FROM receipts WHERE id=? AND trip_id=?').run(receiptId, tripId);
     // Remove its generated tag only when no remaining expense uses it.
@@ -268,8 +298,10 @@ export async function deleteReceipt(tripId: string, receiptId: string) {
       AND NOT EXISTS (SELECT 1 FROM expense_tags WHERE tag_id=tags.id)
       AND NOT EXISTS (SELECT 1 FROM expenses WHERE tag_id=tags.id)`
     ).run(tripId, receipt.merchant);
+    return images;
   })();
   await originals.remove(receiptId);
+  if (imageIds.length) await removeExpenseImageFiles(imageIds);
 }
 
 export async function removeReceiptFiles(ids: string[]) {

@@ -13,7 +13,13 @@ const result = (products: unknown[]) =>
   Response.json({
     output: [{ content: [{ type: 'output_text', text: JSON.stringify({ products }) }] }]
   });
-const product = { name: 'Milk', amount: 125, currency: 'EUR' };
+const product = {
+  name: 'Mléko 1l',
+  translated_name: 'Milk',
+  search_query: 'Mleko 1l',
+  amount: 125,
+  currency: 'EUR'
+};
 
 test('live comparison pins the exact production prompt before any paid calls', async () => {
   const pinned = await readFile(new URL('./llm/fixtures/prompt.txt', import.meta.url), 'utf8');
@@ -44,6 +50,8 @@ test('one receipt produces one attached-image request with strict product-array 
       assert.equal(body.text.format.schema.properties.products.type, 'array');
       assert.deepEqual(body.text.format.schema.properties.products.items.required, [
         'name',
+        'translated_name',
+        'search_query',
         'amount',
         'currency'
       ]);
@@ -56,7 +64,15 @@ test('one receipt produces one attached-image request with strict product-array 
     }
   });
   assert.equal(requests, 1);
-  assert.deepEqual(products, [{ title: 'Milk', amount: 125, currency: 'EUR' }]);
+  assert.deepEqual(products, [
+    {
+      title: 'Milk',
+      original_title: 'Mléko 1l',
+      search_query: 'Mleko 1l',
+      amount: 125,
+      currency: 'EUR'
+    }
+  ]);
 });
 
 test('undetected currencies default to CZK without changing printed amounts', async () => {

@@ -1117,3 +1117,44 @@ test('deleting a legacy receipt after viewing an item never recalculates the del
   await expect(page.locator('html[data-hydrated=true]')).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'No receipts', exact: true })).toBeVisible();
 });
+
+test('scanned receipts show translated name, original line, and product photo with removal', async ({
+  page
+}) => {
+  await start(page, 'Enriched receipts');
+  const dialog = page.locator('dialog[open]');
+  await dialog.locator('input[type=file]').setInputFiles(await receiptImage(page, 'enriched'));
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Review receipt', exact: true })).toBeVisible();
+  await expect(dialog.locator('.review-item-name')).toHaveText('Scanned coffee');
+  await expect(dialog.locator('.review-item-orig')).toHaveText('Káva zrnková 250g');
+  const reviewImg = dialog.locator('.review-item-open .expense-thumb img');
+  await expect(reviewImg).toBeVisible();
+  expect(await reviewImg.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(true);
+
+  await dialog.getByRole('button', { name: /^Add 1 item for/ }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await selectTripTab(page, 'Expenses');
+  const row = page.locator('.expense-row').first();
+  await expect(row).toContainText('Scanned coffee');
+  await expect(row.locator('.expense-orig')).toHaveText('Káva zrnková 250g');
+  const rowImg = row.locator('.expense-thumb img');
+  await expect(rowImg).toBeVisible();
+  expect(await rowImg.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(true);
+
+  await page.getByLabel('Search expenses').fill('zrnková');
+  await expect(page.locator('.expense-row')).toHaveCount(1);
+  await page.getByLabel('Search expenses').fill('');
+
+  await row.click();
+  await expect(dialog.locator('.detail-orig')).toHaveText('Káva zrnková 250g');
+  const detailImg = dialog.locator('.detail-thumb-col .expense-thumb img');
+  await expect(detailImg).toBeVisible();
+  expect(await detailImg.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(true);
+
+  await dialog.getByRole('button', { name: 'Remove photo', exact: true }).click();
+  await expect(dialog.locator('.detail-thumb-col')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('.expense-row .expense-thumb')).toHaveCount(0);
+});

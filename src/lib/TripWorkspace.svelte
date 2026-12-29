@@ -55,6 +55,7 @@
   import { slidePill } from '#lib/slide-pill.ts';
   import { cents } from '#lib/money.ts';
   import { inputCurrency, toCzk } from '#lib/currency.ts';
+  import { distinctOriginalTitle, expenseImageUrl } from '#lib/receipts.ts';
   import type { Expense, Tag, Payment } from '#lib/types.ts';
   import { allocate } from '#lib/money.ts';
   import { isPlaceVideo, maxPlaceVideoBytes, maxPlacePhotoBytes } from '#lib/place-media.ts';
@@ -269,7 +270,7 @@
     data.expenses.filter(
       (e) =>
         (filter === 'all' || e.kind === filter) &&
-        `${e.title} ${e.note} ${person(e.payer_id).name} ${data.receipts.find((receipt) => receipt.id === e.receipt_id)?.merchant ?? ''} ${data.tags
+        `${e.title} ${e.original_title ?? ''} ${e.note} ${person(e.payer_id).name} ${data.receipts.find((receipt) => receipt.id === e.receipt_id)?.merchant ?? ''} ${data.tags
           .filter((t) => (e.tag_ids ?? (e.tag_id ? [e.tag_id] : [])).includes(t.id))
           .map((t) => t.name)
           .join(' ')}`
@@ -1005,6 +1006,9 @@
               {#each expenseRows as row}
                 {@const expense = row.expense}
                 {@const receipt = data.receipts.find((receipt) => receipt.id === row.receiptId)}
+                {@const originalTitle = row.receiptId
+                  ? ''
+                  : distinctOriginalTitle(expense.title, expense.original_title)}
                 {@const rentShare =
                   expense.kind === 'rent'
                     ? (allocate(expense, data.members, data.tags).get(data.session.member_id!) ?? 0)
@@ -1014,18 +1018,25 @@
                   onclick={() =>
                     row.receiptId ? openReceipt(row.receiptId) : viewExpense(expense)}
                   ><span class="expense-info"
-                    ><span class="expense-icon {expense.kind}"
-                      >{#if row.receiptId}<ReceiptText
-                          size={20}
-                          strokeWidth={1.8}
-                        />{:else if expense.kind === 'rent'}<House
-                          size={20}
-                          strokeWidth={1.8}
-                        />{:else if expense.kind === 'other'}<Car
-                          size={20}
-                          strokeWidth={1.8}
-                        />{:else}<ShoppingBasket size={20} strokeWidth={1.8} />{/if}</span
-                    ><span class="expense-name"
+                    >{#if !row.receiptId && expense.image}<span class="expense-thumb"
+                        ><img
+                          src={expenseImageUrl(data.trip.id, expense.image)}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        /></span
+                      >{:else}<span class="expense-icon {expense.kind}"
+                        >{#if row.receiptId}<ReceiptText
+                            size={20}
+                            strokeWidth={1.8}
+                          />{:else if expense.kind === 'rent'}<House
+                            size={20}
+                            strokeWidth={1.8}
+                          />{:else if expense.kind === 'other'}<Car
+                            size={20}
+                            strokeWidth={1.8}
+                          />{:else}<ShoppingBasket size={20} strokeWidth={1.8} />{/if}</span
+                      >{/if}<span class="expense-name"
                       ><strong
                         >{row.receiptId
                           ? `${person(receipt?.uploader_id ?? expense.payer_id).name}: ${row.items.length} items`
@@ -1033,6 +1044,7 @@
                       ><span class="expense-meta"
                         >{#if expense.receipt_id}<span class="tag-pill with-receipt"
                             ><ReceiptText size={14} />With receipt</span
+                          >{/if}{#if originalTitle}<span class="expense-orig">{originalTitle}</span
                           >{/if}{#if !row.receiptId}{#each visibleTags(expense) as tag}<span
                               class="tag-pill">{tag.name}</span
                             >{/each}{#if expense.kind === 'rent'}<span
@@ -1375,9 +1387,23 @@
         />
         <div class="receipt-item-list">
           {#each popupItems as item, index (item.id)}
+            {@const original = distinctOriginalTitle(item.title, item.original_title)}
             <div class="receipt-detail-item" style:--i={Math.min(index, 10)}>
               <button class="receipt-item-open" onclick={() => viewExpense(item)}>
-                <span class="receipt-item-name">{item.title}</span>
+                {#if item.image}
+                  <span class="expense-thumb sm">
+                    <img
+                      src={expenseImageUrl(data.trip.id, item.image)}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </span>
+                {/if}
+                <span class="receipt-item-text">
+                  <span class="receipt-item-name">{item.title}</span>
+                  {#if original}<span class="receipt-item-orig">{original}</span>{/if}
+                </span>
                 <span class="dot-leader" aria-hidden="true"></span>
                 <strong>{money(item.amount)}</strong>
               </button>
@@ -1511,6 +1537,7 @@
     {/if}
   {/snippet}
   {#if current}
+    {@const currentOriginal = distinctOriginalTitle(current.title, current.original_title)}
     {#if currentReceipt}<div class="expense-receipt-preview">
         <ReceiptPreview
           src={`/trip/${data.trip.id}/receipt/${currentReceipt.id}`}
@@ -1520,13 +1547,31 @@
         />
       </div>{/if}
     <div class="detail-total">
-      <strong>{money(current.amount)}</strong>
-      <div class="expense-payment">
-        <span>Paid by</span><NameBubble
-          name={person(current.payer_id).name}
-          color={person(current.payer_id).color}
-          avatar={person(current.payer_id).avatar}
-        /><span>{current.date}</span>
+      <div class="detail-product">
+        {#if current.image}
+          <div class="detail-thumb-col">
+            <span class="expense-thumb lg">
+              <img src={expenseImageUrl(data.trip.id, current.image)} alt="" decoding="async" />
+            </span>
+            <form method="POST" action="?/clearExpenseImage" use:enhance={submit}>
+              <input type="hidden" name="id" value={current.id} />
+              <button class="text-btn danger detail-thumb-remove" disabled={busy}
+                >Remove photo</button
+              >
+            </form>
+          </div>
+        {/if}
+        <div class="detail-product-body">
+          {#if currentOriginal}<p class="detail-orig">{currentOriginal}</p>{/if}
+          <strong>{money(current.amount)}</strong>
+          <div class="expense-payment">
+            <span>Paid by</span><NameBubble
+              name={person(current.payer_id).name}
+              color={person(current.payer_id).color}
+              avatar={person(current.payer_id).avatar}
+            /><span>{current.date}</span>
+          </div>
+        </div>
       </div>
       {#if current.note}<p>{current.note}</p>{/if}
     </div>

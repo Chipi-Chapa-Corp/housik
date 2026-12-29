@@ -5,6 +5,9 @@ export const receiptPrompt = `Extract all purchased items and itemized charges f
 
 Items:
 - Return one product per printed purchase line, in top-to-bottom order. Keep repeated lines separate.
+- Keep name as the exact printed product text from the receipt.
+- Provide translated_name as a concise, natural Russian product name: expand store abbreviations (e.g. jahodov. -> клубничный, vroubky -> рифлёные чипсы), keep recognizable brand names as written (e.g. Birell, Bohemia, Kunín, Skittles, Magnum, Monster), and keep printed pack size or count when clear.
+- Provide search_query as a clean product search query in the receipt's original language suitable for finding a retail packaging photo (brand + product + flavor/size, e.g. Bohemia vroubky pizza 120g). Return null for generic, unidentifiable, or non-product lines (e.g. Chlazené, Zboží za, bags, bottle deposits, tips, service charges, VAT).
 - Use the final printed line total after discounts, not the unit price. Quantity and unit-price annotations belong to that purchase line; do not multiply a printed line total again.
 - Return amounts as integer minor units: 12,34 or 12.34 becomes 1234. Do not convert currencies.
 - Detect CZK or EUR from the receipt; use null only when neither can be determined.
@@ -28,7 +31,16 @@ export const receiptSchema = {
       items: {
         type: 'object',
         properties: {
-          name: { type: 'string', description: 'Printed product name.' },
+          name: { type: 'string', description: 'Exact printed product name from the receipt.' },
+          translated_name: {
+            type: 'string',
+            description: 'Concise natural Russian product name with abbreviations expanded.'
+          },
+          search_query: {
+            type: ['string', 'null'],
+            description:
+              'Clean product search query in the receipt language for finding a packaging photo, or null for generic/non-product lines.'
+          },
           amount: {
             type: 'integer',
             description:
@@ -36,7 +48,7 @@ export const receiptSchema = {
           },
           currency: { type: ['string', 'null'], enum: ['EUR', 'CZK', null] }
         },
-        required: ['name', 'amount', 'currency'],
+        required: ['name', 'translated_name', 'search_query', 'amount', 'currency'],
         additionalProperties: false
       }
     }
@@ -158,11 +170,32 @@ export async function scanProducts(
             (product.currency === null ||
               ['EUR', 'CZK', 'UNKNOWN'].includes(String(product.currency)))
         )
-        .map((product: { name: string; amount: number; currency: string | null }) => ({
-          title: product.name.trim().slice(0, 100),
-          amount: product.amount,
-          currency: product.currency === 'EUR' ? 'EUR' : 'CZK'
-        }));
+        .map(
+          (product: {
+            name: string;
+            translated_name?: unknown;
+            search_query?: unknown;
+            amount: number;
+            currency: string | null;
+          }) => {
+            const original = product.name.trim().slice(0, 100);
+            const translated =
+              typeof product.translated_name === 'string' && product.translated_name.trim()
+                ? product.translated_name.trim().slice(0, 100)
+                : original;
+            const searchQuery =
+              typeof product.search_query === 'string' && product.search_query.trim()
+                ? product.search_query.trim().slice(0, 120)
+                : null;
+            return {
+              title: translated,
+              original_title: original,
+              search_query: searchQuery,
+              amount: product.amount,
+              currency: product.currency === 'EUR' ? 'EUR' : 'CZK'
+            };
+          }
+        );
       if (!products.length) throw new ReceiptError('No readable products. Enter items manually.');
       return products;
     } finally {

@@ -38,6 +38,7 @@ export const variables = defineEnvVars({
     schema: (value: string | undefined) => value || 'https://api.openai.com/v1/responses'
   },
   OPENAI_MODEL: { schema: (value: string | undefined) => value || 'gpt-6.1-sol' },
+  SEARXNG_URL: { schema: (value: string | undefined) => value || '' },
   MCP_HOST: { schema: (value: string | undefined) => value || '127.0.0.1' },
   MCP_PORT: { schema: (value: string | undefined) => value || '' }
 });

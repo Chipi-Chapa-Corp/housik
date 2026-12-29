@@ -88,6 +88,9 @@ CREATE TABLE IF NOT EXISTS place_photos (
  width INTEGER NOT NULL CHECK(width > 0), height INTEGER NOT NULL CHECK(height > 0),
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS product_image_cache (
+ query_key TEXT PRIMARY KEY, image TEXT NOT NULL, created INTEGER NOT NULL
+);
 `);
 // Normalize currencies from older databases.
 if ((db.pragma('user_version', { simple: true }) as number) < 2) {
@@ -103,7 +106,9 @@ db.transaction(() => {
       input_amount: 'INTEGER',
       input_currency: "TEXT NOT NULL DEFAULT 'CZK'",
       input_nightly: 'INTEGER NOT NULL DEFAULT 0',
-      share_explicit: 'INTEGER NOT NULL DEFAULT 0'
+      share_explicit: 'INTEGER NOT NULL DEFAULT 0',
+      original_title: "TEXT NOT NULL DEFAULT ''",
+      image: "TEXT NOT NULL DEFAULT ''"
     },
     choices: { input_extra: 'INTEGER', input_currency: "TEXT NOT NULL DEFAULT 'CZK'" },
     place_photos: { mime: "TEXT NOT NULL DEFAULT 'image/webp'", duration: 'REAL' }

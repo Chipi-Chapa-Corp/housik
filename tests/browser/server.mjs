@@ -214,6 +214,37 @@ const provider = createServer(async (request, response) => {
     return;
   }
 
+  if (url.pathname === '/search' && request.method === 'GET' && fixture) {
+    const q = url.searchParams.get('q') || '';
+    const base = `http://127.0.0.1:${provider.address().port}`;
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(
+      JSON.stringify({
+        results: q
+          ? [
+              {
+                img_src: `${base}/product-img/coffee.png`,
+                thumbnail_src: `${base}/product-img/coffee.png`,
+                resolution: '200×200'
+              }
+            ]
+          : []
+      })
+    );
+    return;
+  }
+
+  if (url.pathname === '/product-img/coffee.png' && request.method === 'GET' && fixture) {
+    const png = await sharp({
+      create: { width: 160, height: 160, channels: 3, background: { r: 120, g: 72, b: 42 } }
+    })
+      .png()
+      .toBuffer();
+    response.writeHead(200, { 'content-type': 'image/png' });
+    response.end(png);
+    return;
+  }
+
   if (request.url === '/responses' && fixture) {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -247,7 +278,9 @@ const provider = createServer(async (request, response) => {
                           ? []
                           : [
                               {
-                                name: 'Scanned coffee',
+                                name: 'Káva zrnková 250g',
+                                translated_name: 'Scanned coffee',
+                                search_query: 'Kava zrnkova 250g',
                                 amount: 125,
                                 currency: bytes.toString().endsWith('unknown') ? null : 'EUR'
                               }
@@ -287,7 +320,8 @@ const env = {
     ? {
         OPENAI_API_KEY: 'fixture-key',
         OPENAI_MODEL: 'fixture-model',
-        OPENAI_RESPONSES_URL: `${providerBase}/responses`
+        OPENAI_RESPONSES_URL: `${providerBase}/responses`,
+        SEARXNG_URL: providerBase
       }
     : {})
 };
