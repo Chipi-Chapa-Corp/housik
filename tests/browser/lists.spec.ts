@@ -321,34 +321,63 @@ test('shared board portions, Anytime, Food to buy, and dish pictures work on mob
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-at="anytime"] .chip[data-name="Soup"] i')).toHaveText('2');
 
-    const anyChip = page.locator('[data-at="anytime"] .chip');
-    await anyChip.scrollIntoViewIfNeeded();
-    const from = (await anyChip.boundingBox())!;
-    const target = (await meal(page, '2026-11-21', 'dinner').boundingBox())!;
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
-    await Promise.all([saved(page, 'placeFood'), page.mouse.up()]);
+    const dragChip = async (
+      source: ReturnType<Page['locator']>,
+      dest: ReturnType<Page['locator']>
+    ) => {
+      await source.scrollIntoViewIfNeeded();
+      const from = (await source.boundingBox())!;
+      const target = (await dest.boundingBox())!;
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {
+        steps: 10
+      });
+      await page.mouse.up();
+    };
+
+    // Dragging >1 portions opens the partial-move popover (starting at 2): move 1 first.
+    await dragChip(page.locator('[data-at="anytime"] .chip'), meal(page, '2026-11-21', 'dinner'));
+    const movePop = page.getByRole('dialog', { name: 'Move Soup' });
+    await expect(movePop).toBeVisible();
+    await expect(movePop.locator('.stepper b')).toHaveText('2');
+    await Promise.all([
+      saved(page, 'placeFood'),
+      movePop.getByRole('button', { name: '1', exact: true }).click()
+    ]);
+    await expect(
+      meal(page, '2026-11-21', 'dinner').getByRole('button', { name: 'Soup, 1' })
+    ).toBeVisible();
+    await expect(page.locator('[data-at="anytime"] .chip[data-name="Soup"] i')).toHaveText('1');
+
+    // Dragging the remaining 1 merges directly into dinner (no popover for 1 portion).
+    await Promise.all([
+      saved(page, 'placeFood'),
+      dragChip(page.locator('[data-at="anytime"] .chip'), meal(page, '2026-11-21', 'dinner'))
+    ]);
     await expect(
       meal(page, '2026-11-21', 'dinner').getByRole('button', { name: 'Soup, 2' })
     ).toBeVisible();
     await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(0);
 
-    // Move back to Anytime via tiles for the snack/just-buy check below.
-    await tile(page, 'Soup').click();
+    // Drag back from dinner to Anytime: popover starts at 2, clicking Move returns both.
+    await dragChip(
+      meal(page, '2026-11-21', 'dinner').locator('.chip'),
+      page.locator('[data-at="anytime"]')
+    );
+    await expect(movePop).toBeVisible();
     await Promise.all([
-      saved(page, 'foodPick'),
-      page.locator('dialog[open]').getByRole('button', { name: 'You: one less' }).click()
+      saved(page, 'placeFood'),
+      movePop.getByRole('button', { name: 'Move', exact: true }).click()
     ]);
+    await expect(meal(page, '2026-11-21', 'dinner').locator('.chip')).toHaveCount(0);
+    await expect(page.locator('[data-at="anytime"] .chip[data-name="Soup"] i')).toHaveText('2');
+
+    // Trim Soup down to 1 in Anytime for the count-as-meal / fixed-amount check below.
     await Promise.all([
-      saved(page, 'foodPick'),
-      page.locator('dialog[open]').getByRole('button', { name: 'You: one less' }).click()
+      saved(page, 'setAnytimePortions'),
+      page.getByRole('button', { name: 'You: one less Soup' }).click()
     ]);
-    await Promise.all([
-      saved(page, 'foodPick'),
-      page.locator('dialog[open]').getByRole('button', { name: 'You: one more' }).click()
-    ]);
-    await done(page);
     await expect(page.locator('[data-at="anytime"] .chip')).toHaveCount(1);
 
     // Add Chips with Count as meal off: tile gets + / - stepper (adds to Anytime), synced with board.

@@ -5,7 +5,7 @@
 </script>
 
 {#if image}
-  <img class="pic" src={image} alt="" width="64" height="64" decoding="async" draggable="false" />
+  <img class="pic" src={image} alt="" width="64" height="64" draggable="false" />
 {:else if emoji}
   {emoji}
 {:else}

@@ -134,13 +134,15 @@
   );
   const titleOf = (key: MealKey) => MEALS.find((meal) => meal.key === key)!.title;
 
-  // ---- Drag from Anytime into the table ----
+  // ---- Drag between meals and Anytime ----
 
   type Drag = {
     itemId: string;
     emoji: string;
     image: string;
     title: string;
+    from: Place;
+    fromKey: string;
     count: number;
     pointerId: number;
     touch: boolean;
@@ -151,23 +153,38 @@
     on: boolean;
     over: string;
   };
+  type PendingMove = {
+    itemId: string;
+    emoji: string;
+    image: string;
+    title: string;
+    from: Place;
+    to: Place;
+    max: number;
+    amount: number;
+    x: number;
+    y: number;
+    bottom: number;
+  };
   let drag = $state<Drag | null>(null);
+  let pendingMove = $state<PendingMove | null>(null);
+  let movePopEl = $state<HTMLElement | null>(null);
   let droppedAt = 0;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let tableEl = $state<HTMLElement | null>(null);
 
   const justDropped = () => Date.now() - droppedAt < 350;
 
-  function grabAnytime(event: PointerEvent, entry: Chip) {
-    if (event.button || drag || !actor) return;
-    const free = plan.freeOf(actor, entry.itemId);
-    const count = free > 0 ? free : 1;
+  function grabChip(event: PointerEvent, entry: Chip, at: Place) {
+    if (event.button || drag || !actor || entry.mine <= 0) return;
     drag = {
       itemId: entry.itemId,
       emoji: entry.emoji,
       image: entry.image,
       title: entry.title,
-      count,
+      from: at,
+      fromKey: keyOf(at),
+      count: entry.mine,
       pointerId: event.pointerId,
       touch: event.pointerType !== 'mouse',
       startX: event.clientX,
@@ -185,6 +202,7 @@
     clearTimeout(holdTimer);
     drag.on = true;
     active = null;
+    pendingMove = null;
     if (drag.touch) navigator.vibrate?.(12);
     edge.start(drag.y);
   }
@@ -193,7 +211,7 @@
     if (!drag) return;
     const cell = document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>('[data-at]');
     const key = cell && tableEl?.contains(cell) ? (cell.dataset.at ?? '') : '';
-    drag.over = key && key !== 'anytime' ? key : '';
+    drag.over = key && key !== drag.fromKey ? key : '';
   }
 
   const edge = edgeScroll({
@@ -228,16 +246,85 @@
     drag = null;
   }
 
+  function placeFromKey(key: string): Place {
+    if (key === 'anytime') return null;
+    const [day, meal] = key.split(' ');
+    return { day, meal: meal as MealKey };
+  }
+
+  function commitMove(portions: number) {
+    if (!pendingMove || !actor) return;
+    const { itemId, from, to } = pendingMove;
+    pendingMove = null;
+    plan.move(actor, itemId, {
+      from: from ?? undefined,
+      to: to ?? undefined,
+      portions: Math.max(0, Math.min(portions, MAX_MOVE))
+    });
+  }
+
+  const MAX_MOVE = 100_000;
+
   function drop(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    const { on, over, itemId, count } = drag;
+    const { on, over, itemId, emoji, image, title, from, count, x, y } = drag;
     stopDrag();
     if (!on) return;
     droppedAt = Date.now();
     if (!over || !actor) return;
-    const [day, meal] = over.split(' ');
-    const spot: MealSpot = { day, meal: meal as MealKey };
-    plan.move(actor, itemId, { to: spot, portions: count, pick: true });
+    const to = placeFromKey(over);
+    if (count <= 1) {
+      plan.move(actor, itemId, {
+        from: from ?? undefined,
+        to: to ?? undefined,
+        portions: count
+      });
+      return;
+    }
+    const target = tableEl?.querySelector<HTMLElement>(`[data-at="${CSS.escape(over)}"]`);
+    const rect = target?.getBoundingClientRect();
+    pendingMove = {
+      itemId,
+      emoji,
+      image,
+      title,
+      from,
+      to,
+      max: count,
+      amount: Math.min(2, count),
+      x: rect ? rect.left + rect.width / 2 : x,
+      y: rect ? rect.top : y,
+      bottom: rect ? rect.bottom : y
+    };
+  }
+
+  function stepMove(delta: number) {
+    if (!pendingMove) return;
+    const next = Math.max(1, Math.min(pendingMove.max, roundPortions(pendingMove.amount + delta)));
+    pendingMove = { ...pendingMove, amount: next };
+  }
+
+  const moveLabel = (place: Place) => {
+    if (!place) return 'Anytime';
+    const day = new Date(`${place.day}T12:00:00`).toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short'
+    });
+    return `${day}, ${titleOf(place.meal).toLowerCase()}`;
+  };
+
+  function anchorStyle(anchor: { x: number; y: number; bottom: number } | null): string {
+    if (!anchor) return '';
+    const margin = 12;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
+    const width = Math.min(312, vw - margin * 2);
+    const left = Math.max(margin, Math.min(vw - width - margin, anchor.x - width / 2));
+    const placeAbove = anchor.bottom + 210 > vh && anchor.y > 210;
+    return placeAbove
+      ? `left:${left}px;bottom:${vh - anchor.y + 8}px;width:${width}px;`
+      : `left:${left}px;top:${anchor.bottom + 8}px;width:${width}px;`;
   }
 
   function holdPage(node: HTMLElement) {
@@ -264,6 +351,7 @@
   $effect(() => {
     void look;
     active = null;
+    pendingMove = null;
   });
 
   $effect(() => {
@@ -315,18 +403,8 @@
     plan.setCellPortion(actor, active.itemId, active.at, next);
   }
 
-  const popoverStyle = $derived.by(() => {
-    if (!active) return '';
-    const margin = 12;
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
-    const width = Math.min(312, vw - margin * 2);
-    const left = Math.max(margin, Math.min(vw - width - margin, active.x - width / 2));
-    const placeAbove = active.bottom + 200 > vh && active.y > 200;
-    return placeAbove
-      ? `left:${left}px;bottom:${vh - active.y + 8}px;width:${width}px;`
-      : `left:${left}px;top:${active.bottom + 8}px;width:${width}px;`;
-  });
+  const popoverStyle = $derived(anchorStyle(active));
+  const movePopoverStyle = $derived(anchorStyle(pendingMove));
 </script>
 
 <svelte:window
@@ -334,33 +412,34 @@
   onpointerup={drop}
   onpointercancel={stopDrag}
   onpointerdown={(event) => {
-    if (!active) return;
     const target = event.target as HTMLElement | null;
-    if (popoverEl?.contains(target) || target?.closest('.chip')) return;
-    active = null;
+    if (active && !popoverEl?.contains(target) && !target?.closest('.chip')) active = null;
+    if (pendingMove && !movePopEl?.contains(target)) pendingMove = null;
   }}
   onkeydown={(event) => {
     if (event.key !== 'Escape') return;
     stopDrag();
     active = null;
+    pendingMove = null;
   }}
 />
 
 {#snippet food(entry: Chip, at: Place)}
   {@const mine = !look && entry.mine > 0}
-  {@const fromAnytime = at === null}
+  {@const draggable = Boolean(actor) && entry.mine > 0}
+  {@const held = Boolean(drag?.on && drag.itemId === entry.itemId && drag.fromKey === keyOf(at))}
   <button
     type="button"
     class="chip"
     class:mine
-    class:draggable={fromAnytime && Boolean(actor)}
-    class:held={fromAnytime && drag?.on && drag.itemId === entry.itemId}
+    class:draggable
+    class:held
     class:open={isActive(entry.itemId, at)}
     aria-label={`${entry.title}, ${formatCount(entry.total)}`}
     aria-expanded={isActive(entry.itemId, at)}
     data-name={entry.title}
-    onpointerdown={fromAnytime ? (event) => grabAnytime(event, entry) : undefined}
-    oncontextmenu={fromAnytime
+    onpointerdown={draggable ? (event) => grabChip(event, entry, at) : undefined}
+    oncontextmenu={draggable
       ? (event) => {
           if (drag?.touch) event.preventDefault();
         }
@@ -419,6 +498,7 @@
             class:empty={!list.length}
             class:gone={!meal.on}
             class:editable={Boolean(actor)}
+            class:from={drag?.on && drag.fromKey === key}
             class:over={drag?.on && drag.over === key}
             data-at={meal.on ? key : undefined}
             onclick={() => tapCell(meal)}
@@ -452,6 +532,8 @@
       class="cell anytime"
       class:empty={!anytime.length}
       class:editable={Boolean(actor)}
+      class:from={drag?.on && drag.fromKey === 'anytime'}
+      class:over={drag?.on && drag.over === 'anytime'}
       data-at="anytime"
       onclick={() => {
         if (justDropped()) return;
@@ -482,6 +564,74 @@
     <span><FoodPicture emoji={drag.emoji} image={drag.image} title={drag.title} /></span><b
       >{drag.title}{#if drag.count > 1}&nbsp;×{formatCount(drag.count)}{/if}</b
     >
+  </div>
+{/if}
+
+{#if pendingMove}
+  {@const half = Math.floor(pendingMove.max / 2)}
+  <div
+    class="pop"
+    style={movePopoverStyle}
+    bind:this={movePopEl}
+    role="dialog"
+    aria-label={`Move ${pendingMove.title}`}
+  >
+    <div class="pop-head">
+      <div class="pop-title">
+        <span class="pop-pic"
+          ><FoodPicture
+            emoji={pendingMove.emoji}
+            image={pendingMove.image}
+            title={pendingMove.title}
+          /></span
+        >
+        <div class="move-meta">
+          <b>{pendingMove.title}</b>
+          <small>to {moveLabel(pendingMove.to)}</small>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Cancel move"
+        onclick={() => (pendingMove = null)}><X size={16} /></button
+      >
+    </div>
+
+    <div class="move-presets">
+      <button type="button" class="preset" onclick={() => commitMove(1)}>1</button>
+      {#if half > 1 && half < pendingMove.max}
+        <button type="button" class="preset" onclick={() => commitMove(half)}
+          >Half ({formatCount(half)})</button
+        >
+      {/if}
+      <button type="button" class="preset" onclick={() => commitMove(pendingMove!.max)}
+        >All ({formatCount(pendingMove.max)})</button
+      >
+    </div>
+
+    <div class="pop-ctrl">
+      <div class="stepper">
+        <button
+          type="button"
+          class="round"
+          aria-label="Fewer to move"
+          disabled={pendingMove.amount <= 1}
+          onclick={() => stepMove(-1)}><Minus size={16} /></button
+        >
+        <b>{formatCount(pendingMove.amount)}</b>
+        <button
+          type="button"
+          class="round"
+          aria-label="More to move"
+          disabled={pendingMove.amount >= pendingMove.max}
+          onclick={() => stepMove(1)}><Plus size={16} /></button
+        >
+      </div>
+      <button type="button" class="move-go" onclick={() => commitMove(pendingMove!.amount)}
+        >Move</button
+      >
+    </div>
   </div>
 {/if}
 
@@ -676,7 +826,7 @@
     box-shadow: inset 0 0 0 1.5px var(--line-strong);
   }
 
-  .dragging .cell:not(.gone):not(.anytime) {
+  .dragging .cell:not(.gone):not(.from) {
     box-shadow: inset 0 0 0 1.5px var(--ink-3);
   }
 
@@ -698,7 +848,6 @@
     color: var(--ink);
     user-select: none;
     -webkit-user-select: none;
-    transition: background-color 0.14s var(--ease);
   }
 
   .chip.draggable {
@@ -778,10 +927,6 @@
     border-radius: 99px;
     color: var(--ink-3);
     opacity: 0.8;
-    transition:
-      background-color 0.14s var(--ease),
-      color 0.14s var(--ease),
-      opacity 0.14s var(--ease);
   }
 
   .add.inline {
@@ -970,6 +1115,53 @@
   .round:disabled {
     opacity: 0.35;
     cursor: default;
+  }
+
+  .move-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .move-meta small {
+    font-size: 0.8125rem;
+    color: var(--ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .move-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .preset {
+    flex: 1;
+    min-height: 34px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--surface-sub);
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .preset:hover {
+    background: var(--pill-0-bg);
+    color: var(--pill-0-fg);
+  }
+
+  .move-go {
+    min-height: 34px;
+    padding: 0 16px;
+    border-radius: 99px;
+    background: var(--link);
+    color: var(--surface);
+    font-size: 0.875rem;
+    font-weight: 650;
   }
 
   @media (min-width: 821px) {
