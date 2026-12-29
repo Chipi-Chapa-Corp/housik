@@ -1266,7 +1266,7 @@ test('MCP sets and clears custom dish images via set_shopping_item_image', async
     const set = await callJson(client, 'set_shopping_item_image', {
       ...chat,
       itemId,
-      imageBase64: Buffer.from('fake-png-bytes').toString('base64')
+      imageBase64: Buffer.alloc(2 * 1024 * 1024, 0xab).toString('base64')
     });
     assert.equal(set.isError, false);
     assert.equal(set.data?.image_url, '/trip/trip-alp/food-image/img-1');

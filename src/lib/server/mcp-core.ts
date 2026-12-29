@@ -3565,7 +3565,7 @@ export function createHousikMcpServer(deps: HousikMcpDeps): Server {
   return server;
 }
 
-const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_MCP_BODY_BYTES = 8 * 1024 * 1024;
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
