@@ -671,6 +671,10 @@ test('picking for one person changes nobody else', async ({ page }) => {
   await expect(face('Robin')).toHaveText('Robin');
   await face('Everyone').click();
   await expect(tile(page, 'Olivier')).toContainText('×3');
+  // One person's portions are only between − and +.
+  await face('Robin').click();
+  await expect(page.locator('.pick-count')).toHaveText('3');
+  await expect(tile(page, 'Olivier')).not.toContainText('×');
   await face('Sam').click();
   await expect(tile(page, 'Olivier')).not.toContainText('×');
   await expect(page.locator('.table .chip, .tray .chip')).toHaveCount(0);

@@ -401,7 +401,9 @@
                         image={item.image}
                         title={item.title}
                       /></span
-                    >{#if info.count > 0}<b>×{formatCount(info.count)}</b>{/if}</span
+                    >{#if !look && info.count > 0}<b title="Portions for everyone"
+                        >×{formatCount(info.count)}</b
+                      >{/if}</span
                   >
                   <b class="title" lang={/[а-яё]/i.test(item.title) ? 'ru' : undefined}
                     >{item.title}</b
