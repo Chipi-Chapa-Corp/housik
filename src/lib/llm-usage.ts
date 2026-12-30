@@ -2,7 +2,7 @@ export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | '
 export function reasoningEffort(value?: string): ReasoningEffort | undefined {
   if (!value) return undefined;
   if (!['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(value))
-    throw new Error('Choose a valid OPENAI_REASONING_EFFORT.');
+    throw new Error('Choose a valid reasoning effort.');
   return value as ReasoningEffort;
 }
 export type TokenRates = {
@@ -92,6 +92,12 @@ export function callUsage(
     : null;
   let rates = options.rates;
   let priceSource = rates ? 'Configured USD rates' : null;
+  if (!rates && /^gpt-6\.2-sol(?:$|-)/.test(model)) {
+    rates = { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 };
+    if (inputTokens !== null && inputTokens > 272_000)
+      rates = { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 15 };
+    priceSource = 'Published OpenAI Standard reference rates (estimate; Azure billing may differ)';
+  }
   if (!rates && /^gpt-6\.1-sol(?:$|-)/.test(model) && (inputTokens ?? 0) <= 272_000) {
     rates = { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 };
     priceSource =

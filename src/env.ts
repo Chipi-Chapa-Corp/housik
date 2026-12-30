@@ -30,6 +30,8 @@ export const variables = defineEnvVars({
   },
   OPENAI_API_KEY: { schema: (value: string | undefined) => value || '' },
   OPENAI_REASONING_EFFORT: { schema: (value: string | undefined) => value ?? 'low' },
+  RECEIPT_OPENAI_MODEL: { schema: (value: string | undefined) => value || 'gpt-6.2-sol' },
+  RECEIPT_OPENAI_REASONING_EFFORT: { schema: (value: string | undefined) => value ?? 'high' },
   OPENAI_INPUT_USD_PER_MILLION: { schema: (value: string | undefined) => value || '' },
   OPENAI_CACHED_INPUT_USD_PER_MILLION: { schema: (value: string | undefined) => value || '' },
   OPENAI_CACHE_WRITE_USD_PER_MILLION: { schema: (value: string | undefined) => value || '' },

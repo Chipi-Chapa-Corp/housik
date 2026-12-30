@@ -10,6 +10,8 @@ import {
   type ReceiptScanCall
 } from '../src/lib/server/receipt-scanner';
 import { prepareReceiptImages, planVerticalSlices } from '../src/lib/server/receipt-images';
+import { variables as envVariables } from '../src/env';
+import { reasoningEffort } from '../src/lib/llm-usage';
 const bytes = Buffer.from('receipt bytes');
 const result = (products: unknown[]) =>
   Response.json({
@@ -326,4 +328,28 @@ test('completely blank tall images stay a single untouched image', async () => {
   assert.equal(prepared.sliced, false);
   assert.equal(prepared.images.length, 1);
   assert.equal(Buffer.compare(prepared.images[0].buffer, blank), 0);
+});
+
+test('receipt scanning model and reasoning default to gpt-6.2-sol high independently of OPENAI_MODEL', async () => {
+  const parse = async (
+    entry: (typeof envVariables)[keyof typeof envVariables],
+    value: string | undefined
+  ) => {
+    const validated = await entry.schema['~standard'].validate(value);
+    assert.ok(!validated.issues);
+    return validated.value;
+  };
+  assert.equal(await parse(envVariables.RECEIPT_OPENAI_MODEL, undefined), 'gpt-6.2-sol');
+  assert.equal(await parse(envVariables.RECEIPT_OPENAI_MODEL, ''), 'gpt-6.2-sol');
+  assert.equal(
+    await parse(envVariables.RECEIPT_OPENAI_MODEL, 'custom-receipt-model'),
+    'custom-receipt-model'
+  );
+  assert.equal(await parse(envVariables.RECEIPT_OPENAI_REASONING_EFFORT, undefined), 'high');
+  assert.equal(
+    reasoningEffort(await parse(envVariables.RECEIPT_OPENAI_REASONING_EFFORT, '')),
+    undefined
+  );
+  assert.equal(await parse(envVariables.OPENAI_MODEL, undefined), 'gpt-6.1-sol');
+  assert.equal(await parse(envVariables.OPENAI_REASONING_EFFORT, undefined), 'low');
 });
