@@ -7,7 +7,8 @@ Items:
 - Provide translated_name as a concise, natural Russian product name: expand store abbreviations (e.g. jahodov. -> клубничный, vroubky -> рифлёные чипсы), keep recognizable brand names as written (e.g. Birell, Bohemia, Kunín, Skittles, Magnum, Monster), and keep printed pack size or count when clear.
 - Provide search_query as a clean product search query in the receipt's original language suitable for finding a retail packaging photo (brand + product + flavor/size, e.g. Bohemia vroubky pizza 120g). Return null for generic, unidentifiable, or charge lines without retail packaging (e.g. Chlazené, Zboží za, bags, bottle deposits, tips, service charges, or a separate VAT item).
 - Use the final printed line total after discounts, not the unit price. Quantity and unit-price annotations belong to that purchase line; do not multiply a printed line total again.
-- Return amounts as integer minor units: 12,34 or 12.34 becomes 1234. Do not convert currencies.
+- For multi-buy bundles or promo blocks (a bundle header with constituent item lines and a discount), never count both the header and its constituent lines, and never emit negative discount or promo lines. When constituent items are listed, emit each constituent item as its own entry (keeping distinct flavors or variants separate) and distribute the discount across them in positive integer minor units so their sum equals the exact net amount paid (splitting any indivisible remainder by 1 minor unit); emit the bundle header alone only when no constituent items are listed. Fold single-item discounts into that item's positive net amount, and keep separate charge lines such as bottle deposits as their own entries.
+- Return amounts as positive integer minor units: 12,34 or 12.34 becomes 1234. Do not convert currencies.
 - Detect CZK or EUR from the receipt; use null only when neither can be determined.
 
 VAT:

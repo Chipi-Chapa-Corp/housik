@@ -77,8 +77,9 @@ derives its public HTTPS origin from those headers, so `ORIGIN` is not set
 in this deployment.
 
 Receipt scanning is optional. Set `OPENAI_API_KEY` and optionally
-`OPENAI_MODEL` in the checkout's ignored `.env`, then redeploy. The default
-model is `gpt-4.1-mini`. All other app functionality works without a key.
+`RECEIPT_OPENAI_MODEL` / `RECEIPT_OPENAI_REASONING_EFFORT` in the checkout's
+ignored `.env`, then redeploy. The defaults are `gpt-6.2-sol` with `high`
+reasoning effort. All other app functionality works without a key.
 
 Stop Housik before exporting the whole data volume for a consistent backup
 of its database and receipts together. Treat the archive as private data.

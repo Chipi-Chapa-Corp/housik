@@ -37,6 +37,47 @@ test('missing usage or unknown rates are unavailable, never zero cost', () => {
     null
   );
 });
+test('GPT-6.2 Sol estimates cover both short-context and long-context pricing', () => {
+  const short = callUsage(
+    {
+      model: 'gpt-6.2-sol-2026-12-01',
+      usage: {
+        input_tokens: 1320,
+        input_tokens_details: { cached_tokens: 320, cache_write_tokens: 500 },
+        output_tokens: 1163,
+        output_tokens_details: { reasoning_tokens: 784 }
+      }
+    },
+    { ...options, model: 'gpt-6.2-sol', reasoning: 'high' }
+  );
+  assert.equal(short.reasoningEffort, 'high');
+  assert.deepEqual(short.ratesUsdPerMillion, {
+    input: 2,
+    cachedInput: 0.1,
+    cacheWrite: 2.5,
+    output: 10
+  });
+  assert.ok(Math.abs(short.costUsd! - 0.013912) < 1e-12);
+  assert.match(short.priceSource!, /Azure billing may differ/);
+
+  const long = callUsage(
+    {
+      usage: {
+        input_tokens: 300000,
+        input_tokens_details: { cached_tokens: 50000, cache_write_tokens: 50000 },
+        output_tokens: 2000
+      }
+    },
+    { ...options, model: 'gpt-6.2-sol', reasoning: 'high' }
+  );
+  assert.deepEqual(long.ratesUsdPerMillion, {
+    input: 4,
+    cachedInput: 0.2,
+    cacheWrite: 5,
+    output: 15
+  });
+  assert.ok(Math.abs(long.costUsd! - 1.09) < 1e-12);
+});
 test('Sol estimates account for cache writes and leave unknown long-context pricing unavailable', () => {
   const call = callUsage(
     {

@@ -15,7 +15,7 @@ async function main() {
   if (receiptPrompt !== prompt)
     throw new Error('Production prompt differs from tests/llm/fixtures/prompt.txt.');
   await mkdir(artifacts, { recursive: true });
-  const reasoning = reasoningEffort(process.env.OPENAI_REASONING_EFFORT ?? 'low');
+  const reasoning = reasoningEffort(process.env.RECEIPT_OPENAI_REASONING_EFFORT ?? 'high');
   const rates = configuredRates({
     input: process.env.OPENAI_INPUT_USD_PER_MILLION,
     cachedInput: process.env.OPENAI_CACHED_INPUT_USD_PER_MILLION,
@@ -48,7 +48,7 @@ async function main() {
         try {
           await scanProducts(bytes, 'image/jpeg', {
             key,
-            model: process.env.OPENAI_MODEL || 'gpt-6.1-sol',
+            model: process.env.RECEIPT_OPENAI_MODEL || 'gpt-6.2-sol',
             url: process.env.OPENAI_RESPONSES_URL || 'https://api.openai.com/v1/responses',
             reasoning,
             rates,

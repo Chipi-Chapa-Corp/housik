@@ -68,9 +68,9 @@ export async function stageReceipt(
     try {
       items = await scanProducts(buffer, mime, {
         key: env.OPENAI_API_KEY,
-        model: env.OPENAI_MODEL || 'gpt-6.1-sol',
+        model: env.RECEIPT_OPENAI_MODEL || 'gpt-6.2-sol',
         url: env.OPENAI_RESPONSES_URL,
-        reasoning: reasoningEffort(env.OPENAI_REASONING_EFFORT),
+        reasoning: reasoningEffort(env.RECEIPT_OPENAI_REASONING_EFFORT),
         rates: configuredRates({
           input: env.OPENAI_INPUT_USD_PER_MILLION,
           cachedInput: env.OPENAI_CACHED_INPUT_USD_PER_MILLION,

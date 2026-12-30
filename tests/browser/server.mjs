@@ -320,6 +320,7 @@ const env = {
     ? {
         OPENAI_API_KEY: 'fixture-key',
         OPENAI_MODEL: 'fixture-model',
+        RECEIPT_OPENAI_MODEL: 'fixture-model',
         OPENAI_RESPONSES_URL: `${providerBase}/responses`,
         SEARXNG_URL: providerBase
       }
