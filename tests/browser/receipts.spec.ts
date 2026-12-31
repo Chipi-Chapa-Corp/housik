@@ -103,7 +103,9 @@ test('batch previews, per-file scanning, manual failure review and atomic import
   }
   const split = dialog.locator('.review-split');
   await expect(split).toHaveAttribute('data-status', 'succeeded');
-  await expect(dialog.getByText('Paid by', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('combobox', { name: 'Paid by', exact: true })).toHaveText(
+    'Batch owner'
+  );
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await expect(split.getByLabel('Item name', { exact: true })).toHaveCount(0);
   await expect(split.locator('.review-item-open')).toContainText('Scanned coffee');
@@ -414,7 +416,7 @@ test('receipt defaults, item overrides and undetected currency survive import', 
   const submitted = JSON.parse(
     new URLSearchParams((await imported).postData()!).get('receipts')!
   )[0];
-  expect(submitted).not.toHaveProperty('payer');
+  expect(submitted.payer).toBe(draft.uploader_id);
   expect(submitted.items[0]).not.toHaveProperty('expanded');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   const expenses = rows('SELECT * FROM expenses WHERE receipt_id=? ORDER BY rowid', draft.id);
@@ -1157,4 +1159,161 @@ test('scanned receipts show translated name, original line, and product photo wi
   await expect(dialog.locator('.detail-thumb-col')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('.expense-row .expense-thumb')).toHaveCount(0);
+});
+
+test('choosing who paid works per receipt, validates payer on server, and updates balances and displays', async ({
+  page
+}) => {
+  const tripPath = await start(page, 'Payer owner');
+  const tripId = tripPath.split('/').at(-1)!;
+  const people = rows('SELECT id,name FROM members WHERE trip_id=? ORDER BY rowid', tripId);
+  const owner = people.find((person) => person.name === 'Payer owner')!;
+  const jamie = people.find((person) => person.name === 'Jamie')!;
+  const sam = people.find((person) => person.name === 'Sam')!;
+  const baselineSpent = (memberId: string) =>
+    rows(
+      'SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE trip_id=? AND payer_id=?',
+      tripId,
+      memberId
+    )[0].total as number;
+  const ownerSpentBefore = baselineSpent(owner.id);
+  const jamieSpentBefore = baselineSpent(jamie.id);
+  const samSpentBefore = baselineSpent(sam.id);
+
+  const dialog = page.locator('dialog[open]');
+  const selectPayer = dialog.getByRole('combobox', { name: 'Paid by', exact: true });
+  await expect(selectPayer).toHaveText('Payer owner');
+
+  const files = await Promise.all(['payer-a', 'payer-b'].map((name) => receiptImage(page, name)));
+  await dialog.locator('input[type=file]').setInputFiles(files);
+  await selectPayer.click();
+  await page.getByRole('option', { name: 'Jamie', exact: true }).click();
+  await expect(selectPayer).toHaveText('Jamie');
+  await page.screenshot({
+    path: '.test-data/receipt-work/payer-select-desktop.png',
+    fullPage: true
+  });
+
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Review receipts', exact: true })).toBeVisible();
+
+  const reviewPayer = dialog.getByRole('combobox', { name: 'Paid by', exact: true });
+  await expect(reviewPayer).toHaveText('Jamie');
+
+  await dialog.getByRole('tab').nth(1).click();
+  await expect(reviewPayer).toHaveText('Jamie');
+  await reviewPayer.click();
+  await page.getByRole('option', { name: 'Sam', exact: true }).click();
+  await expect(reviewPayer).toHaveText('Sam');
+
+  await dialog.getByRole('tab').nth(0).click();
+  await expect(reviewPayer).toHaveText('Jamie');
+
+  await page.request.post('/?/create', {
+    form: { trip: 'Foreign payer trip', start: '2026-11-20', departure: '2026-11-23' }
+  });
+  const foreignTripId = rows('SELECT id FROM trips WHERE name=?', 'Foreign payer trip')[0].id;
+  const foreignMemberId = rows('SELECT id FROM members WHERE trip_id=? LIMIT 1', foreignTripId)[0]
+    .id;
+  const drafts = rows(
+    'SELECT id,filename FROM receipt_drafts WHERE trip_id=? ORDER BY filename',
+    tripId
+  );
+  expect(drafts).toHaveLength(2);
+  for (const invalidPayer of ['', 'missing-member', foreignMemberId, 123]) {
+    const response = await page.request.post(`${tripPath}?/importReceipts`, {
+      form: {
+        receipts: JSON.stringify([
+          {
+            draft: drafts[0].id,
+            payer: invalidPayer,
+            date: '2026-11-11',
+            members: [jamie.id],
+            items: [{ title: 'Invalid payer item', amount: '1', currency: 'CZK' }]
+          }
+        ])
+      }
+    });
+    expect(response.status()).toBe(400);
+  }
+  expect(rows('SELECT * FROM receipts WHERE trip_id=?', tripId)).toHaveLength(0);
+
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1050 });
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.screenshot({
+    path: '.test-data/receipt-work/payer-review-desktop.png',
+    fullPage: true
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({
+    path: '.test-data/receipt-work/payer-review-mobile.png',
+    fullPage: true
+  });
+
+  await dialog.getByRole('button', { name: /^Add 2 items for/ }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+  const savedReceipts = rows(
+    'SELECT id,filename,uploader_id,merchant FROM receipts WHERE trip_id=? ORDER BY filename',
+    tripId
+  );
+  expect(savedReceipts).toEqual([
+    { id: drafts[0].id, filename: 'payer-a.png', uploader_id: jamie.id, merchant: 'Jamie 1' },
+    { id: drafts[1].id, filename: 'payer-b.png', uploader_id: sam.id, merchant: 'Sam 1' }
+  ]);
+  expect(rows('SELECT payer_id,amount FROM expenses WHERE receipt_id=?', drafts[0].id)).toEqual([
+    { payer_id: jamie.id, amount: 3125 }
+  ]);
+  expect(rows('SELECT payer_id,amount FROM expenses WHERE receipt_id=?', drafts[1].id)).toEqual([
+    { payer_id: sam.id, amount: 3125 }
+  ]);
+
+  expect(baselineSpent(owner.id)).toBe(ownerSpentBefore);
+  expect(baselineSpent(jamie.id)).toBe(jamieSpentBefore + 3125);
+  expect(baselineSpent(sam.id)).toBe(samSpentBefore + 3125);
+
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await expect(page.locator('.receipt-card .receipt-author')).toHaveCount(2);
+  await expect(
+    page.locator('.receipt-card .receipt-author').filter({ hasText: 'Paid by Jamie' })
+  ).toHaveCount(1);
+  await expect(
+    page.locator('.receipt-card .receipt-author').filter({ hasText: 'Paid by Sam' })
+  ).toHaveCount(1);
+  await page.screenshot({
+    path: '.test-data/receipt-work/payer-cards-desktop.png',
+    fullPage: true
+  });
+
+  await page.getByRole('button', { name: 'Open receipt Jamie 1', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Jamie: 1 items', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await selectTripTab(page, 'Expenses');
+  const receiptRows = page.locator('.expense-row').filter({ hasText: 'Scanned coffee' });
+  await expect(receiptRows).toHaveCount(2);
+  await expect(receiptRows.locator('.paid-by').filter({ hasText: 'Jamie' })).toHaveCount(1);
+  await expect(receiptRows.locator('.paid-by').filter({ hasText: 'Sam' })).toHaveCount(1);
+
+  await page.getByRole('checkbox', { name: 'Group receipts', exact: true }).check();
+  await expect(
+    page.locator('.expense-row').filter({ hasText: 'Jamie: 1 items' }).locator('.paid-by')
+  ).toHaveText('Jamie');
+  await expect(
+    page.locator('.expense-row').filter({ hasText: 'Sam: 1 items' }).locator('.paid-by')
+  ).toHaveText('Sam');
+
+  await selectTripTab(page, 'People');
+  await expect(page.locator(`[data-person-id="${owner.id}"] .person-details`)).toContainText(
+    'Purchases paid0,00'
+  );
+  await expect(page.locator(`[data-person-id="${jamie.id}"] .person-details`)).toContainText(
+    'Purchases paid31,25'
+  );
+  await expect(page.locator(`[data-person-id="${sam.id}"] .person-details`)).toContainText(
+    'Purchases paid31,25'
+  );
 });

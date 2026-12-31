@@ -6,6 +6,7 @@
   import ReceiptPreview from './ReceiptPreview.svelte';
   import ReceiptViewer from './ReceiptViewer.svelte';
   import AmountInput from './AmountInput.svelte';
+  import MemberSelect from './MemberSelect.svelte';
   import PeopleSelect from './PeopleSelect.svelte';
   import { slidePill } from './slide-pill';
   import {
@@ -25,6 +26,7 @@
     open,
     tripId,
     members,
+    currentMemberId,
     tags,
     rate,
     onClose,
@@ -33,6 +35,7 @@
     open: boolean;
     tripId: string;
     members: Member[];
+    currentMemberId: string | null;
     tags: Tag[];
     rate: number | null;
     onClose: () => void;
@@ -47,6 +50,7 @@
     currency: string;
     status: 'ready' | 'processing' | 'succeeded' | 'failed';
     draft: string;
+    payer: string;
     kind: Expense['kind'];
     date: string;
     members: string[];
@@ -55,7 +59,14 @@
     error: string;
   };
 
+  function initialPayer() {
+    if (currentMemberId && members.some((member) => member.id === currentMemberId))
+      return currentMemberId;
+    return members[0]?.id ?? '';
+  }
+
   let receipts = $state<UploadReceipt[]>([]);
+  let defaultPayer = $state(untrack(() => initialPayer()));
   let activeKey = $state('');
   let phase = $state<'select' | 'processing' | 'review'>('select');
   let error = $state('');
@@ -141,11 +152,17 @@
     controller?.abort();
     for (const receipt of receipts) URL.revokeObjectURL(receipt.src);
     receipts = [];
+    defaultPayer = initialPayer();
     activeKey = '';
     phase = 'select';
     error = '';
     busy = false;
     enlarged = null;
+  }
+
+  function setDefaultPayer(payerId: string) {
+    defaultPayer = payerId;
+    for (const receipt of receipts) receipt.payer = payerId;
   }
 
   $effect(() => {
@@ -199,6 +216,7 @@
         currency: 'CZK',
         status: 'ready',
         draft: '',
+        payer: defaultPayer || initialPayer(),
         kind: 'product',
         date: new Date().toISOString().slice(0, 10),
         members: members.map((member) => member.id),
@@ -300,6 +318,10 @@
 
   function validateAll(): string | null {
     for (const receipt of receipts) {
+      if (!members.some((member) => member.id === receipt.payer)) {
+        activeKey = receipt.key;
+        return 'Choose who paid.';
+      }
       if (!receipt.date) {
         activeKey = receipt.key;
         return 'Choose a date for each receipt.';
@@ -358,8 +380,9 @@
         }
       }
       const reviews: ReceiptReview[] = receipts.map(
-        ({ draft, kind, date, members, tag_ids, items }) => ({
+        ({ draft, payer, kind, date, members, tag_ids, items }) => ({
           draft,
+          payer,
           kind,
           date,
           members,
@@ -461,6 +484,18 @@
           disabled={phase === 'processing'}
           onclick={() => fileInput?.click()}><Upload size={16} />Upload receipts</button
         >
+        {#if members.length}
+          <div class="select-payer-row">
+            <span class="select-payer-label">Paid by</span>
+            <MemberSelect
+              {members}
+              value={defaultPayer}
+              onchange={setDefaultPayer}
+              label="Paid by"
+              disabled={phase === 'processing'}
+            />
+          </div>
+        {/if}
         {#if receipts.length}
           <div class="receipt-selection" aria-label="Selected receipts">
             {#each receipts as receipt (receipt.key)}
@@ -571,34 +606,49 @@
 
           <section class="review-items-pane">
             <div class="review-controls">
-              <div
-                class="segmented review-type"
-                role="group"
-                aria-label="Receipt type"
-                use:slidePill={activeReceipt.kind}
-              >
-                {#each [['product', 'Groceries'], ['other', 'Extra'], ['rent', 'Rent']] as [value, label]}
-                  <button
-                    type="button"
-                    class:active={activeReceipt.kind === value}
-                    aria-pressed={activeReceipt.kind === value}
-                    onclick={() => (activeReceipt.kind = value as Expense['kind'])}>{label}</button
-                  >
-                {/each}
+              <div class="review-controls-row">
+                <div
+                  class="segmented review-type"
+                  role="group"
+                  aria-label="Receipt type"
+                  use:slidePill={activeReceipt.kind}
+                >
+                  {#each [['product', 'Groceries'], ['other', 'Extra'], ['rent', 'Rent']] as [value, label]}
+                    <button
+                      type="button"
+                      class:active={activeReceipt.kind === value}
+                      aria-pressed={activeReceipt.kind === value}
+                      onclick={() => (activeReceipt.kind = value as Expense['kind'])}
+                      >{label}</button
+                    >
+                  {/each}
+                </div>
+
+                <label class="ctrl-date">
+                  <input type="date" aria-label="Date" bind:value={activeReceipt.date} required />
+                </label>
               </div>
 
-              <label class="ctrl-date">
-                <input type="date" aria-label="Date" bind:value={activeReceipt.date} required />
-              </label>
+              <div class="review-controls-row">
+                <div class="ctrl-payer">
+                  <span class="ctrl-label">Paid by</span>
+                  <MemberSelect
+                    {members}
+                    bind:value={activeReceipt.payer}
+                    label="Paid by"
+                    disabled={busy}
+                  />
+                </div>
 
-              <PeopleSelect
-                {members}
-                {tags}
-                selectedTags={activeReceipt.tag_ids}
-                onTagsChange={(ids) => (activeReceipt.tag_ids = ids)}
-                selected={activeReceipt.members}
-                onchange={(ids) => (activeReceipt.members = ids)}
-              />
+                <PeopleSelect
+                  {members}
+                  {tags}
+                  selectedTags={activeReceipt.tag_ids}
+                  onTagsChange={(ids) => (activeReceipt.tag_ids = ids)}
+                  selected={activeReceipt.members}
+                  onchange={(ids) => (activeReceipt.members = ids)}
+                />
+              </div>
             </div>
 
             {#if activeReceipt.error}
@@ -796,6 +846,21 @@
   }
   .receipt-upload {
     min-height: 46px;
+  }
+  .select-payer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px 8px 14px;
+    border-radius: 14px;
+    background: var(--surface-sub);
+  }
+  .select-payer-label {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--ink-2);
+    white-space: nowrap;
   }
   .receipt-selection {
     display: grid;
@@ -1018,11 +1083,47 @@
   }
   .review-controls {
     display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 20px;
+    border-bottom: 1px dashed var(--line-strong);
+  }
+  .review-controls-row {
+    display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 14px 20px;
-    border-bottom: 1px dashed var(--line-strong);
+    min-width: 0;
+  }
+  .ctrl-payer {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 3px 4px 3px 11px;
+    border-radius: 10px;
+    background: var(--surface-sub);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .ctrl-label {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ctrl-payer :global(.member-picker) {
+    min-height: 30px;
+    padding: 3px 9px 3px 10px;
+    font-size: 0.875rem;
+  }
+  .ctrl-payer :global(.member-picker.has-avatar) {
+    padding: 2px 9px 2px 3px;
+  }
+  .ctrl-payer :global(.member-picker .name-avatar) {
+    width: 22px;
+    height: 22px;
   }
   .review-type {
     padding: 3px;

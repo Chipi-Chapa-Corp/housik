@@ -30,6 +30,7 @@ export type ReceiptReviewItem = {
 };
 export type ReceiptReview = {
   draft: string;
+  payer?: string;
   date: string;
   members: string[];
   tag_ids?: string[];

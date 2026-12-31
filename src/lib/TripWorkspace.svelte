@@ -1269,7 +1269,7 @@
                         </div>
                       {/if}
                       <p class="receipt-author">
-                        Uploaded by <NameBubble
+                        Paid by <NameBubble
                           name={person(receipt.uploader_id).name}
                           color={person(receipt.uploader_id).color}
                           avatar={person(receipt.uploader_id).avatar}
@@ -1908,6 +1908,7 @@
   open={modal === 'receipt'}
   tripId={data.trip.id}
   members={data.members}
+  currentMemberId={data.session.member_id}
   tags={data.tags}
   rate={data.exchangeRate?.rate ?? null}
   onClose={closeModal}

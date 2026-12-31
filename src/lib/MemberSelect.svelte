@@ -7,13 +7,15 @@
     value = $bindable(''),
     name,
     label,
-    disabled = false
+    disabled = false,
+    onchange
   }: {
     members: Member[];
     value: string;
-    name: string;
+    name?: string;
     label: string;
     disabled?: boolean;
+    onchange?: (value: string) => void;
   } = $props();
   const id = $props.id();
   const selected = $derived(members.find((member) => member.id === value));
@@ -52,6 +54,7 @@
   }
   function choose(index: number) {
     value = members[index].id;
+    onchange?.(value);
     close();
     trigger.focus();
   }
@@ -89,7 +92,7 @@
       close();
   }}
 />
-<input type="hidden" {name} {value} />
+{#if name}<input type="hidden" {name} {value} />{/if}
 <button
   bind:this={trigger}
   type="button"

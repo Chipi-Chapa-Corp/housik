@@ -143,7 +143,9 @@ export async function commitReceipts(tripId: string, raw: unknown) {
       const kind = entry.kind ?? 'product';
       if (!['product', 'other', 'rent'].includes(kind))
         throw new ReceiptError('Choose a receipt type.');
-      const payer = draft.uploader_id;
+      if (entry.payer !== undefined && typeof entry.payer !== 'string')
+        throw new ReceiptError('Choose who paid.');
+      const payer = entry.payer ?? draft.uploader_id;
       if (!data.members.some((member) => member.id === payer))
         throw new ReceiptError('Choose who paid.');
       const memberIds = new Set(data.members.map((member) => member.id));
@@ -254,6 +256,7 @@ export async function commitReceipt(tripId: string, form: FormData) {
   return commitReceipts(tripId, [
     {
       draft: String(form.get('draft')),
+      ...(form.has('payer') ? { payer: String(form.get('payer')) } : {}),
       kind: form.get('kind') || 'product',
       date: form.get('date') || today(),
       members: form.getAll('members').map(String),
